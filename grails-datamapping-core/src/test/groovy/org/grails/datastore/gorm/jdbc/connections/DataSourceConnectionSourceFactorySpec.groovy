@@ -1607,14 +1607,21 @@ class DataSourceConnectionSourceFactorySpec extends Specification {
                 'dataSource.url': 'jdbc:postgresql://admin:secret@localhost:5432/main?user=admin&password=secret&sslmode=require',
                 'dataSources.books.readOnly': true
         ]))
+        def oracleEnv = new StandardEnvironment()
+        oracleEnv.propertySources.addFirst(new MapPropertySource('app', [
+                'dataSource.url': 'jdbc:oracle:thin:admin/secret@//localhost:1521/service',
+                'dataSources.books.readOnly': true
+        ]))
 
         when:
         def h2Books = factory.create('books', h2Env)
         def pgBooksSettings = DataSourceConnectionConfiguration.buildNamedSettings('books', urlQueryEnv, null)
+        def oracleBooksSettings = DataSourceConnectionConfiguration.buildNamedSettings('books', oracleEnv, null)
 
         then:
         h2Books.settings.url == 'jdbc:h2:mem:embeddedCredMain;MODE=PostgreSQL;DB_CLOSE_DELAY=-1'
         pgBooksSettings.url == 'jdbc:postgresql://localhost:5432/main?sslmode=require'
+        oracleBooksSettings.url == 'jdbc:oracle:thin:@//localhost:1521/service'
 
         cleanup:
         h2Books?.close()

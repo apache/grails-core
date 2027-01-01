@@ -785,7 +785,7 @@ public final class DataSourceConnectionConfiguration {
         if (url == null || url.isEmpty()) {
             return url;
         }
-        String sanitized = url;
+        String sanitized = stripOracleUrlCredentials(url);
         int schemeSep = sanitized.indexOf("://");
         if (schemeSep >= 0) {
             int authStart = schemeSep + 3;
@@ -817,6 +817,22 @@ public final class DataSourceConnectionConfiguration {
             sanitized = cleanedParams.isEmpty() ? base : base + ';' + cleanedParams;
         }
         return sanitized;
+    }
+
+    private static String stripOracleUrlCredentials(String url) {
+        String lower = url.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("jdbc:oracle:")) {
+            return url;
+        }
+        int driverEnd = url.indexOf(':', "jdbc:oracle:".length());
+        if (driverEnd < 0) {
+            return url;
+        }
+        int at = url.indexOf('@', driverEnd + 1);
+        if (at > driverEnd + 1) {
+            return url.substring(0, driverEnd + 1) + url.substring(at);
+        }
+        return url;
     }
 
     private static String stripUrlCredentialSegments(String raw, char delimiter) {
