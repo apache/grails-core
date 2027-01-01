@@ -72,6 +72,12 @@ class GrailsAutoConfiguration implements GrailsApplicationClass, ApplicationCont
      * this was written -- so reading a singleton from it here adds no ordering that was not
      * already relied upon.</p>
      *
+     * <p>Both paths ask while the context starts, each on its own instance of the application class.
+     * The class path is scanned for the first, and what that scan found answers the second when it
+     * names the same packages and gives the same answer of {@link #limitScanningToApplication()}, so
+     * the class files of the application are read once per start. An application class that overrides
+     * this method is still asked both times, and each call gets a collection of its own.</p>
+     *
      * @return The classes that constitute the Grails application
      */
     Collection<Class> classes() {
@@ -80,12 +86,24 @@ class GrailsAutoConfiguration implements GrailsApplicationClass, ApplicationCont
             return written
         }
 
-        if (limitScanningToApplication()) {
-            return ApplicationArtefactScanner.scanApplicationClasses(getClass(), packageNames())
+        boolean limitedToApplication = limitScanningToApplication()
+        Collection<String> packageNames = packageNames()
+        ApplicationClassScanCache scans = ApplicationClassScanCache.of(applicationContext)
+        if (scans == null) {
+            return scanForClasses(limitedToApplication, packageNames)
+        }
+        return scans.scanOnce(getClass(), packageNames, limitedToApplication) {
+            scanForClasses(limitedToApplication, packageNames)
+        }
+    }
+
+    private Collection<Class> scanForClasses(boolean limitedToApplication, Collection<String> packageNames) {
+        if (limitedToApplication) {
+            return ApplicationArtefactScanner.scanApplicationClasses(getClass(), packageNames)
         }
 
         Collection<Class> classes = new HashSet()
-        classes.addAll(new ClassPathScanner().scan(new PathMatchingResourcePatternResolver(applicationContext), packageNames()))
+        classes.addAll(new ClassPathScanner().scan(new PathMatchingResourcePatternResolver(applicationContext), packageNames))
         classes.addAll(ApplicationArtefactScanner.loadTransformedClasses(getClass().classLoader))
         return classes
     }
