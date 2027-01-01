@@ -18,11 +18,12 @@
  */
 package org.grails.plugins.web.interceptors
 
-import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
+import org.springframework.beans.factory.support.AbstractBeanDefinition
+import org.springframework.beans.factory.support.GenericBeanDefinition
 import org.springframework.core.env.Environment
 import org.springframework.web.servlet.handler.MappedInterceptor
 
@@ -30,7 +31,9 @@ import grails.artefact.Interceptor
 import grails.config.Settings
 import grails.core.GrailsClass
 import grails.plugins.Plugin
-import grails.util.GrailsUtil
+import grails.plugins.PluginCapabilities
+import grails.plugins.event.ResourceChangeEvent
+import grails.plugins.metadata.GrailsPluginDescriptor
 
 /**
  * A plugin for interceptors
@@ -39,12 +42,12 @@ import grails.util.GrailsUtil
  * @since 3.0
  */
 @CompileStatic
+@GrailsPluginDescriptor(
+        provides = [PluginCapabilities.INTERCEPTORS],
+        after = ['domainClass', 'capability:gorm'],
+        dependsOn = ['controllers:${plugin.version}', 'urlMappings:${plugin.version}'],
+        watchedResources = ['file:./grails-app/controllers/**/*Interceptor.groovy'])
 class InterceptorsGrailsPlugin extends Plugin {
-
-    def final version = GrailsUtil.getGrailsVersion()
-    def final dependsOn = [controllers: version, urlMappings: version]
-    def final watchedResources = 'file:./grails-app/controllers/**/*Interceptor.groovy'
-    def final loadAfter = ['domainClass', 'hibernate']
 
     GrailsInterceptorHandlerInterceptorAdapter interceptorAdapter
 
@@ -74,9 +77,8 @@ class InterceptorsGrailsPlugin extends Plugin {
     }
 
     @Override
-    void onChange(Map<String, Object> event) {
-
-        def source = event.source
+    void onChange(ResourceChangeEvent event) {
+        def source = event.source()
         if (source instanceof Class) {
             def enableJsessionId = config.getProperty(Settings.GRAILS_VIEWS_ENABLE_JSESSIONID, Boolean, false)
 
@@ -91,14 +93,11 @@ class InterceptorsGrailsPlugin extends Plugin {
         }
     }
 
-    @CompileDynamic
-    private defineInterceptorBean(GrailsClass grailsClass, interceptorClass, enableJsessionId) {
-        beans {
-            "${grailsClass.propertyName}"(interceptorClass) { bean ->
-                bean.autowire = 'byName'
-                if (enableJsessionId) {
-                    useJessionId = enableJsessionId
-                }
+    private void defineInterceptorBean(GrailsClass grailsClass, Class<?> interceptorClass, boolean enableJsessionId) {
+        registerReloadedBean(grailsClass.propertyName, interceptorClass) { GenericBeanDefinition bean ->
+            bean.autowireMode = AbstractBeanDefinition.AUTOWIRE_BY_NAME
+            if (enableJsessionId) {
+                bean.propertyValues.add('useJessionId', enableJsessionId)
             }
         }
     }

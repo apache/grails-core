@@ -18,8 +18,6 @@
  */
 package org.grails.compiler.injection
 
-import groovy.xml.XmlSlurper
-import groovy.xml.slurpersupport.GPathResult
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
@@ -34,17 +32,13 @@ import org.codehaus.groovy.control.Phases
 import org.codehaus.groovy.control.SourceUnit
 import org.codehaus.groovy.control.customizers.CompilationCustomizer
 
-import ch.qos.logback.classic.Level
 import spock.lang.Specification
 import spock.lang.Subject
 import spock.lang.TempDir
 import spock.util.environment.RestoreSystemProperties
 
 import grails.artefact.Artefact
-import grails.plugins.metadata.GrailsPlugin
-import grails.util.GrailsNameUtils
 import org.apache.grails.common.compiler.GroovyTransformOrder
-import org.apache.grails.core.testing.support.LogCapture
 
 class GlobalGrailsClassInjectorTransformationSpec extends Specification {
 
@@ -62,91 +56,6 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
     def cleanup() {
         // Reset the trait injectors after each test to avoid cross-test contamination
         TraitInjectionUtils.@traitInjectors = null
-    }
-
-    void "a correct plugin xml file is generated when the plugin xml doesn't exist"() {
-        given: "a file that doesn't yet exist"
-            def pluginXml = new File(tempDir, 'plugin-xml-gen-test.test.xml')
-
-        and: "the class node for a plugin descriptor"
-            def classNode = compilePlugin('class FooGrailsPlugin {}')
-
-        expect: "the file doesn't exist"
-            !pluginXml.exists()
-
-        when: "the transformation generates the xml file"
-            transformation.generatePluginXml(
-                    classNode,
-                    '1.0',
-                    ['Foo'] as Set,
-                    pluginXml
-            )
-
-        then: "the file exists"
-            pluginXml.exists()
-
-        when: "the xml is parsed"
-            def xml = new XmlSlurper().parse(pluginXml)
-
-        then: "the generated xml is valid"
-            xml.@name.text() == 'foo'
-            xml.type.text() == 'FooGrailsPlugin'
-            xml.resources.size() == 1
-            xml.resources.resource.text() == 'Foo'
-    }
-
-    void "a correct plugin xml file is updated when the plugin xml does exist"() {
-        given: "an existing file"
-            def pluginXml = File.createTempFile('plugin-xml-gen-test', '.test.xml', tempDir)
-            def classNode = compilePlugin('class BarGrailsPlugin {}')
-            pluginXml.text = '''
-                <plugin name="foo">
-                    <type>FooGrailsPlugin</type>
-                    <resources>
-                        <resource>Foo</resource>
-                        <resource>Bar</resource>
-                        <resource>Baz</resource>
-                    </resources>
-                </plugin>
-            '''
-
-        when: "the transformation generates the xml"
-            transformation.generatePluginXml(
-                    classNode,
-                    '1.0',
-                    ['Foo', 'Bar'] as Set,
-                    pluginXml
-            )
-
-        then: "the file still exists"
-            pluginXml.exists()
-
-        when: "the xml is parsed"
-            def xml = new XmlSlurper().parse(pluginXml)
-
-        then: "the generated plugin.xml is valid"
-            xml.@name.text() == 'bar'
-            xml.type.text() == 'BarGrailsPlugin'
-            xml.resources.resource.size() == 3
-            xml.resources.resource.text() == 'FooBarBaz'
-    }
-
-    def "resolveGrailsVersionWithFrameworkVersion prefers declared plugin metadata"() {
-        expect:
-            GlobalGrailsClassInjectorTransformation.resolveGrailsVersionWithFrameworkVersion(
-                    [grailsVersion: '3.0 > *'],
-                    '8.0.0'
-            ) == '3.0 > *'
-    }
-
-    def "resolveGrailsVersionWithFrameworkVersion formats the framework version when plugin metadata is absent"() {
-        expect:
-            GlobalGrailsClassInjectorTransformation.resolveGrailsVersionWithFrameworkVersion([:], '8.0.0') == '8.0.0 > *'
-    }
-
-    def "resolveGrailsVersionWithFrameworkVersion returns null when both plugin and framework metadata are absent"() {
-        expect:
-            GlobalGrailsClassInjectorTransformation.resolveGrailsVersionWithFrameworkVersion([:], null) == null
     }
 
     @RestoreSystemProperties
@@ -244,44 +153,34 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             noExceptionThrown()
     }
 
-    void "the global transform stamps a GrailsPlugin descriptor class with a version property"() {
-        given: "a *GrailsPlugin class with no explicit version property, and nowhere for plugin.xml to exist yet"
-            def sourceFile = new File(tempDir, 'PlainGrailsPlugin.groovy')
-            def targetDir = new File(tempDir, 'build/classes/groovy/main')
-
-        when: "the source is compiled, exercising the registered global transform"
-            def classNode = compileToFile(
-                    sourceFile,
-                    'class PlainGrailsPlugin {}',
-                    targetDir, [projectVersion: '1.5']
-            )
-
-        then: "the plugin class is stamped with the resolved version"
-            classNode.getProperty('version') != null
-
-        and: "the plugin.xml describing it is generated as a side effect"
-            new File(targetDir, 'META-INF/grails-plugin.xml').exists()
-    }
-
-    void "the global transform resolves a plugin version declared on the plugin class"() {
-        given: "a plugin descriptor with a declared version and no compiler project metadata"
-            def sourceFile = new File(tempDir, 'DeclaredGrailsPlugin.groovy')
+    void "the global transform recognizes a @GrailsPluginDescriptor plugin without the GrailsPlugin suffix"() {
+        given:
+            def sourceFile = new File(tempDir, 'src/main/groovy/StarterPlugin.groovy')
             def targetDir = new File(tempDir, 'build/classes/groovy/main')
 
         when:
             def classNode = compileToFile(
                     sourceFile,
                     '''
-                        class DeclaredGrailsPlugin {
-                            def version = '3.0'
+                        import grails.plugins.metadata.GrailsPluginDescriptor
+                        import org.springframework.boot.autoconfigure.AutoConfiguration
+                        @AutoConfiguration
+                        @GrailsPluginDescriptor(name = 'starter')
+                        class StarterPlugin extends grails.plugins.Plugin {
+                            def beans = {
+                                bean('greeting', String) { 'hello' }
+                            }
                         }
                     ''',
                     targetDir
             )
 
-        then:
-            classNode.getProperty('version').initialExpression.text == '3.0'
-            new File(targetDir, 'META-INF/grails-plugin.xml').exists()
+        then: "no redundant version property is injected and the beans DSL is compiled into a sibling auto-configuration"
+            classNode.getProperty('version') == null
+            classNode.getProperty('beans') == null
+            new File(targetDir,
+                    'META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports').text.trim() ==
+                    'StarterPluginAutoConfiguration'
     }
 
     void "the implicit beans convention leaves a plugin descriptor's unrelated beans property alone"() {
@@ -293,8 +192,8 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             def classNode = compileToFile(
                     sourceFile,
                     '''
-                        class UnrelatedBeansGrailsPlugin {
-                            def version = '1.0'
+                        @grails.plugins.metadata.GrailsPluginDescriptor
+                        class UnrelatedBeansGrailsPlugin extends grails.plugins.Plugin {
                             def beans = [someKey: 'someValue']
                         }
                     ''',
@@ -314,8 +213,8 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             def classNode = compileToFile(
                     sourceFile,
                     '''
-                        class OtherClosureGrailsPlugin {
-                            def version = '1.0'
+                        @grails.plugins.metadata.GrailsPluginDescriptor
+                        class OtherClosureGrailsPlugin extends grails.plugins.Plugin {
                             def beans = {
                                 println 'not the DSL'
                             }
@@ -338,8 +237,8 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
                     sourceFile,
                     '''
                         @org.springframework.boot.autoconfigure.AutoConfiguration
+                        @grails.plugins.metadata.GrailsPluginDescriptor
                         class DslBeansGrailsPlugin extends grails.plugins.Plugin {
-                            def version = '1.0'
                             def beans = {
                                 bean('greeting', String) { 'hello' }
                                 bean('lazyGreeting', String).lazy() { 'later' }
@@ -369,8 +268,8 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
                     '''
                         @grails.compiler.beans.GrailsBeans
                         @org.springframework.boot.autoconfigure.AutoConfiguration
+                        @grails.plugins.metadata.GrailsPluginDescriptor
                         class AnnotatedBeansGrailsPlugin extends grails.plugins.Plugin {
-                            def version = '1.0'
                             def beans = {
                                 bean('greeting', String) { 'hello' }
                             }
@@ -388,8 +287,8 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
                     'AnnotatedBeansAutoConfiguration'
     }
 
-    void "the implicit beans convention claims the closure of a descriptor that is not a Plugin"() {
-        given: "the descriptor names itself *GrailsPlugin but does not extend Plugin, so nothing is generated"
+    void "a *GrailsPlugin class without @GrailsPluginDescriptor is not a plugin, so its beans closure is left alone"() {
+        given: "a class named like a plugin, extending Plugin, with a DSL-shaped beans closure but no annotation"
             def sourceFile = new File(tempDir, 'PlainDslBeansGrailsPlugin.groovy')
             def targetDir = new File(tempDir, 'build/classes/groovy/main')
 
@@ -398,21 +297,19 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
                     sourceFile,
                     '''
                         @org.springframework.boot.autoconfigure.AutoConfiguration
-                        class PlainDslBeansGrailsPlugin {
-                            def version = '1.0'
+                        class PlainDslBeansGrailsPlugin extends grails.plugins.Plugin {
                             def beans = {
                                 bean('greeting', String) { 'hello' }
-                                bean('lazyGreeting', String).lazy() { 'later' }
                             }
                         }
                     ''',
                     targetDir
             )
 
-        then: "the closure is still compiled, onto the class itself rather than onto a sibling"
-            classNode.getProperty('beans') == null
+        then: "the name convention no longer makes it a plugin: the closure is not compiled"
+            classNode.getProperty('beans') != null
 
-        and: "only the sibling generated for a plugin descriptor is registered, and there is none here"
+        and: "no auto-configuration sibling is generated or registered"
             !new File(targetDir,
                     'META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports').exists()
     }
@@ -545,8 +442,8 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
                     new File(tempDir, 'WarnOnceGrailsPlugin.groovy'),
                     '''
                         @org.springframework.boot.autoconfigure.AutoConfiguration
+                        @grails.plugins.metadata.GrailsPluginDescriptor
                         class WarnOnceGrailsPlugin extends grails.plugins.Plugin {
-                            def version = '1.0'
                             def beans = {
                                 bean('greeting', String) { 'hello' }
                             }
@@ -646,8 +543,8 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             compileToFile(
                     sourceFile,
                     """
-                        class StrayBeansGrailsPlugin {
-                            def version = '1.0'
+                        @grails.plugins.metadata.GrailsPluginDescriptor
+                        class StrayBeansGrailsPlugin extends grails.plugins.Plugin {
                             def beans = {
                                 bean('greeting', String) { 'hello' }
                                 println 'not a declaration'
@@ -689,21 +586,7 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             classNode.getProperty('beans') != null
     }
 
-    void "the global transform fails when a plugin descriptor class has no version"() {
-        given: "a plugin descriptor class without a declared or compiler-provided version"
-            def sourceFile = new File(tempDir, 'UnversionedGrailsPlugin.groovy')
-            def targetDir = new File(tempDir, 'build/classes/groovy/main')
-
-        when:
-            compileToFile(sourceFile, 'class UnversionedGrailsPlugin {}', targetDir)
-
-        then: "the compilation fails with a clear message and no xml file is generated"
-            def exception = thrown(MultipleCompilationErrorsException)
-            exception.message.contains('does not define a plugin version')
-            !new File(targetDir, 'META-INF/grails-plugin.xml').exists()
-    }
-
-    void "the global transform annotates a plain Grails resource class with @GrailsPlugin metadata"() {
+    void "the global transform stamps no plugin ownership on a Grails resource class, which its plugin's descriptor records"() {
         given: "a class under grails-app that isn't matched by any registered ArtefactHandler"
             def sourceFile = new File(tempDir, 'grails-app/services/FooWidget.groovy')
             def targetDir = new File(tempDir, 'build/classes/groovy/main')
@@ -716,13 +599,8 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
                     [projectName: 'foowidget', projectVersion: '2.0']
             )
 
-        then: "the class is stamped with the project's @GrailsPlugin metadata"
-            def annotations = classNode.getAnnotations(ClassHelper.make(GrailsPlugin))
-            annotations.size() == 1
-            with(annotations.first()) {
-                getMember('name').text == GrailsNameUtils.getPropertyNameForLowerCaseHyphenSeparatedName('foowidget')
-                getMember('version').text == '2.0'
-            }
+        then: "the class carries no annotation naming a plugin"
+            classNode.annotations.every { !it.classNode.name.startsWith('grails.plugins.metadata.') }
     }
 
     void "the global transform processes a Grails service as an artefact"() {
@@ -837,827 +715,8 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
                     [projectName: 'plain', projectVersion: '1.0']
             )
 
-        then: "no @GrailsPlugin metadata is stamped on the class"
-            classNode.getAnnotations(ClassHelper.make(GrailsPlugin)).empty
-    }
-
-    void "plugin xml excludes are honoured and metadata refreshed when updating an existing file"() {
-        given: "an existing plugin.xml with a resource that the plugin now wants excluded"
-            def pluginXml = File.createTempFile('plugin-xml-excludes', 'test.xml', tempDir)
-            def classNode = null
-            def cu = new CompilationUnit(new GroovyClassLoader())
-            cu.addSource('BazGrailsPlugin', '''
-                class BazGrailsPlugin {
-                    def pluginExcludes = ['Excluded*']
-                    def grailsVersion = '3.0 > *'
-                }
-            ''')
-            cu.addPhaseOperation({ SourceUnit source, GeneratorContext context, ClassNode cn ->
-                if (cn.name.endsWith('GrailsPlugin')) {
-                    classNode = cn
-                }
-            } as CompilationUnit.IPrimaryClassNodeOperation, Phases.CONVERSION)
-            cu.compile(Phases.CONVERSION)
-            pluginXml.text = '''
-                <plugin name="baz" version="1.0" grailsVersion="1.0 > *">
-                    <type>BazGrailsPlugin</type>
-                    <resources>
-                        <resource>ExcludedThing</resource>
-                        <resource>ExistingThing</resource>
-                    </resources>
-                </plugin>
-            '''
-
-        when: "the transformation updates the plugin.xml"
-            transformation.generatePluginXml(
-                    classNode,
-                    '2.0',
-                    ['ExcludedThing', 'NewThing'] as Set,
-                    pluginXml
-            )
-
-        then: "the file exists"
-            pluginXml.exists()
-
-        when: "the xml is parsed"
-            def xml = new XmlSlurper().parse(pluginXml)
-
-        then: "the excluded resource was removed, the kept resource was added, and metadata was refreshed"
-            xml.@version.text() == '2.0'
-            xml.@grailsVersion.text() == '3.0 > *'
-            xml.resources.resource*.text() == ['ExistingThing', 'NewThing']
-    }
-
-    void "plugin xml excludes are applied when writing a new descriptor"() {
-        given:
-            def pluginXml = new File(tempDir, 'plugin-xml-write-excludes.xml')
-            def classNode = compilePlugin('''
-                class WrittenExcludesGrailsPlugin {
-                    def pluginExcludes = ['Excluded*']
-                    def grailsVersion = '4.0 > *'
-                }
-            ''')
-
-        when:
-            transformation.generatePluginXml(
-                    classNode,
-                    '1.0',
-                    ['ExcludedThing', 'KeptThing'] as Set,
-                    pluginXml
-            )
-
-        then:
-            new XmlSlurper().parse(pluginXml).resources.resource*.text() == ['KeptThing']
-    }
-
-    void "excludes recorded by the descriptor still apply to a later source unit"() {
-        given: "an existing descriptor listing a resource the plugin excludes"
-            def pluginXml = new File(tempDir, 'carry-over-plugin.xml')
-            def seed = '''
-                <plugin name="carryOver" version="1.0" grailsVersion="1.0 > *">
-                    <type>CarryOverGrailsPlugin</type>
-                    <resources>
-                        <resource>ExcludedThing</resource>
-                        <resource>KeptThing</resource>
-                    </resources>
-                </plugin>
-            '''
-            pluginXml.text = seed
-            def classNode = compilePlugin('''
-                class CarryOverGrailsPlugin {
-                    def pluginExcludes = ['Excluded*']
-                }
-            ''')
-
-        when: "source unit 1 is the plugin descriptor"
-        transformation.generatePluginXml(classNode, '1.0', ['KeptThing'] as Set, pluginXml)
-
-        then: "the excludes are honoured and the kept resource is recorded"
-        new XmlSlurper().parse(pluginXml).resources.resource*.text() == ['KeptThing']
-
-        when: "source unit 2 is an ordinary artefact source"
-        pluginXml.text = seed
-        transformation.generatePluginXml(null, null, ['AnotherThing'] as Set, pluginXml)
-
-        then: "the excludes recorded in source unit 1 are still honoured"
-        new XmlSlurper().parse(pluginXml).resources.resource*.text() == ['KeptThing', 'AnotherThing']
-    }
-
-    void "plugin xml resources are updated when an existing descriptor has no plugin class"() {
-        given:
-            def pluginXml = new File(tempDir, 'existing-plugin.xml')
-            pluginXml.text = '''
-                <plugin>
-                    <resources>
-                        <resource>ExistingThing</resource>
-                    </resources>
-                </plugin>
-            '''
-
-        when:
-            transformation.generatePluginXml(
-                    null,
-                    null,
-                    ['NewThing'] as Set,
-                    pluginXml
-            )
-
-        then:
-            new XmlSlurper().parse(pluginXml).resources.resource*.text() == ['ExistingThing', 'NewThing']
-    }
-
-    void "plugin xml metadata and excludes are updated when no new artefacts are discovered"() {
-        given:
-            def pluginXml = new File(tempDir, 'metadata-only-plugin.xml')
-            pluginXml.text = '''
-                <plugin name="oldName" version="1.0" grailsVersion="1.0 > *">
-                    <type>OldGrailsPlugin</type>
-                    <resources>
-                        <resource>ExcludedThing</resource>
-                        <resource>KeptThing</resource>
-                    </resources>
-                </plugin>
-            '''
-            def classNode = compilePlugin('''
-                class UpdatedGrailsPlugin {
-                    def grailsVersion = '3.0 > *'
-                    def pluginExcludes = ['Excluded*']
-                }
-            ''')
-
-        when:
-            transformation.updatePluginXml(classNode, '2.0', pluginXml, [])
-
-        then:
-            def xml = new XmlSlurper().parse(pluginXml)
-            xml.@name.text() == 'updated'
-            xml.@version.text() == '2.0'
-            xml.@grailsVersion.text() == '3.0 > *'
-            xml.type.text() == 'UpdatedGrailsPlugin'
-            xml.resources.resource*.text() == ['KeptThing']
-    }
-
-    void "incremental plugin xml updates preserve list values, map attributes, and multi-line formatting"() {
-        given: 'a plugin descriptor with list, multi-key map, empty, and whitespace-only properties'
-            def pluginXml = new File(tempDir, 'incremental-plugin.xml')
-            def classNode = compilePlugin('''
-                class CommonGrailsPlugin {
-                    def grailsVersion = '8.0.0 > *'
-                    def loadAfter = ['services', 'dataSource', 'hibernate']
-                    def watchedResources = ['file:./grails-app/services/**/*Service.groovy', 'file:./grails-app/domain/**/*.groovy']
-                    def dependsOn = [zeta: '1.0', alpha: '2.0']
-                    def authorEmail = ''
-                    def author = '   '
-                }
-            ''')
-
-        when: 'the descriptor is generated on a clean compile'
-            transformation.generatePluginXml(classNode, '1.0', ['com.example.Book'] as Set, pluginXml)
-            String initialXml = pluginXml.text
-
-        then: 'initial output is multi-line and preserves list syntax and attribute declaration order'
-            initialXml.readLines().size() > 1
-            initialXml.contains("<dependsOn zeta='1.0' alpha='2.0' />")
-            initialXml.contains('<authorEmail />')
-            initialXml.contains('<author>   </author>')
-            def initialParsed = new XmlSlurper().parse(pluginXml)
-            initialParsed.loadAfter.text() == '[services, dataSource, hibernate]'
-            initialParsed.watchedResources.text() == '[file:./grails-app/services/**/*Service.groovy, file:./grails-app/domain/**/*.groovy]'
-            initialParsed.dependsOn.@zeta.text() == '1.0'
-            initialParsed.dependsOn.@alpha.text() == '2.0'
-
-        when: 'the plugin descriptor is updated incrementally with the same class node'
-            transformation.generatePluginXml(classNode, '1.0', ['com.example.Book'] as Set, pluginXml)
-
-        then: 'output matches the clean compile byte-for-byte with list values intact'
-            pluginXml.text == initialXml
-
-        when: 'an incremental compile updates only an existing artefact resource without recompiling the plugin class'
-            transformation.generatePluginXml(null, null, ['com.example.Book'] as Set, pluginXml)
-
-        then: 'output still matches the clean compile byte-for-byte'
-            pluginXml.text == initialXml
-
-        when: 'an incremental compile adds two new artefact resources in one call without recompiling the plugin class'
-            transformation.generatePluginXml(null, null, ['com.example.Author', 'com.example.Publisher'] as LinkedHashSet, pluginXml)
-            def cleanWithThree = new File(tempDir, 'clean-three-plugin.xml')
-            transformation.generatePluginXml(
-                    classNode,
-                    '1.0',
-                    ['com.example.Book', 'com.example.Author', 'com.example.Publisher'] as LinkedHashSet,
-                    cleanWithThree
-            )
-
-        then: 'multi-line formatting, attribute declaration order, whitespace, empty tags, and both new resources match a clean compile byte-for-byte'
-            pluginXml.text == cleanWithThree.text
-            def updatedParsed = new XmlSlurper().parse(pluginXml)
-            updatedParsed.loadAfter.text() == '[services, dataSource, hibernate]'
-            updatedParsed.watchedResources.text() == '[file:./grails-app/services/**/*Service.groovy, file:./grails-app/domain/**/*.groovy]'
-            updatedParsed.resources.resource*.text() == ['com.example.Book', 'com.example.Author', 'com.example.Publisher']
-    }
-
-    void "incremental artefact update creates resources element and applies excludes when existing descriptor has none"() {
-        given: 'a generated descriptor with excludes that initially had no artefacts'
-            def pluginXml = new File(tempDir, 'no-resources-plugin.xml')
-            def classNode = compilePlugin('''
-                class EmptyResourcesGrailsPlugin {
-                    def loadAfter = ['services', 'controllers']
-                    def pluginExcludes = ['**/Excluded*']
-                }
-            ''')
-            transformation.generatePluginXml(classNode, '1.0', [] as Set, pluginXml)
-
-        when: 'a later source unit adds an excluded artefact and a kept artefact'
-            transformation.generatePluginXml(
-                    null,
-                    null,
-                    ['com.example.ExcludedService', 'com.example.KeptService'] as LinkedHashSet,
-                    pluginXml
-            )
-
-        then: 'the resources block is created with only the non-excluded artefact and existing list metadata is preserved'
-            pluginXml.text.readLines().size() > 1
-            def parsed = new XmlSlurper().parse(pluginXml)
-            parsed.loadAfter.text() == '[services, controllers]'
-            parsed.resources.resource*.text() == ['com.example.KeptService']
-    }
-
-    void "dropping pluginExcludes and compiling an artefact before the descriptor keeps the artefact"() {
-        given: 'an existing descriptor generated when the plugin excluded ExcludedService'
-            def pluginXml = new File(tempDir, 'dropped-excludes-plugin.xml')
-            def originalClass = compilePlugin('''
-                class DroppingExcludesGrailsPlugin {
-                    def pluginExcludes = ['**/Excluded*']
-                }
-            ''')
-            transformation.generatePluginXml(originalClass, '1.0', ['com.example.Book'] as Set, pluginXml)
-
-        when: 'a fresh incremental compilation compiles ExcludedService before recompiling the descriptor without pluginExcludes'
-            def incrementalTransform = new GlobalGrailsClassInjectorTransformation()
-            incrementalTransform.generatePluginXml(null, null, ['com.example.ExcludedService'] as Set, pluginXml)
-            def updatedClass = compilePlugin('''
-                class DroppingExcludesGrailsPlugin {
-                }
-            ''')
-            incrementalTransform.generatePluginXml(updatedClass, '1.0', [] as Set, pluginXml)
-
-        then: 'both Book and ExcludedService are listed, matching a clean build'
-            def parsed = new XmlSlurper().parse(pluginXml)
-            parsed.resources.resource*.text() == ['com.example.Book', 'com.example.ExcludedService']
-    }
-
-    void "excluding every resource collapses the resources block to an empty element"() {
-        given: 'an existing descriptor listing a single resource'
-            def pluginXml = new File(tempDir, 'all-excluded-plugin.xml')
-            def originalClass = compilePlugin('class AllExcludedGrailsPlugin {}')
-            transformation.generatePluginXml(originalClass, '1.0', ['com.example.Book'] as Set, pluginXml)
-
-        when: 'the plugin class is recompiled with pluginExcludes matching every existing resource'
-            def updatedClass = compilePlugin('''
-                class AllExcludedGrailsPlugin {
-                    def pluginExcludes = ['**/Book*']
-                }
-            ''')
-            transformation.generatePluginXml(updatedClass, '1.0', [] as Set, pluginXml)
-
-        then: 'leftover indentation is cleared so <resources /> matches a clean build'
-            pluginXml.text.contains('<resources />')
-            !pluginXml.text.contains('</resources>')
-            new XmlSlurper().parse(pluginXml).resources.resource.isEmpty()
-    }
-
-    void "incremental artefact update preserves mixed content, namespaced attributes, and builder-colliding tags"() {
-        given: 'an existing descriptor with mixed text/element content, xml:lang attribute, and an <equals> element'
-            def pluginXml = new File(tempDir, 'special-xml-plugin.xml')
-            pluginXml.text = '''
-                <plugin name="special" version="1.0">
-                    <type>SpecialGrailsPlugin</type>
-                    <description xml:lang="en">Use <b>this</b> now</description>
-                    <equals label="preserve"/>
-                    <resources>
-                        <resource>AService</resource>
-                    </resources>
-                </plugin>
-            '''
-
-        when: 'an artefact-only incremental update adds BService'
-            transformation.generatePluginXml(null, null, ['BService'] as Set, pluginXml)
-
-        then: 'the updated descriptor remains valid XML and preserves mixed content, xml:lang, and <equals>'
-            pluginXml.text.contains("<description xml:lang='en'>Use <b>this</b> now</description>")
-            pluginXml.text.contains("<equals label='preserve' />")
-            def parsed = new XmlSlurper().parse(pluginXml)
-            parsed.description.text() == 'Use this now'
-            parsed.description.b.text() == 'this'
-            parsed.description.'@xml:lang'.text() == 'en'
-            parsed.equals.size() == 1
-            parsed.equals.@label.text() == 'preserve'
-            parsed.resources.resource*.text() == ['AService', 'BService']
-    }
-
-    void "incremental updates inspect and preserve all resources blocks"() {
-        given: 'an existing descriptor with two resources blocks'
-            def pluginXml = new File(tempDir, 'multi-resources-plugin.xml')
-            pluginXml.text = '''
-                <plugin name="multi" version="1.0">
-                    <type>MultiGrailsPlugin</type>
-                    <resources>
-                        <resource>AService</resource>
-                    </resources>
-                    <resources origin="extra">
-                        <resource>BService</resource>
-                    </resources>
-                </plugin>
-            '''
-
-        when: 'an artefact-only update compiles BService which is already in the second resources block'
-            transformation.generatePluginXml(null, null, ['BService'] as Set, pluginXml)
-
-        then: 'BService is not duplicated into the first resources block'
-            def afterArtefact = new XmlSlurper().parse(pluginXml)
-            afterArtefact.resources.size() == 2
-            afterArtefact.resources[0].resource*.text() == ['AService']
-            afterArtefact.resources[1].@origin.text() == 'extra'
-            afterArtefact.resources[1].resource*.text() == ['BService']
-
-        when: 'the plugin descriptor class is recompiled without new artefacts'
-            def classNode = compilePlugin('class MultiGrailsPlugin {}')
-            transformation.generatePluginXml(classNode, '1.1', [] as Set, pluginXml)
-
-        then: 'both resources blocks and BService are preserved'
-            def afterPlugin = new XmlSlurper().parse(pluginXml)
-            afterPlugin.@version.text() == '1.1'
-            afterPlugin.resources.size() == 2
-            afterPlugin.resources[0].resource*.text() == ['AService']
-            afterPlugin.resources[1].@origin.text() == 'extra'
-            afterPlugin.resources[1].resource*.text() == ['BService']
-    }
-
-    void "recompiling a plugin class preserves resources attributes, extra children, and subclass handleExcludes overrides"() {
-        given: 'an existing descriptor with attributed resources, extra child elements, and an InternalService'
-            def pluginXml = new File(tempDir, 'packager-plugin.xml')
-            pluginXml.text = '''
-                <plugin name="packager" version="1.0">
-                    <type>PackagerGrailsPlugin</type>
-                    <resources origin="packager">
-                        <resource source="manual">AService</resource>
-                        <resource>InternalService</resource>
-                        <detail>keep me</detail>
-                    </resources>
-                </plugin>
-            '''
-            def classNode = compilePlugin('''
-                class PackagerGrailsPlugin {
-                    def loadAfter = ['services']
-                }
-            ''')
-            def customTransformation = new GlobalGrailsClassInjectorTransformation() {
-                @Override
-                protected void handleExcludes(GPathResult xml) {
-                    super.handleExcludes(xml)
-                    xml.resources.resource.each { resourceNode ->
-                        if (resourceNode.text() == 'InternalService') {
-                            resourceNode.replaceNode {}
-                        }
-                    }
-                }
-            }
-
-        when: 'the plugin class is recompiled through the subclass'
-            customTransformation.generatePluginXml(classNode, '2.0', [] as Set, pluginXml)
-
-        then: 'the subclass handleExcludes removes InternalService while attributes and <detail> survive'
-            def parsed = new XmlSlurper().parse(pluginXml)
-            parsed.@version.text() == '2.0'
-            parsed.loadAfter.text() == '[services]'
-            parsed.resources.size() == 1
-            parsed.resources[0].@origin.text() == 'packager'
-            parsed.resources[0].resource.size() == 1
-            parsed.resources[0].resource[0].@source.text() == 'manual'
-            parsed.resources[0].resource[0].text() == 'AService'
-            parsed.resources[0].detail.text() == 'keep me'
-    }
-
-    void "recompiling a plugin descriptor preserves unowned top-level elements while updating declared properties in place"() {
-        given: 'an existing descriptor with hand-added top-level elements alongside generated properties'
-            def pluginXml = new File(tempDir, 'unowned-elements-plugin.xml')
-            pluginXml.text = '''
-                <plugin name="changing" version="1.0">
-                    <type>ChangingGrailsPlugin</type>
-                    <customNote>keep me between</customNote>
-                    <loadAfter>[services]</loadAfter>
-                    <resources>
-                        <resource>com.example.Book</resource>
-                    </resources>
-                    <trailingNote>keep me at end</trailingNote>
-                </plugin>
-            '''
-
-        when: 'the plugin class is recompiled with updated and newly added properties'
-            def updatedClass = compilePlugin('''
-                class ChangingGrailsPlugin {
-                    def loadAfter = ['services', 'controllers']
-                    def dependsOn = [core: '1.0']
-                }
-            ''')
-            transformation.generatePluginXml(updatedClass, '1.1', [] as Set, pluginXml)
-
-        then: 'declared properties are updated in place while hand-added top-level elements and resources stay in place'
-            def parsed = new XmlSlurper().parse(pluginXml)
-            parsed.@version.text() == '1.1'
-            parsed.customNote.text() == 'keep me between'
-            parsed.loadAfter.text() == '[services, controllers]'
-            parsed.dependsOn.@core.text() == '1.0'
-            parsed.resources.resource*.text() == ['com.example.Book']
-            parsed.trailingNote.text() == 'keep me at end'
-            def childNames = parsed.children()*.name()
-            childNames.indexOf('type') < childNames.indexOf('customNote')
-            childNames.indexOf('customNote') < childNames.indexOf('loadAfter')
-            childNames.indexOf('dependsOn') < childNames.indexOf('resources')
-            childNames.indexOf('resources') < childNames.indexOf('trailingNote')
-    }
-
-    void "prefixed descriptor elements are matched by local name while preserving prefixes"() {
-        given: 'an existing descriptor using a namespace prefix on type and resources elements'
-            def pluginXml = new File(tempDir, 'prefixed-plugin.xml')
-            pluginXml.text = '''
-                <plugin xmlns:p="urn:example" name="prefixed" version="1.0">
-                    <p:type>OldPrefixedGrailsPlugin</p:type>
-                    <p:resources>
-                        <p:resource>com.example.ExcludedService</p:resource>
-                        <p:resource>com.example.Book</p:resource>
-                    </p:resources>
-                </plugin>
-            '''
-            def classNode = compilePlugin('''
-                class PrefixedGrailsPlugin {
-                    def pluginExcludes = ['**/Excluded*']
-                }
-            ''')
-
-        when: 'the descriptor class is recompiled with pluginExcludes and Book'
-            transformation.generatePluginXml(classNode, '1.1', ['com.example.Book'] as Set, pluginXml)
-
-        then: 'prefixed type and resources are updated in place without duplicates and ExcludedService is removed'
-            pluginXml.text.contains('<p:type>PrefixedGrailsPlugin</p:type>')
-            pluginXml.text.contains('<p:resources>')
-            pluginXml.text.contains('<p:resource>com.example.Book</p:resource>')
-            !pluginXml.text.contains('<type>')
-            !pluginXml.text.contains('<resources>')
-            def parsed = new XmlSlurper().parse(pluginXml)
-            parsed.type.size() == 1
-            parsed.type.text() == 'PrefixedGrailsPlugin'
-            parsed.resources.size() == 1
-            parsed.resources.resource*.text() == ['com.example.Book']
-
-        when: 'an artefact-only update adds Author'
-            transformation.generatePluginXml(null, null, ['com.example.Author'] as Set, pluginXml)
-
-        then: 'Author is appended to the existing prefixed resources block'
-            pluginXml.text.contains('<p:resource>com.example.Author</p:resource>')
-            def afterAppend = new XmlSlurper().parse(pluginXml)
-            afterAppend.resources.size() == 1
-            afterAppend.resources.resource*.text() == ['com.example.Book', 'com.example.Author']
-    }
-
-    void "recompiling a plugin class keeps the attributes and namespace declarations of updated property elements"() {
-        given: 'a descriptor whose generated elements carry hand-added attributes and their own namespace declarations'
-            def pluginXml = new File(tempDir, 'attributed-plugin.xml')
-            pluginXml.text = '''
-                <plugin name="attributed" version="1.0">
-                    <p:type xmlns:p="urn:plugin" label="custom">OldAttributedGrailsPlugin</p:type>
-                    <loadAfter note="hand">[x]</loadAfter>
-                    <dependsOn xmlns:q="urn:q" old="1" />
-                    <author note="kept">Someone</author>
-                    <resources>
-                        <resource>com.example.Book</resource>
-                    </resources>
-                </plugin>
-            '''
-            def classNode = compilePlugin('''
-                class AttributedGrailsPlugin {
-                    def loadAfter = ['services']
-                    def dependsOn = [core: '1.0']
-                    def author = ''
-                }
-            ''')
-
-        when: 'the plugin class is recompiled'
-            transformation.generatePluginXml(classNode, '1.1', [] as Set, pluginXml)
-
-        then: 'text properties keep every attribute, and the map property keeps only its namespace declarations'
-            pluginXml.text.contains("<p:type xmlns:p='urn:plugin' label='custom'>AttributedGrailsPlugin</p:type>")
-            pluginXml.text.contains("<loadAfter note='hand'>[services]</loadAfter>")
-            pluginXml.text.contains("<dependsOn xmlns:q='urn:q' core='1.0' />")
-            pluginXml.text.contains("<author note='kept' />")
-
-        and: 'the descriptor is still namespace-well-formed'
-            def parsed = new XmlSlurper().parse(pluginXml)
-            parsed.type.text() == 'AttributedGrailsPlugin'
-            parsed.type[0].namespaceURI() == 'urn:plugin'
-            parsed.type.@label.text() == 'custom'
-            parsed.loadAfter.text() == '[services]'
-            parsed.loadAfter.@note.text() == 'hand'
-            parsed.dependsOn.@core.text() == '1.0'
-            parsed.dependsOn.@old.size() == 0
-            parsed.author.text() == ''
-            parsed.author.@note.text() == 'kept'
-            parsed.resources.resource*.text() == ['com.example.Book']
-
-        when: 'an artefact-only update follows'
-            transformation.generatePluginXml(null, null, ['com.example.Author'] as Set, pluginXml)
-
-        then: 'the descriptor is updated rather than discarded as unreadable'
-            pluginXml.exists()
-            new XmlSlurper().parse(pluginXml).resources.resource*.text() == ['com.example.Book', 'com.example.Author']
-    }
-
-    void "recompiling a plugin class updates every element with a property's name and keeps each one"() {
-        given: 'a descriptor with a description per language and repeated type and dependsOn elements'
-            def pluginXml = new File(tempDir, 'repeated-elements-plugin.xml')
-            pluginXml.text = '''
-                <plugin name="repeated" version="1.0">
-                    <type>OldRepeatedGrailsPlugin</type>
-                    <description xml:lang="en">Old</description>
-                    <description xml:lang="de">Alt</description>
-                    <p:type xmlns:p="urn:plugin">StaleRepeatedGrailsPlugin</p:type>
-                    <dependsOn old="1" />
-                    <dependsOn xmlns:q="urn:q" />
-                    <resources>
-                        <resource>com.example.Book</resource>
-                    </resources>
-                </plugin>
-            '''
-            def classNode = compilePlugin('''
-                class RepeatedGrailsPlugin {
-                    def description = 'New text'
-                    def dependsOn = [core: '1.0']
-                }
-            ''')
-
-        when: 'the plugin class is recompiled'
-            transformation.generatePluginXml(classNode, '1.1', [] as Set, pluginXml)
-
-        then: 'each element stays in place with its own attributes and gets the new value'
-            pluginXml.text.contains("<description xml:lang='en'>New text</description>")
-            pluginXml.text.contains("<description xml:lang='de'>New text</description>")
-            pluginXml.text.contains('<type>RepeatedGrailsPlugin</type>')
-            pluginXml.text.contains("<p:type xmlns:p='urn:plugin'>RepeatedGrailsPlugin</p:type>")
-            pluginXml.text.contains("<dependsOn core='1.0' />")
-            pluginXml.text.contains("<dependsOn xmlns:q='urn:q' core='1.0' />")
-            def parsed = new XmlSlurper().parse(pluginXml)
-            parsed.description.size() == 2
-            parsed.description*.text() == ['New text', 'New text']
-            parsed.description.collect { it.'@xml:lang'.text() } == ['en', 'de']
-            parsed.type*.text() == ['RepeatedGrailsPlugin', 'RepeatedGrailsPlugin']
-            parsed.dependsOn.size() == 2
-            parsed.resources.resource*.text() == ['com.example.Book']
-            parsed.children()*.name().findAll { it in ['type', 'description', 'dependsOn', 'resources'] } ==
-                    ['type', 'description', 'description', 'type', 'dependsOn', 'dependsOn', 'resources']
-    }
-
-    void "a handleExcludes override can replace the default exclusion policy and retain excluded resources"() {
-        given: 'an existing descriptor with a resource matching pluginExcludes'
-            def pluginXml = new File(tempDir, 'override-retain-plugin.xml')
-            pluginXml.text = '''
-                <plugin name="overrideRetain" version="1.0">
-                    <type>OverrideRetainGrailsPlugin</type>
-                    <resources>
-                        <resource>com.example.ExcludedService</resource>
-                        <resource>com.example.Book</resource>
-                    </resources>
-                </plugin>
-            '''
-            def classNode = compilePlugin('''
-                class OverrideRetainGrailsPlugin {
-                    def pluginExcludes = ['**/Excluded*']
-                }
-            ''')
-            def retainingTransformation = new GlobalGrailsClassInjectorTransformation() {
-                @Override
-                protected void handleExcludes(GPathResult xml) {
-                    // Deliberately replace the default policy and keep all resources
-                }
-            }
-
-        when: 'the plugin class is recompiled through the subclass that replaces handleExcludes'
-            retainingTransformation.generatePluginXml(classNode, '1.1', ['com.example.ExcludedNewService'] as Set, pluginXml)
-
-        then: 'both the existing and newly added excluded resources are retained'
-            def parsed = new XmlSlurper().parse(pluginXml)
-            parsed.resources.resource*.text() == [
-                    'com.example.ExcludedService',
-                    'com.example.Book',
-                    'com.example.ExcludedNewService',
-            ]
-    }
-
-    void "an artefact-only update keeps a default-namespace reset on a hand-added element"() {
-        given: 'a descriptor in a default namespace with an element that resets it'
-            def pluginXml = new File(tempDir, "${descriptorName}-plugin.xml")
-            pluginXml.text = '''
-                <plugin xmlns="urn:plugin" name="ns" version="1.0">
-                    <type>NsGrailsPlugin</type>
-                    <detail xmlns="">keep me</detail>
-                    <resources>
-                        <resource>AService</resource>
-                    </resources>
-                </plugin>
-            '''
-
-        when: 'an artefact is added'
-            updater.generatePluginXml(null, null, ['BService'] as Set, pluginXml)
-
-        then: 'detail is still outside the plugin namespace and both resources are listed'
-            pluginXml.text.contains(detailXml)
-            def parsed = new XmlSlurper().parse(pluginXml)
-            parsed.namespaceURI() == 'urn:plugin'
-            parsed.detail.size() == 1
-            parsed.detail[0].namespaceURI() == ''
-            parsed.detail.text() == 'keep me'
-            parsed.resources[0].namespaceURI() == 'urn:plugin'
-            parsed.resources.resource*.text() == ['AService', 'BService']
-
-        where: 'a handleExcludes override re-serialises through StreamingMarkupBuilder, which writes the default namespace as a generated prefix'
-            descriptorName      | detailXml                            | updater
-            'default-ns-reset'  | "<detail xmlns=''>keep me</detail>"  | new GlobalGrailsClassInjectorTransformation()
-            'override-ns-reset' | '<detail>keep me</detail>'           | new GlobalGrailsClassInjectorTransformation() {
-                @Override
-                protected void handleExcludes(GPathResult xml) {
-                    // Replace the default policy; keep every resource
-                }
-            }
-    }
-
-    void "plugin xml update recreates a descriptor that declares a doctype"() {
-        given:
-            def logCapture = new LogCapture(GlobalGrailsClassInjectorTransformation, Level.WARN)
-
-        and: 'an existing descriptor declaring a doctype, which Grails never generates'
-            def pluginXml = new File(tempDir, 'doctype-plugin.xml')
-            pluginXml.text = '''
-                <!DOCTYPE plugin>
-                <plugin>
-                    <resources>
-                        <resource>ExistingThing</resource>
-                    </resources>
-                </plugin>
-            '''
-
-        when: 'the transformation attempts to update the descriptor'
-            transformation.updatePluginXml(null, null, pluginXml, ['NewThing'])
-
-        then: 'the declaration is refused, so the descriptor is discarded and a warning is logged'
-            !pluginXml.exists()
-            logCapture.events.size() == 1
-            with(logCapture.events[0]) {
-                level == Level.WARN
-                formattedMessage == "Failed to update existing file ${pluginXml.absolutePath}. Recreating it instead..."
-            }
-
-        and: 'the deferred names are written out when the descriptor is next generated'
-            transformation.generatePluginXml(
-                    compilePlugin('class DoctypeRecoveredGrailsPlugin {}'),
-                    '1.0',
-                    [] as Set,
-                    pluginXml
-            )
-            new XmlSlurper().parse(pluginXml).resources.resource*.text() == ['NewThing']
-
-        cleanup:
-            logCapture.close()
-    }
-
-    void "plugin xml update recreates safely when the existing descriptor is malformed"() {
-        given:
-            def logCapture = new LogCapture(GlobalGrailsClassInjectorTransformation, Level.WARN)
-
-        and: 'a malformed plugin.xml that cannot be parsed'
-            def pluginXml = new File(tempDir, 'malformed-plugin.xml')
-            pluginXml.text = '<plugin><resources>'
-
-        when: 'the transformation attempts to update the malformed plugin.xml'
-            transformation.updatePluginXml(null, null, pluginXml, ['Foo'])
-
-        then: 'the corrupt descriptor is removed, names are deferred, and a warning is logged'
-            noExceptionThrown()
-            !pluginXml.exists()
-            transformation.generatePluginXml(
-                    compilePlugin('class RecoveredGrailsPlugin {}'),
-                    '1.0',
-                    [] as Set,
-                    pluginXml
-            )
-            def recoveredXml = new XmlSlurper().parse(pluginXml)
-            recoveredXml.resources.resource*.text() == ['Foo']
-            logCapture.events.size() == 1
-            with(logCapture.events[0]) {
-                level == Level.WARN
-                formattedMessage == "Failed to update existing file ${pluginXml.absolutePath}. Recreating it instead..."
-            }
-
-        cleanup:
-            logCapture.close()
-    }
-
-    void "plugin xml update recreates malformed descriptors with available plugin metadata"() {
-        given:
-            def logCapture = new LogCapture(GlobalGrailsClassInjectorTransformation, Level.WARN)
-            def pluginXml = new File(tempDir, 'malformed-plugin-with-metadata.xml')
-            pluginXml.text = '<plugin><resources>'
-            def classNode = compilePlugin('''
-                class RecoveryGrailsPlugin {
-                    def grailsVersion = '3.0 > *'
-                }
-            ''')
-
-        when: 'the transformation updates the malformed descriptor with plugin metadata'
-            transformation.updatePluginXml(classNode, '2.0', pluginXml, ['RecoveryService'])
-
-        then: 'a warning is logged and the descriptor is recreated from the plugin class'
-            logCapture.events.size() == 1
-            with(logCapture.events[0]) {
-                level == Level.WARN
-                formattedMessage == "Failed to update existing file ${pluginXml.absolutePath}. Recreating it instead..."
-            }
-            def xml = new XmlSlurper().parse(pluginXml)
-            xml.@name.text() == 'recovery'
-            xml.@version.text() == '2.0'
-            xml.@grailsVersion.text() == '3.0 > *'
-            xml.type.text() == 'RecoveryGrailsPlugin'
-            xml.resources.resource*.text() == ['RecoveryService']
-
-        cleanup:
-            logCapture.close()
-    }
-
-    void "artefact class names are deferred and then included when the plugin descriptor is compiled later"() {
-        given: 'a plugin.xml file that does not exist yet'
-            def pluginXml = new File(tempDir, 'deferred-plugin.xml')
-
-        and: 'no plugin descriptor class has been compiled yet'
-            def classNode = compilePlugin('class DeferredGrailsPlugin {}')
-
-        when: 'generatePluginXml is called with artefact classes but no plugin class or existing xml'
-            transformation.generatePluginXml(
-                    null,
-                    null,
-                    ['FirstDeferredClass'] as Set,
-                    pluginXml
-            )
-
-        then: 'no xml file is written because there is no plugin descriptor'
-            !pluginXml.exists()
-
-        when: 'the plugin descriptor is compiled and generatePluginXml is called again'
-            transformation.generatePluginXml(
-                    classNode,
-                    '1.0',
-                    ['SecondClass'] as Set,
-                    pluginXml
-            )
-
-        then: 'the xml now includes both the deferred class and the new class'
-            pluginXml.exists()
-            def xml = new XmlSlurper().parse(pluginXml)
-            xml.@name.text() == 'deferred'
-            xml.resources.resource*.text() as Set == ['FirstDeferredClass', 'SecondClass'] as Set
-    }
-
-    void "updatePluginXml returns early and leaves the file unchanged when artefact list is empty"() {
-        given:
-            def pluginXml = new File(tempDir, 'empty-artefacts-plugin.xml')
-            pluginXml.text = '<plugin name="test" version="1.0"/>'
-
-        when:
-            transformation.updatePluginXml(null, null, pluginXml, [])
-
-        then:
-            def xml = new XmlSlurper().parse(pluginXml)
-            xml.@name.text() == 'test'
-            xml.@version.text() == '1.0'
-    }
-
-    void "abstract GrailsPlugin class is not treated as a plugin descriptor so artefact names are deferred"() {
-        given:
-            def classNode = compilePlugin('abstract class AbstractGrailsPlugin {}')
-            def pluginXml = new File(tempDir, 'abstract-grails-plugin.xml')
-            String version = null
-
-        when: 'called with an abstract plugin class'
-            transformation.generatePluginXml(classNode, version, ['DeferredArtefact'] as Set, pluginXml)
-
-        then: 'no xml is written because the abstract class is skipped'
-            !pluginXml.exists()
-
-        when: 'a concrete plugin descriptor is compiled and generatePluginXml is called again'
-            def concreteClass = compilePlugin('class ConcreteGrailsPlugin {}')
-            transformation.generatePluginXml(concreteClass, '1.0', ['NewArtefact'] as Set, pluginXml)
-
-        then: 'both deferred and new artefacts appear in the generated xml'
-            pluginXml.exists()
-            def xml = new XmlSlurper().parse(pluginXml)
-            xml.resources.resource*.text() as Set == ['DeferredArtefact', 'NewArtefact'] as Set
+        then: "the class is not treated as an artefact"
+            classNode.getAnnotations(ClassHelper.make(grails.artefact.Artefact)).empty
     }
 
     void "artefact class that already has @Artefact annotation is not re-annotated or double-registered"() {
@@ -1680,21 +739,28 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             classNode.getAnnotations(ClassHelper.make(Artefact)).size() == 1
     }
 
-    void "abstract GrailsPlugin class is not identified as a plugin descriptor by the visit method"() {
-        given: 'an abstract GrailsPlugin class under grails-app'
+    void "an abstract Plugin subclass without the annotation compiles as an ordinary class"() {
+        given: 'an abstract plugin base class under grails-app'
             def sourceFile = new File(tempDir, 'grails-app/AbstractPluginGrailsPlugin.groovy')
             def targetDir = new File(tempDir, 'build/classes/groovy/main')
 
         when: 'the source is compiled, exercising the registered global transform'
-            compileToFile(
+            def classNode = compileToFile(
                     sourceFile,
-                    'abstract class AbstractPluginGrailsPlugin {}',
+                    '''
+                        abstract class AbstractPluginGrailsPlugin extends grails.plugins.Plugin {
+                            def beans = {
+                                bean('greeting', String) { 'hello' }
+                            }
+                        }
+                    ''',
                     targetDir,
                     [projectName: 'abstractPlugin', projectVersion: '1.0']
             )
 
-        then: 'no plugin.xml file is generated because the class was not treated as a plugin descriptor'
-            !new File(targetDir, 'META-INF/grails-plugin.xml').exists()
+        then: 'it is not treated as a plugin: the beans closure is left alone and no descriptor is listed'
+            classNode.getProperty('beans') != null
+            !new File(targetDir, 'META-INF/grails/plugins.imports').exists()
     }
 
     private SourceUnit sourceUnitWithTarget(File targetDirectory) {
@@ -1704,19 +770,6 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             getConfiguration() >> cc
             getName() >> 'TestSource'
         }
-    }
-
-    private static ClassNode compilePlugin(String pluginSource) {
-        def classNode = null
-        def cu = new CompilationUnit(new GroovyClassLoader())
-        cu.addSource('GrailsPlugin', pluginSource)
-        cu.addPhaseOperation({ SourceUnit source, GeneratorContext context, ClassNode cn ->
-            if (cn.name.endsWith('GrailsPlugin')) {
-                classNode = cn
-            }
-        } as CompilationUnit.IPrimaryClassNodeOperation, Phases.CONVERSION)
-        cu.compile(Phases.CONVERSION)
-        classNode
     }
 
     /**

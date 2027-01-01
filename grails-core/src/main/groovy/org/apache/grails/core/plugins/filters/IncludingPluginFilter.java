@@ -22,7 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
-import org.apache.grails.core.plugins.PluginMetadata;
+import org.apache.grails.core.plugins.PluginInfo;
 
 /**
  * A {@link PluginFilter} implementation that retains explicitly named plugins and any plugins they
@@ -56,24 +56,58 @@ public class IncludingPluginFilter extends BasePluginFilter {
      * @return a new list containing only the included plugins
      */
     @Override
-    protected List<PluginMetadata> getPluginList(List<PluginMetadata> original, List<PluginMetadata> pluginList) {
+    protected List<PluginInfo> getPluginList(List<PluginInfo> original, List<PluginInfo> pluginList) {
         return new ArrayList<>(pluginList);
     }
 
     /**
-     * Adds the direct dependencies declared by the supplied plugin, so they are included as well.
+     * Adds the direct dependencies and required capability providers declared by the supplied plugin,
+     * so they are included as well.
      *
-     * <p>Each dependency is registered through {@link #registerDependency(List, PluginMetadata)} so that
-     * recursive traversal and deduplication are handled consistently by the base class.</p>
+     * <p>Each dependency or provider is registered through {@link #registerDependency(List, PluginInfo)} so that
+     * recursive traversal and deduplication are handled consistently by the base class. When one or more
+     * explicitly included plugins already provide a required capability, additional providers of that
+     * capability are not pulled in automatically. A dependency or capability provider that is not among
+     * the plugins found is skipped, and discovery reports it as missing.</p>
      *
      * @param additionalList the list collecting plugins that should also be included
-     * @param plugin the plugin whose dependencies should be included
+     * @param plugin the plugin whose dependencies and required capability providers should be included
      */
     @Override
-    protected void addPluginDependencies(List<PluginMetadata> additionalList, PluginMetadata plugin) {
+    protected void addPluginDependencies(List<PluginInfo> additionalList, PluginInfo plugin) {
         var dependencyNames = plugin.getDependsOnNames();
         for (var name : dependencyNames) {
-            registerDependency(additionalList, getNamedPlugin(name));
+            var dependency = getNamedPlugin(name);
+            if (dependency != null) {
+                registerDependency(additionalList, dependency);
+            }
         }
+        var definition = plugin.getDefinition();
+        if (definition != null) {
+            for (var capability : definition.getRequires()) {
+                if (!hasExplicitProvider(capability)) {
+                    for (var candidate : getAllPlugins()) {
+                        if (providesCapability(candidate, capability)) {
+                            registerDependency(additionalList, candidate);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private boolean hasExplicitProvider(String capability) {
+        for (var name : getSuppliedNames()) {
+            var explicit = getNamedPlugin(name);
+            if (explicit != null && providesCapability(explicit, capability)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean providesCapability(PluginInfo plugin, String capability) {
+        var definition = plugin.getDefinition();
+        return definition != null && definition.getProvides().contains(capability);
     }
 }

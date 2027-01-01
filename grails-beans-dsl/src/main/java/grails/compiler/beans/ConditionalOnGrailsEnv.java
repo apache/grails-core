@@ -49,8 +49,16 @@ public @interface ConditionalOnGrailsEnv {
     /**
      * The environment names to match, as {@code grails.util.Environment} reports them - the
      * built-in ones lowercased ({@code development}, {@code production}, {@code test},
-     * {@code application}), or a custom environment's own name. Matching any one is enough.
+     * {@code application}, or their short aliases {@code dev} and {@code prod}), or a custom
+     * environment's own name. Matching any one is enough. When empty, all environments match
+     * unless excluded via {@link #exclude()}.
      */
-    String[] value();
+    String[] value() default {};
+
+    /**
+     * The environment names in which the annotated plugin, configuration, or bean must not
+     * activate. Short aliases ({@code dev}, {@code prod}) are normalized automatically.
+     */
+    String[] exclude() default {};
 
 }

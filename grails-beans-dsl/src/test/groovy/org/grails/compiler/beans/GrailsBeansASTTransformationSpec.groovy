@@ -57,7 +57,7 @@ import org.springframework.context.annotation.ScopedProxyMode
 import org.springframework.core.annotation.Order
 import org.springframework.core.env.MapPropertySource
 import org.springframework.context.annotation.Conditional
-import org.springframework.core.type.AnnotatedTypeMetadata
+import org.springframework.core.type.AnnotationMetadata
 import org.springframework.context.annotation.ConditionContext
 import spock.lang.Specification
 import spock.lang.TempDir
@@ -5043,13 +5043,42 @@ class GrailsBeansASTTransformationSpec extends Specification {
         Class<?> conditionalOnFeature = loader.loadClass('ConditionalOnFeature')
         Class<?> enableImportedConfig = loader.loadClass('EnableImportedConfig')
 
-        then: "neither composed annotation is left behind on the Plugin class Spring never processes as a bean"
-        !pluginClass.isAnnotationPresent(conditionalOnFeature)
+        then: "import annotations move off the Plugin class, while discovery-level @Conditional annotations stay on the Plugin class too"
+        pluginClass.isAnnotationPresent(conditionalOnFeature)
         !pluginClass.isAnnotationPresent(enableImportedConfig)
 
-        and: "both moved to the sibling, found via their meta-annotations rather than by exact name"
+        and: "both appear on the sibling, found via their meta-annotations rather than by exact name"
         autoConfigClass.isAnnotationPresent(conditionalOnFeature)
         autoConfigClass.isAnnotationPresent(enableImportedConfig)
+    }
+
+    def "bean-level @ConditionalOnBean on a Plugin subclass moves off the Plugin class onto its sibling"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import grails.plugins.Plugin
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+            import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
+
+            @GrailsBeans
+            @AutoConfiguration
+            @ConditionalOnBean(String)
+            class BeanConditionPlugin extends Plugin {
+                def beans = {
+                    bean("greeting", String) { "hello" }
+                }
+            }
+        '''
+
+        when:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+        loader.parseClass(source)
+        Class<?> pluginClass = loader.loadClass('BeanConditionPlugin')
+        Class<?> autoConfigClass = loader.loadClass('BeanConditionPluginAutoConfiguration')
+
+        then: "bean-level conditions move off the Plugin class onto the sibling"
+        !pluginClass.isAnnotationPresent(ConditionalOnBean)
+        autoConfigClass.isAnnotationPresent(ConditionalOnBean)
     }
 
     def "@ImportResource on a Plugin subclass moves to the sibling, matching @Import's treatment"() {
@@ -6670,7 +6699,8 @@ class GrailsBeansASTTransformationSpec extends Specification {
         def context = new AnnotationConfigApplicationContext()
         context.environment.propertySources.addFirst(new MapPropertySource('empty', [:]))
         def condition = new OnGrailsEnvCondition()
-        def metadata = Mock(AnnotatedTypeMetadata)
+        def metadata = Mock(AnnotationMetadata)
+        metadata.getClassName() >> 'TestConfig'
         metadata.getAnnotationAttributes(ConditionalOnGrailsEnv.name) >> [value: names as String[]]
         def conditionContext = Mock(ConditionContext)
         conditionContext.getClassLoader() >> getClass().classLoader

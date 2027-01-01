@@ -61,7 +61,7 @@ class X509EntryPointSpec extends Specification implements GrailsWebUnitTest {
         }
         conf.x509.continueFilterChainOnUnsuccessfulAuthentication = continueFilterChain
         ReflectionUtils.securityConfig = conf
-        defineBeans(new SpringSecurityCoreGrailsPlugin(grailsApplication: grailsApplication).doWithSpring())
+        defineBeans(new SpringSecurityCoreGrailsPlugin(grailsApplication: grailsApplication).beanDefinitions())
         assert applicationContext.containsBean('x509ProcessingFilter'), 'the X.509 beans are defined'
         applicationContext.getBean('authenticationEntryPoint')
     }
@@ -98,7 +98,7 @@ class X509EntryPointSpec extends Specification implements GrailsWebUnitTest {
         assert ReflectionUtils.securityConfig.x509.continueFilterChainOnUnsuccessfulAuthentication == true
 
         when:
-        defineBeans(new SpringSecurityCoreGrailsPlugin(grailsApplication: grailsApplication).doWithSpring())
+        defineBeans(new SpringSecurityCoreGrailsPlugin(grailsApplication: grailsApplication).beanDefinitions())
 
         then: 'the request without a certificate goes to the form, as the issues ask'
         applicationContext.getBean('authenticationEntryPoint').class == AjaxAwareAuthenticationEntryPoint

@@ -76,10 +76,46 @@ class VersionComparatorSpec extends Specification {
         "7.0.0.BUILD-SNAPSHOT" | "7.0.0-SNAPSHOT"       || 0
         "7.0.0-rc3"            | "7.0.0-RC3"            || 0
 
-        // An unrecognised qualifier is treated as a final release, even when it has a trailing number
-        "7.0.0-FOO2"           | "7.0.0"                || 0
-        "7.0.0"                | "7.0.0-FOO2"           || 0
-        "7.0.0-FOO"            | "7.0.0"                || 0
+        // Pre-release tier precedence: other < alpha < beta < M < RC < SNAPSHOT < final
+        "7.0.0-0"              | "7.0.0-alpha.1"        || -1
+        "7.0.0-alpha.1"        | "7.0.0-alpha.2"        || -1
+        "7.0.0-alpha.2"        | "7.0.0-beta.1"         || -1
+        "7.0.0-beta.1"         | "7.0.0-M1"             || -1
+        "7.0.0-beta.1"         | "7.0.0"                || -1
+        "7.0.0-rc.1"           | "7.0.0-RC1"            || 0
+        "7.0.0-FOO2"           | "7.0.0"                || -1
+        "7.0.0"                | "7.0.0-FOO2"           || 1
+        "7.0.0-FOO"            | "7.0.0"                || -1
+
+        // Dot-by-dot comparison within pre-release tiers (including SemVer chain and large numeric identifiers)
+        "1.0.0-alpha"          | "1.0.0-alpha.1"        || -1
+        "1.0.0-alpha.1"        | "1.0.0-alpha.beta"     || -1
+        "1.0.0-alpha.1.2"      | "1.0.0-alpha.2.1"      || -1
+        "1.0.0-alpha.beta"     | "1.0.0-beta"           || -1
+        "1.0.0-beta"           | "1.0.0-beta.2"         || -1
+        "1.0.0-beta.2"         | "1.0.0-beta.11"        || -1
+        "1.0.0-beta.11"        | "1.0.0-rc.1"           || -1
+        "1.0.0-rc.1"           | "1.0.0"                || -1
+        "1.0.0-foo"            | "1.0.0-foo.1"          || -1
+        "1.0.0-foo.1"          | "1.0.0-foo.2"          || -1
+        "1.0.0-foo.2"          | "1.0.0-foo.10"         || -1
+        "1.0.0-foo.1"          | "1.0.0-foo.bar"        || -1
+        "1.0.0-dev"            | "1.0.0-pre"            || -1
+        "1.0.0-20130313144700" | "1.0.0-20130313144701" || -1
+        "1.0.0-20130313144701" | "1.0.0-20130313144700" || 1
+        "7.0.0-RC1"            | "7.0.0-RC99999999999999999" || -1
+
+        // Maven/Spring/Hibernate final release qualifiers (.RELEASE, .Final, .GA) equal the final release
+        "2.1.0.RELEASE"        | "2.1.0"                || 0
+        "2.1.0.Final"          | "2.1.0"                || 0
+        "2.1.0.GA"             | "2.1.0"                || 0
+        "7.0.4.RELEASE"        | "7.0.4-SNAPSHOT"       || 1
+        "7.0.4.Final"          | "7.0.4-RC1"            || 1
+
+        // SemVer 2.0 build metadata (+build) is ignored for version precedence
+        "7.0.0+build.1"        | "7.0.0"                || 0
+        "7.0.0+20130313144700" | "7.0.0+exp.sha.5114f85" || 0
+        "7.0.0-beta.1+exp.1"   | "7.0.0-beta.1+exp.2"   || 0
     }
 
     def "sorts mixed milestone, release candidate, snapshot and final versions from oldest to newest"() {
@@ -107,12 +143,9 @@ class VersionComparatorSpec extends Specification {
         e.message.startsWith("Cannot compare versions, $side side [$malformed] is invalid:")
 
         where:
-        side    | version1                  | version2                  | malformed
+        side    | version1                | version2                | malformed
         // Numeric component overflows int
-        "left"  | "99999999999999999.0.0"   | "7.0.0"                   | "99999999999999999.0.0"
-        "right" | "7.0.0"                   | "99999999999999999.0.0"   | "99999999999999999.0.0"
-        // Milestone/release candidate qualifier number overflows int
-        "left"  | "7.0.0-RC99999999999999999" | "7.0.0-RC1"             | "7.0.0-RC99999999999999999"
-        "right" | "7.0.0-M1"                | "7.0.0-M99999999999999999" | "7.0.0-M99999999999999999"
+        "left"  | "99999999999999999.0.0" | "7.0.0"                 | "99999999999999999.0.0"
+        "right" | "7.0.0"                 | "99999999999999999.0.0" | "99999999999999999.0.0"
     }
 }

@@ -18,33 +18,61 @@
  */
 package grails.plugins
 
+import java.util.function.Consumer
+
 import groovy.transform.CompileStatic
 
 import org.springframework.beans.BeansException
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
+import org.springframework.beans.factory.support.GenericBeanDefinition
 import org.springframework.context.ApplicationContext
 import org.springframework.context.ApplicationContextAware
 import org.springframework.context.ConfigurableApplicationContext
 
 import grails.config.Config
-import grails.core.ArtefactHandler
 import grails.core.GrailsApplication
-import grails.core.GrailsApplicationLifeCycle
 import grails.core.support.GrailsApplicationAware
-import grails.spring.BeanBuilder
+import grails.plugins.event.ConfigChangeEvent
+import grails.plugins.event.PluginShutdownEvent
+import grails.plugins.event.PluginStartupEvent
+import grails.plugins.event.ResourceChangeEvent
 import grails.util.Environment
 import org.grails.spring.context.support.MapBasedSmartPropertyOverrideConfigurer
 
 /**
- * Super class for plugins to implement. Plugin implementations should define the various plugin hooks
- * (doWithSpring, doWithApplicationContext, doWithDynamicMethods etc.)
+ * The super class of every Grails plugin. A plugin is a concrete subclass annotated with
+ * {@link grails.plugins.metadata.GrailsPluginDescriptor}, which declares its name, ordering and other
+ * metadata; the subclass overrides the hooks it needs ({@link #beanRegistrar()},
+ * {@link #doWithApplicationContext()}, {@link #onChange(ResourceChangeEvent)} and the rest), and
+ * declares its beans with {@link #beanRegistrar()} or a {@code beans} block.
  *
  * @author Graeme Rocher
  * @since 3.0
  */
 @CompileStatic
-abstract class Plugin implements GrailsApplicationLifeCycle, GrailsApplicationAware, ApplicationContextAware, PluginManagerAware {
+abstract class Plugin implements GrailsApplicationAware, ApplicationContextAware, PluginManagerAware {
+
+    /**
+     * Default no-argument constructor.
+     */
+    protected Plugin() {
+    }
+
+    /**
+     * Constructor-injection option for plugins that prefer receiving their {@link PluginContext}
+     * at construction time rather than via mutable field setters.
+     *
+     * @param context the immutable plugin context
+     * @since 10.0
+     */
+    protected Plugin(PluginContext context) {
+        if (context != null) {
+            this.plugin = context.plugin()
+            this.grailsApplication = context.application()
+            this.pluginManager = context.pluginManager()
+        }
+    }
 
     /**
      * The {@link GrailsApplication} instance
@@ -60,9 +88,9 @@ abstract class Plugin implements GrailsApplicationLifeCycle, GrailsApplicationAw
     GrailsPluginManager pluginManager
 
     /**
-     * The current Grails {@link Environment}
+     * @return The current Grails {@link Environment}
      */
-    Environment environment = Environment.current
+    Environment getEnvironment() { Environment.current }
 
     /**
      * @return The {@link Config} instance for this plugin
@@ -72,16 +100,6 @@ abstract class Plugin implements GrailsApplicationLifeCycle, GrailsApplicationAw
      * The {@link GrailsPluginManager} instance
      */
     GrailsPluginManager getManager() { pluginManager }
-
-    /**
-     * Whether the plugin is enabled
-     */
-    public boolean enabled = true
-
-    /**
-     * List of {@link ArtefactHandler} instances provided by this plugin
-     */
-    final List<ArtefactHandler> artefacts = []
 
     /**
      * The {@link ApplicationContext} instance
@@ -102,107 +120,98 @@ abstract class Plugin implements GrailsApplicationLifeCycle, GrailsApplicationAw
     void setApplicationContext(ApplicationContext applicationContext) throws BeansException {
         this.applicationContext = applicationContext
     }
-/**
-     * Sub classes should override to provide implementations
-     *
-     * @return A closure that defines beans to be executed by Spring
-     * @deprecated since 8.0 in favour of {@link #beanRegistrar()}. The underlying bean builder DSL
-     * remains available but is no longer actively supported and will not receive fixes for new
-     * issues — you are strongly urged to migrate to {@link #beanRegistrar()}.
-     */
-    @Deprecated(since = '8.0')
-    @Override
-    Closure doWithSpring() { null }
-
     /**
      * Sub classes should override to register beans with the Spring Framework
      * {@link org.springframework.beans.factory.BeanRegistry} using a
-     * {@link org.springframework.beans.factory.BeanRegistrar}. This is the modern, Spring-native
-     * replacement for the {@link #doWithSpring()} bean builder DSL.
+     * {@link org.springframework.beans.factory.BeanRegistrar}. With a {@code beans} block, which the
+     * compiler turns into an auto-configuration, it is how a plugin contributes beans.
      *
-     * <p>The returned registrar is applied before Spring Boot auto-configuration is processed, so
-     * beans registered here take precedence over Boot's {@code @ConditionalOnMissingBean} defaults.</p>
+     * <p>The returned registrar is applied before Spring Boot auto-configuration is processed, plugin by
+     * plugin in load order, so beans registered here take precedence over Boot's
+     * {@code @ConditionalOnMissingBean} defaults, and a plugin loaded later replaces a bean of the same
+     * name that an earlier plugin registered. A definition the {@code BeanRegistry} API cannot express,
+     * such as an abstract parent, an alias or autowiring by name, is registered by a
+     * {@link org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor} that the
+     * registrar registers; implementing {@link org.springframework.core.PriorityOrdered} with
+     * {@link org.springframework.core.Ordered#HIGHEST_PRECEDENCE} runs it at the same point.</p>
      *
      * @return A {@link org.springframework.beans.factory.BeanRegistrar} that registers beans,
      * or {@code null} if none (the default)
      * @since 8.0
      */
-    @Override
     BeanRegistrar beanRegistrar() { null }
 
     /**
-     * Registers Spring beans directly against the supplied {@link BeanBuilder}. This is the statically-compilable
-     * alternative to {@link #doWithSpring()}: instead of returning a closure whose delegate the container wires up,
-     * an implementation registers beans against the builder passed as an argument. Subclasses should override.
-     *
-     * A plugin should override either this method or {@link #doWithSpring()}, but not both: the two forms are
-     * alternatives, and defining both causes the plugin to fail to load.
-     *
-     * @param beans The {@link BeanBuilder} to register beans against
+     * Invoked once the {@link ApplicationContext} has been refreshed, for each plugin in load order. This is
+     * where a plugin adds dynamic methods or properties and works with the beans of the refreshed context.
+     * Subclasses should override.
      */
-    void doWithSpring(BeanBuilder beans) {
-        // no-op
-    }
-
-    /**
-     * Invoked in a phase where plugins can add dynamic methods. Subclasses should override
-     */
-    @Override
-    void doWithDynamicMethods() {
-        // no-op
-    }
-
-    /**
-     * Invokes once the {@link ApplicationContext} has been refreshed and after {#doWithDynamicMethods()} is invoked. Subclasses should override
-     */
-    @Override
     void doWithApplicationContext() {
         // no-op
     }
 
     /**
-     * Invoked when a object this plugin is watching changes
+     * Invoked when a watched class or resource changes during development reload.
      *
-     * @param event The event
+     * @param event The typed resource change event
+     * @since 10.0
      */
-    void onChange(Map<String, Object> event) {
+    void onChange(ResourceChangeEvent event) {
         // no-op
     }
 
     /**
-     * Invoked when the application configuration changes
+     * Invoked when the application configuration changes.
      *
-     * @param event The event
+     * @param event The typed config change event
+     * @since 10.0
      */
-    @Override
-    void onConfigChange(Map<String, Object> event) {
-        // no-op
-    }
-
-    @Override
-    void onStartup(Map<String, Object> event) {
-        // no-op
-    }
-    /**
-     * Invoked when the {@link ApplicationContext} is closed
-     *
-     * @param event The event
-     */
-    @Override
-    void onShutdown(Map<String, Object> event) {
+    void onConfigChange(ConfigChangeEvent event) {
         // no-op
     }
 
     /**
-     * Allows a plugin to define beans at runtime. Used primarily for reloading in development mode
+     * Invoked when the Grails application finishes starting up.
      *
-     * @param beanDefinitions The bean definitions
-     * @return The BeanBuilder instance
+     * @param event The typed startup event
+     * @since 10.0
      */
-    void beans(Closure beanDefinitions) {
-        def bb = new BeanBuilder(null, grailsApplication.classLoader)
-        bb.beans(beanDefinitions)
-        bb.registerBeans((BeanDefinitionRegistry) applicationContext)
-        new MapBasedSmartPropertyOverrideConfigurer(grailsApplication: grailsApplication).postProcessBeanFactory(((ConfigurableApplicationContext) applicationContext).beanFactory)
+    void onStartup(PluginStartupEvent event) {
+        // no-op
+    }
+
+    /**
+     * Invoked when the {@link ApplicationContext} is closed (in reverse plugin order).
+     *
+     * @param event The typed shutdown event
+     * @since 10.0
+     */
+    void onShutdown(PluginShutdownEvent event) {
+        // no-op
+    }
+
+    /**
+     * Registers or replaces a bean definition in the live {@link ApplicationContext} during
+     * development-time reloading (for example from {@link #onChange(ResourceChangeEvent)}),
+     * applying Grails configuration bean property overrides afterward.
+     *
+     * @param beanName the Spring bean name to register or replace
+     * @param beanClass the bean implementation class
+     * @param customizer optional customizer for the {@link GenericBeanDefinition}
+     * @since 10.0
+     */
+    protected void registerReloadedBean(String beanName, Class<?> beanClass,
+            Consumer<GenericBeanDefinition> customizer = null) {
+        ConfigurableApplicationContext ctx = getApplicationContext()
+        if (ctx instanceof BeanDefinitionRegistry) {
+            GenericBeanDefinition beanDefinition = new GenericBeanDefinition()
+            beanDefinition.setBeanClass(beanClass)
+            if (customizer != null) {
+                customizer.accept(beanDefinition)
+            }
+            ((BeanDefinitionRegistry) ctx).registerBeanDefinition(beanName, beanDefinition)
+            new MapBasedSmartPropertyOverrideConfigurer(grailsApplication: grailsApplication)
+                    .postProcessBeanFactory(ctx.beanFactory)
+        }
     }
 }

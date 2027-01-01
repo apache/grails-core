@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://grails.apache.org/schemas/plugin-descriptor-v1.schema.json",
+  "title": "Apache Grails Plugin Descriptor",
+  "description": "Compiler-generated descriptor for a Grails 10+ plugin at META-INF/grails/plugins/<name>/plugin.json.",
+  "type": "object",
+  "required": ["schemaVersion", "name", "class"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1,
+      "description": "Descriptor schema version."
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+      "description": "Normalized logical name of the Grails plugin."
+    },
+    "class": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Fully-qualified class name of the concrete grails.plugins.Plugin subclass."
+    },
+    "version": {
+      "type": "string",
+      "description": "Build version of the plugin."
+    },
+    "grailsVersion": {
+      "type": "string",
+      "description": "SemVer 2.0 version range of compatible Grails versions (e.g. '>=10.0.0 <11.0.0', '^10.0.0')."
+    },
+    "autoConfiguration": {
+      "type": "string",
+      "description": "Generated @GrailsBeans sibling @AutoConfiguration class name, if any."
+    },
+    "autoConfigurations": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Additional @AutoConfiguration classes owned by this plugin."
+    },
+    "provides": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Capabilities provided by this plugin."
+    },
+    "requires": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Capabilities required by this plugin."
+    },
+    "after": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Optional plugin or capability names this plugin loads after."
+    },
+    "before": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Optional plugin or capability names this plugin loads before."
+    },
+    "dependsOn": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "Required plugin dependencies mapped to SemVer version ranges."
+    },
+    "evict": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Plugin names evicted by this plugin."
+    },
+    "observe": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Plugin names observed by this plugin for reload events, or '*'."
+    },
+    "environments": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "includes": { "type": "array", "items": { "type": "string" } },
+        "excludes": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "watchedResources": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Ant patterns of files watched in development mode."
+    },
+    "basePackages": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Package prefixes scoping compiled artefact ownership in multi-plugin modules."
+    },
+    "pluginExcludes": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Ant patterns of artefact class names excluded from this plugin."
+    },
+    "providedArtefacts": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Explicitly declared artefact class names contributed by this plugin."
+    },
+    "artefacts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": { "type": "string" }
+      },
+      "description": "Compiled @Artefact classes grouped by artefact type."
+    }
+  }
+}

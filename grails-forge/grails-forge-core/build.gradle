@@ -93,7 +93,7 @@ grailsVersionInfoTask.configure { WriteGrailsVersionInfoTask it ->
     it.versionsDirectory = grailsVersionsPath
     it.endOfSupport = findProperty('grailsEndOfSupport') as String
 }
-sourceSets.main.resources.srcDir(grailsVersionsPath)
+sourceSets.main.resources.srcDir(grailsVersionInfoTask)
 
 tasks.named('build').configure {
     it.dependsOn(grailsVersionInfoTask)

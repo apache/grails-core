@@ -20,6 +20,7 @@ package org.grails.gradle.plugin.views.gsp
 
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.util.regex.Pattern
 import java.util.zip.ZipEntry
 import java.util.zip.ZipException
 import java.util.zip.ZipFile
@@ -93,8 +94,8 @@ class ProjectLibraryFiles {
     /** The ends of the names of the files a compiled page is made of, its class apart. */
     private static final List<String> COMPILED_PAGE_FILES = ['_html.data', '_linenumbers.data']
 
-    /** The index of an artifact's compiled pages. */
-    private static final String COMPILED_PAGE_INDEX = 'gsp/views.properties'
+    /** The index of an artifact's compiled pages: an application's, or one of a plugin beside its descriptor. */
+    private static final Pattern COMPILED_PAGE_INDEX = Pattern.compile('gsp/views\\.properties|META-INF/grails/plugins/[^/]+/views\\.properties')
 
     private ProjectLibraryFiles() {
     }
@@ -464,7 +465,7 @@ class ProjectLibraryFiles {
 
     private static boolean isReadByCompilation(String path) {
         !(path.endsWith('.class') ||
-                path == COMPILED_PAGE_INDEX ||
+                COMPILED_PAGE_INDEX.matcher(path).matches() ||
                 COMPILED_PAGE_FILES.any { String end -> path.endsWith(end) } ||
                 RENDERED_DIRECTORIES.any { String directory -> path.startsWith(directory) })
     }

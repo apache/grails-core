@@ -26,6 +26,7 @@ plugins {
     id 'org.apache.grails.buildsrc.dependency-validator'
     id 'org.apache.grails.gradle.grails-plugin-cli'
     id 'org.apache.grails.buildsrc.compile'
+    id 'org.apache.grails.gradle.grails-plugin-verification'
     id 'org.apache.grails.buildsrc.configuration-metadata'
     id 'org.apache.grails.buildsrc.publish'
     id 'org.apache.grails.buildsrc.sbom'
@@ -49,6 +50,7 @@ dependencies {
 
     compileOnly 'org.aspectj:aspectjrt'
     compileOnly 'org.aspectj:aspectjweaver'
+    compileOnly 'org.springframework.boot:spring-boot-actuator-autoconfigure'
     api 'jakarta.inject:jakarta.inject-api'
     api 'jakarta.persistence:jakarta.persistence-api'
     api 'jakarta.annotation:jakarta.annotation-api'
@@ -95,6 +97,7 @@ dependencies {
 
     testImplementation 'org.springframework:spring-jdbc'
     testImplementation 'org.springframework.boot:spring-boot-test'
+    testImplementation 'org.springframework.boot:spring-boot-actuator-autoconfigure'
     // ApplicationContextRunner's signatures reach AssertJ through ApplicationContextAssertProvider;
     // without it on the classpath Groovy cannot introspect the runner and every call misses.
     testRuntimeOnly 'org.assertj:assertj-core'
@@ -134,6 +137,12 @@ def writeProps = tasks.register('writeGrailsProperties', WriteProperties) {
 
 tasks.named('processResources', ProcessResources) {
     from(writeProps)
+    // The checked-in descriptor of CoreGrailsPlugin records the version it is built at, as a compiled one does
+    def grailsVersion = project.version.toString()
+    inputs.property('grailsVersion', grailsVersion)
+    filesMatching('META-INF/grails/plugins/core/plugin.json') {
+        filter(org.apache.tools.ant.filters.ReplaceTokens, tokens: ['grails.version': grailsVersion])
+    }
 }
 
 apply {

@@ -32,9 +32,11 @@ import grails.config.Settings
 import grails.core.GrailsApplication
 import grails.core.GrailsClass
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
+import grails.plugins.event.ResourceChangeEvent
+import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.rest.Resource
 import grails.rest.render.errors.ValidationProblemDetailFactory
-import grails.util.GrailsUtil
 import org.grails.core.artefact.ControllerArtefactHandler
 import org.grails.core.artefact.DomainClassArtefactHandler
 import org.grails.plugins.web.rest.render.DefaultRendererRegistry
@@ -45,13 +47,13 @@ import org.grails.plugins.web.rest.render.SpringMessageConverters
  * @author Graeme Rocher
  */
 @CompileStatic
+@GrailsPluginDescriptor(
+        provides = [PluginCapabilities.REST],
+        before = ['controllers'],
+        observe = ['domainClass'])
 class RestResponderGrailsPlugin extends Plugin {
 
     private static final Log LOG = LogFactory.getLog(RestResponderGrailsPlugin)
-
-    def version = GrailsUtil.getGrailsVersion()
-    def loadBefore = ['controllers']
-    def observe = ['domainClass']
 
     GrailsApplication grailsApplication
 
@@ -90,7 +92,7 @@ class RestResponderGrailsPlugin extends Plugin {
     }
 
     @Override
-    void onChange(Map<String, Object> event) {
+    void onChange(ResourceChangeEvent event) {
         RestResponderGrailsPlugin.registryResourceControllers(grailsApplication)
     }
 

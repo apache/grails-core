@@ -29,6 +29,8 @@ import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.Environment;
 
+import org.apache.grails.core.plugins.PluginUtils;
+
 /**
  * Registers the native-image resource hints the message bundles need.
  *
@@ -65,6 +67,7 @@ public class I18nRuntimeHintsProcessor implements BeanFactoryInitializationAotPr
             // The descriptors are read at runtime through an exact-name ClassLoader.getResources
             // lookup, so the descriptor itself has to be present in the image.
             resources.registerPattern(I18nDescriptors.DESCRIPTOR_PATH);
+            resources.registerPattern(PluginUtils.PLUGIN_DESCRIPTORS_PREFIX + "*/" + I18nDescriptors.PLUGIN_DESCRIPTOR_FILE);
             for (String basename : basenames) {
                 String path = toResourcePath(basename);
                 resources.registerPattern(path + ".properties");

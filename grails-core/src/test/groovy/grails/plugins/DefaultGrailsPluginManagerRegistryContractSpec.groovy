@@ -18,56 +18,47 @@
  */
 package grails.plugins
 
+import java.nio.file.Path
+
 import grails.core.DefaultGrailsApplication
 import org.apache.grails.core.plugins.DefaultPluginDiscovery
+import org.apache.grails.core.plugins.PluginClassFixtures
 import org.springframework.core.env.StandardEnvironment
 import spock.lang.Specification
+import spock.lang.TempDir
 
 class DefaultGrailsPluginManagerRegistryContractSpec extends Specification {
 
-    void 'the discovery load order consumed by the manager is deterministic for a combined ordering graph'() {
-        given:
-        def pluginClasses = orderingPluginClasses()
-        def expectedLoadOrder = [
-                'registryOrderingRoot',
-                'registryOrderingBefore',
-                'registryOrderingRight',
-                'registryOrderingLeft',
-                'registryOrderingJoin',
-                'registryOrderingTail'
-        ]
+    @TempDir
+    Path tempDir
 
-        when:
-        def loadOrders = (1..3).collect {
-            def discovery = createDiscovery(pluginClasses)
-            createManager(discovery)
-            discovery.getPluginsInLoadOrder()*.name
-        }
+    private final List<URLClassLoader> loaders = []
 
-        then:
-        loadOrders == [expectedLoadOrder, expectedLoadOrder, expectedLoadOrder]
+    void cleanup() {
+        loaders.each { it.close() }
     }
 
-    void 'the loaded registry exposes a deterministic topological order for a combined ordering graph'() {
+    void 'discovery and the loaded registry share one order, whatever order the plugin classes come in'() {
         given:
         def pluginClasses = orderingPluginClasses()
-        def expectedTopologicalOrder = [
+        def expectedOrder = [
                 'registryOrderingBefore',
                 'registryOrderingRoot',
-                'registryOrderingRight',
                 'registryOrderingLeft',
+                'registryOrderingRight',
                 'registryOrderingJoin',
                 'registryOrderingTail'
         ]
 
         when:
-        def topologicalOrders = (1..3).collect {
-            def discovery = createDiscovery(pluginClasses)
-            createManager(discovery).getAllPlugins()*.name
+        def orders = [pluginClasses, pluginClasses.reverse(), pluginClasses.sort(false) { it.name }].collect { List<Class<?>> classes ->
+            def discovery = createDiscovery(classes)
+            def manager = createManager(discovery)
+            [discovery.getPluginsInTopologicalOrder()*.name, manager.getAllPlugins()*.name]
         }
 
         then:
-        topologicalOrders == [expectedTopologicalOrder, expectedTopologicalOrder, expectedTopologicalOrder]
+        orders.every { it == [expectedOrder, expectedOrder] }
     }
 
     void 'the loaded registry de-duplicates plugins and resolves each plugin consistently'() {
@@ -109,44 +100,26 @@ class DefaultGrailsPluginManagerRegistryContractSpec extends Specification {
         manager
     }
 
-    private static List<Class<?>> orderingPluginClasses() {
-        def classLoader = new GroovyClassLoader()
-        [
-                classLoader.parseClass('''
-class RegistryOrderingTailGrailsPlugin {
-    def version = '1.0.0'
-    def loadAfter = ['registryOrderingJoin']
-}
-'''),
-                classLoader.parseClass('''
-class RegistryOrderingJoinGrailsPlugin {
-    def version = '1.0.0'
-    def loadAfter = ['registryOrderingLeft', 'registryOrderingRight']
-}
-'''),
-                classLoader.parseClass('''
-class RegistryOrderingRightGrailsPlugin {
-    def version = '1.0.0'
-    def loadAfter = ['registryOrderingRoot']
-}
-'''),
-                classLoader.parseClass('''
-class RegistryOrderingLeftGrailsPlugin {
-    def version = '1.0.0'
-    def loadAfter = ['registryOrderingRoot']
-}
-'''),
-                classLoader.parseClass('''
-class RegistryOrderingRootGrailsPlugin {
-    def version = '1.0.0'
-}
-'''),
-                classLoader.parseClass('''
-class RegistryOrderingBeforeGrailsPlugin {
-    def version = '1.0.0'
-    def loadBefore = ['registryOrderingRoot']
-}
-''')
+    /**
+     * The ordering plugins, compiled into a root of their own with descriptors written by the compiler,
+     * as a plugin jar does, so that each has the full descriptor and version.
+     */
+    private List<Class<?>> orderingPluginClasses() {
+        Map<String, String> annotations = [
+                RegistryOrderingTailGrailsPlugin  : "after = ['registryOrderingJoin']",
+                RegistryOrderingJoinGrailsPlugin  : "after = ['registryOrderingLeft', 'registryOrderingRight']",
+                RegistryOrderingRightGrailsPlugin : "after = ['registryOrderingRoot']",
+                RegistryOrderingLeftGrailsPlugin  : "after = ['registryOrderingRoot']",
+                RegistryOrderingRootGrailsPlugin  : '',
+                RegistryOrderingBeforeGrailsPlugin: "before = ['registryOrderingRoot']"
         ]
+        Path root = tempDir.resolve("ordering-${loaders.size()}")
+        annotations.each { String className, String attributes ->
+            PluginClassFixtures.compileVersioned(root, '1.0.0', "${className}.groovy",
+                    "@grails.plugins.metadata.GrailsPluginDescriptor(${attributes}) class ${className} extends grails.plugins.Plugin { }")
+        }
+        URLClassLoader classLoader = PluginClassFixtures.loaderOver(root)
+        loaders << classLoader
+        annotations.keySet().collect { String className -> classLoader.loadClass(className) }
     }
 }

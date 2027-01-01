@@ -29,13 +29,13 @@ import org.apache.grails.core.plugins.DefaultPluginDiscovery
 class SpringSecurityCoreGrailsPluginSpec extends Specification {
 
     void 'the plugin loads after the hibernate plugin'() {
-        given: 'the plugins it loads after, with the hibernate plugin declared after it'
+        given: 'the plugins it loads after, the one that provides GORM declared after it and with a name that sorts after it'
         final pluginClassLoader = new GroovyClassLoader()
         final pluginClasses = [
                 stubPlugin(pluginClassLoader, 'ControllersGrailsPlugin'),
                 stubPlugin(pluginClassLoader, 'ServicesGrailsPlugin'),
                 SpringSecurityCoreGrailsPlugin,
-                stubPlugin(pluginClassLoader, 'HibernateGrailsPlugin')
+                stubPlugin(pluginClassLoader, 'TestHibernateGrailsPlugin', "provides = 'gorm'")
         ] as Class[]
         final pluginDiscovery = new DefaultPluginDiscovery(pluginClasses)
         pluginDiscovery.loadPluginsFromClasspath = false
@@ -46,10 +46,13 @@ class SpringSecurityCoreGrailsPluginSpec extends Specification {
         pluginManager.loadPlugins()
 
         then:
-        pluginManager.allPlugins*.name == ['controllers', 'services', 'hibernate', 'springSecurityCore']
+        pluginManager.allPlugins*.name == ['controllers', 'services', 'testHibernate', 'springSecurityCore']
     }
 
-    private static Class<?> stubPlugin(GroovyClassLoader classLoader, String className) {
-        classLoader.parseClass("class $className extends grails.plugins.Plugin { def version = '1.0' }")
+    private static Class<?> stubPlugin(GroovyClassLoader classLoader, String className, String attributes = '') {
+        classLoader.parseClass("""
+            @grails.plugins.metadata.GrailsPluginDescriptor($attributes)
+            class $className extends grails.plugins.Plugin { }
+        """)
     }
 }

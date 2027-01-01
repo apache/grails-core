@@ -128,7 +128,7 @@ class X509RequestSpec extends Specification implements GrailsWebUnitTest {
         ReflectionUtils.securityConfig = conf
         SpringSecurityUtils.reloadSecurityConfig()
         SpringSecurityCoreGrailsPlugin plugin = new SpringSecurityCoreGrailsPlugin(grailsApplication: grailsApplication)
-        defineBeans(plugin.doWithSpring())
+        defineBeans(plugin.beanDefinitions())
         defineBeans { userDetailsService(Users) }
         // the filters of the chain are put in it when the application context is ready, as they are at startup
         plugin.applicationContext = applicationContext

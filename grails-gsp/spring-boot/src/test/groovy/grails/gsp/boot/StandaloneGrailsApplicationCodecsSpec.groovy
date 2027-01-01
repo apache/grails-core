@@ -22,6 +22,7 @@ import org.springframework.context.support.GenericApplicationContext
 import org.springframework.core.env.MapPropertySource
 
 import grails.core.GrailsApplication
+import grails.plugins.metadata.GrailsPluginDescriptor
 import org.grails.commons.CodecArtefactHandler
 import org.grails.encoder.CodecLookup
 import org.grails.plugins.codecs.CodecsGrailsPlugin
@@ -91,7 +92,8 @@ class StandaloneGrailsApplicationCodecsSpec extends Specification {
         StandaloneGrailsApplication grailsApplication = application(['grails.views.gsp.codecs.expression': 'html'])
 
         expect:
-        grailsApplication.getArtefacts(CodecArtefactHandler.TYPE)*.clazz == new CodecsGrailsPlugin().providedArtefacts
+        grailsApplication.getArtefacts(CodecArtefactHandler.TYPE)*.clazz ==
+                (CodecsGrailsPlugin.getAnnotation(GrailsPluginDescriptor).providedArtefacts() as List)
         grailsApplication.getArtefacts('Controller').length == 0
     }
 
