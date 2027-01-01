@@ -296,11 +296,12 @@ project, so two controls limit what runs:
   workflow in `apache/grails-core` follows the same rule unless its `run-tests` input is ticked; in your own fork
   it runs the tests unless the commit message starts with `[skip tests]`.
 * When the tests run, the pull request gets a comment, updated as the workflows finish, with the memory of the test
-  JVMs of every `Test` task in every CI job, compared with the latest run on the target branch: the heap left after
-  garbage collection against the task's heap limit (`maxHeapSize`), the peak, the metaspace and the footprint. 🔴 marks
-  a task at 90 % of its heap limit or more, 📈 one that grew notably; the heap limit is what test suites keep
-  outgrowing, so check those rows before asking for a review. The step summary of each run's Test Memory Report job
-  has the same tables, with every task. To measure on your machine, run a test task with `-PtestMemoryReport` (and
+  JVMs of every `Test` task and of the Groovy and Java compilers of every build in every CI job, compared with the
+  latest run on the target branch: the heap left after garbage collection against the heap limit (`maxHeapSize` of a
+  test task, the 2 GiB of a compiler daemon), the peak, the metaspace and the footprint, the largest increase first. 🔴
+  marks a row at 90 % of its heap limit or more, 📈 one that grew notably; these limits are what test suites and
+  compilations keep outgrowing, so check those rows before asking for a review. The step summary of each run's Test Memory Report job
+  has the same tables, with every task. To measure on your machine, run a test or compile task with `-PtestMemoryReport` (and
   `--rerun`), then `.github/scripts/test-memory-report.sh collect local build/test-memory.json` and
   `.github/scripts/test-memory-report.sh render build/test-memory.json`. The "Test memory report" section of
   `AGENTS.md` explains every column.
