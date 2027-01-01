@@ -32,7 +32,7 @@ import org.grails.datastore.mapping.query.criteria.FunctionComparison;
  * Handles criteria that apply a SQL/HQL function to a property before comparison,
  * such as {@code upper(name) == 'A'} or {@code year(birthDate) > 2000}.
  *
- * @since 8.0.1
+ * @since 8.0.3
  */
 class FunctionCallingCriterionHandler implements InternalCriterionHandler<FunctionCallingCriterion> {
 
@@ -47,7 +47,7 @@ class FunctionCallingCriterionHandler implements InternalCriterionHandler<Functi
             throw new UnsupportedOperationException(e.getMessage(), e);
         }
         String functionName = comparison.getFunctionName();
-        Expression<?> propertyPath = context.resolvePath(comparison.getProperty());
+        Expression<?> propertyPath = context.getQueryContext().getFullyQualifiedExpression(comparison.getProperty());
         if (propertyPath == null) {
             throw new ConfigurationException("Cannot resolve property [" + comparison.getProperty() + "] in a " + functionName + " function call");
         }
@@ -59,7 +59,7 @@ class FunctionCallingCriterionHandler implements InternalCriterionHandler<Functi
             case IS_NOT_NULL:
                 return cb.isNotNull(left);
             case IN_SUBQUERY:
-                return left.in(PropertyCriterionHandler.buildSubquery(context, left, comparison.getSubquery(), comparison.getProperty()));
+                return left.in(PropertyCriterionHandler.buildValueSubquery(context, left, comparison.getSubquery(), comparison.getProperty()));
             case IN_VALUES:
                 if (comparison.getValues().isEmpty()) {
                     // no value is a member of an empty list, so its negation holds for every row, a null function result included,
@@ -77,11 +77,11 @@ class FunctionCallingCriterionHandler implements InternalCriterionHandler<Functi
             case ILIKE:
                 return cb.ilike((Expression<String>) left, (String) comparison.getOperand());
             case RLIKE:
-                return PropertyCriterionHandler.handleRLike(cb, (Expression<String>) left,
+                return PropertyCriterionHandler.handleRLike(context, (Expression<String>) left,
                         (Query.RLike) criterion.getPropertyCriterion());
             case COMPARE_SUBQUERY:
                 return compare(cb, comparison.getOperator(), left, (Expression<? extends Comparable>)
-                        PropertyCriterionHandler.buildSubquery(context, left, comparison.getSubquery(), comparison.getProperty()));
+                        PropertyCriterionHandler.buildValueSubquery(context, left, comparison.getSubquery(), comparison.getProperty()));
             default:
                 Object value = comparison.getOperand();
                 if (FunctionComparison.needsLiteral(value)) {

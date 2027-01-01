@@ -119,6 +119,23 @@ public class GrailsWebRequest extends DispatcherServletWebRequest {
     }
 
     /**
+     * Creates a web request for the request and the response of another web request, with its application attributes,
+     * as {@link #GrailsWebRequest(HttpServletRequest, HttpServletResponse, GrailsApplicationAttributes)} does, that
+     * shares the encoding state registry of the other web request rather than taking that of the web request the
+     * request holds. Creating it doesn't read the request, so it can be created for a request that another thread
+     * processes, and that the container may be done with, as for a task started during the request.
+     *
+     * @param webRequest the web request of the request
+     * @since 8.0.3
+     */
+    protected GrailsWebRequest(GrailsWebRequest webRequest) {
+        super(webRequest.getCurrentRequest(), webRequest.getCurrentResponse());
+        this.attributes = webRequest.getAttributes();
+        this.applicationContext = attributes.getApplicationContext();
+        this.encodingStateRegistry = webRequest.getEncodingStateRegistry();
+    }
+
+    /**
      * Returns the {@link GrailsApplicationAttributes} for the given servlet context, creating it on first
      * use and caching it in the servlet context afterwards.
      * <p>
@@ -531,15 +548,28 @@ public class GrailsWebRequest extends DispatcherServletWebRequest {
 
     /**
      * Looks up the current Grails WebRequest instance
-     * @return The GrailsWebRequest instance
+     * @return The GrailsWebRequest instance, or {@code null} when there is none or it is {@linkplain #isDetached()
+     *         detached}
      */
     public static @Nullable GrailsWebRequest lookup() {
         GrailsWebRequest webRequest = null;
         RequestAttributes requestAttributes = RequestContextHolder.getRequestAttributes();
-        if (requestAttributes instanceof GrailsWebRequest) {
-            webRequest = (GrailsWebRequest) requestAttributes;
+        if (requestAttributes instanceof GrailsWebRequest grailsWebRequest && !grailsWebRequest.isDetached()) {
+            webRequest = grailsWebRequest;
         }
         return webRequest;
+    }
+
+    /**
+     * Whether the request this web request was created for has completed while the web request is still bound to
+     * a thread, as the web request of a task that outlives the request it was started during is. {@link #lookup()}
+     * does not return a detached web request, so code that runs on behaves as it does outside a request.
+     *
+     * @return {@code false}, unless a subclass detaches the web request
+     * @since 8.0.2
+     */
+    protected boolean isDetached() {
+        return false;
     }
 
     /**

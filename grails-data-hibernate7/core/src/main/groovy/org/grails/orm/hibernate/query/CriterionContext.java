@@ -26,8 +26,9 @@ import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.ParameterExpression;
-import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.Subquery;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 
@@ -42,11 +43,7 @@ import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernatePersistentP
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernateToManyProperty;
 
 /**
- * Encapsulates the execution context for converting a {@link Query.QueryElement} into a JPA {@link Predicate}.
- * Holds the query, root, query context, persistent entity, criteria builder, conversion service,
- * and predicate generator reference, providing helper methods for property resolution and value conversion.
- *
- * @since 8.0.1
+ * What a handler needs to convert one criterion: the query, its level and the value conversion.
  */
 class CriterionContext {
 
@@ -54,99 +51,110 @@ class CriterionContext {
     private final From<?, ?> root;
     private final JpaQueryContext queryContext;
     private final GrailsHibernatePersistentEntity entity;
+    private final PredicateGenerator generator;
     private final HibernateCriteriaBuilder criteriaBuilder;
     private final ConversionService conversionService;
-    private final PredicateGenerator generator;
+    private final boolean comparedAsStatement;
 
-    public CriterionContext(
+    CriterionContext(
             AbstractQuery<?> criteriaQuery,
             From<?, ?> root,
             JpaQueryContext queryContext,
             GrailsHibernatePersistentEntity entity,
+            PredicateGenerator generator,
             HibernateCriteriaBuilder criteriaBuilder,
             ConversionService conversionService,
-            PredicateGenerator generator) {
+            boolean comparedAsStatement) {
         this.criteriaQuery = criteriaQuery;
         this.root = root;
         this.queryContext = queryContext;
         this.entity = entity;
+        this.generator = generator;
         this.criteriaBuilder = criteriaBuilder;
         this.conversionService = conversionService;
-        this.generator = generator;
+        this.comparedAsStatement = comparedAsStatement;
     }
 
-    public AbstractQuery<?> getCriteriaQuery() {
+    AbstractQuery<?> getCriteriaQuery() {
         return criteriaQuery;
     }
 
-    public From<?, ?> getRoot() {
+    From<?, ?> getRoot() {
         return root;
     }
 
-    public JpaQueryContext getQueryContext() {
+    JpaQueryContext getQueryContext() {
         return queryContext;
     }
 
-    public GrailsHibernatePersistentEntity getEntity() {
+    GrailsHibernatePersistentEntity getEntity() {
         return entity;
     }
 
-    public HibernateCriteriaBuilder getCriteriaBuilder() {
+    HibernateCriteriaBuilder getCriteriaBuilder() {
         return criteriaBuilder;
     }
 
-    public ConversionService getConversionService() {
+    ConversionService getConversionService() {
         return conversionService;
     }
 
-    public PredicateGenerator getGenerator() {
-        return generator;
+    boolean isComparedAsStatement() {
+        return comparedAsStatement;
     }
 
     /**
-     * Whether the criteria compare as the statement of an update or a delete does, see
-     * {@link PredicateGenerator#setComparedAsStatement(boolean)}.
+     * Converts the criteria of the same query level.
      */
-    public boolean isComparedAsStatement() {
-        return generator.isComparedAsStatement();
+    Predicate[] getPredicates(List<? extends Query.QueryElement> criteria) {
+        return getPredicates(root, criteria, queryContext, entity);
+    }
+
+    /**
+     * Converts the criteria of a nested level, such as the block of an association.
+     */
+    Predicate[] getPredicates(From<?, ?> nestedRoot, List<? extends Query.QueryElement> criteria,
+            JpaQueryContext nestedContext, GrailsHibernatePersistentEntity nestedEntity) {
+        return generator.getPredicates(criteriaQuery, nestedRoot, criteria, nestedContext, nestedEntity);
     }
 
     /**
      * Creates the query of a subquery, which compares as the query that it belongs to does.
      */
-    public JpaCriteriaQueryCreator<?> subqueryCreator(Query.ProjectionList projections, QueryableCriteria<?> subquery) {
-        JpaCriteriaQueryCreator<?> creator = new JpaCriteriaQueryCreator<>(projections, criteriaBuilder,
+    JpaCriteriaQueryCreator<?> subqueryCreator(Query.ProjectionList projections, QueryableCriteria<?> subquery) {
+        var creator = new JpaCriteriaQueryCreator<>(projections, criteriaBuilder,
                 (GrailsHibernatePersistentEntity) subquery.getPersistentEntity(), (DetachedCriteria<?>) subquery, conversionService);
-        creator.setComparedAsStatement(isComparedAsStatement());
+        creator.setComparedAsStatement(comparedAsStatement);
         return creator;
     }
 
-    public CriterionContext withRoot(From<?, ?> newRoot, JpaQueryContext newQueryContext, GrailsHibernatePersistentEntity newEntity) {
-        return new CriterionContext(criteriaQuery, newRoot, newQueryContext, newEntity, criteriaBuilder, conversionService, generator);
-    }
-
-    public Expression<?> resolvePath(String propertyName) {
-        return queryContext != null ? queryContext.getFullyQualifiedExpression(propertyName) : null;
-    }
-
-    public boolean isCollectionPath(Expression<?> expression) {
-        if (expression instanceof Path<?> path) {
+    boolean isCollectionPath(Expression<?> expression) {
+        if (expression instanceof jakarta.persistence.criteria.Path<?> path) {
             return Collection.class.isAssignableFrom(path.getJavaType());
         }
         return false;
     }
 
     @SuppressWarnings("unchecked")
-    public Expression<Collection<?>> resolveCollectionPath(Expression<?> expression) {
+    Expression<Collection<?>> resolveCollectionPath(Expression<?> expression) {
         if (expression instanceof Join<?, ?> join && join.getParent() != null && join.getAttribute() != null) {
             return (Expression<Collection<?>>) (Expression<?>) join.getParent().get(join.getAttribute().getName());
         }
         return (Expression<Collection<?>>) expression;
     }
 
-    public Object convertValue(String propertyName, Object value, Expression<?> propertyPath) {
+    /**
+     * Selects the instances of a subquery that has no projection, as the statement of an update or a delete does.
+     */
+    @SuppressWarnings("unchecked")
+    static void selectInstances(Subquery<?> subquery) {
+        Root<?> root = subquery.getRoots().iterator().next();
+        ((Subquery<Object>) subquery).select((Expression<Object>) (Expression<?>) root);
+    }
+
+    Object convertValue(String propertyName, Object value, Expression<?> propertyPath) {
         if (value == null) {
-            if (isComparedAsStatement()) {
+            if (comparedAsStatement) {
                 // the statement of an update or a delete binds the null, and the comparison with it is unknown, so that
                 // it matches no row, also where the criteria negate it
                 return null;
@@ -170,7 +178,7 @@ class CriterionContext {
             }
         }
 
-        if (targetType != null && conversionService != null && conversionService.canConvert(value.getClass(), targetType)) {
+        if (targetType != null && conversionService.canConvert(value.getClass(), targetType)) {
             if (!Collection.class.isAssignableFrom(targetType) || Collection.class.isAssignableFrom(value.getClass())) {
                 return conversionService.convert(value, targetType);
             }
@@ -186,7 +194,7 @@ class CriterionContext {
      * {@link java.io.Serializable}.
      */
     @SuppressWarnings("unchecked")
-    public Object convertComparisonValue(String propertyName, Object value, Expression<?> propertyPath) {
+    Object convertComparisonValue(String propertyName, Object value, Expression<?> propertyPath) {
         if (value instanceof PropertyArithmetic pa) {
             Expression<Number> left = (Expression<Number>) queryContext.getFullyQualifiedExpression(pa.propertyName());
             Expression<Number> right = (Expression<Number>) criteriaBuilder.literal(pa.operand());
@@ -207,20 +215,12 @@ class CriterionContext {
      * property's Java type, bound once the query is created, so Hibernate types it from the property it is compared
      * with, as it does for an HQL parameter.
      */
-    public Expression<?> asExpression(Object value, Expression<?> propertyPath) {
+    Expression<?> asExpression(Object value, Expression<?> propertyPath) {
         if (value instanceof Expression<?> expression) {
             return expression;
         }
         ParameterExpression<?> parameter = criteriaBuilder.parameter(propertyPath.getJavaType());
         queryContext.bindParameter(parameter, value);
         return parameter;
-    }
-
-    public Predicate handle(Query.QueryElement criterion) {
-        return generator.handleCriterion(criteriaQuery, root, queryContext, entity, criterion);
-    }
-
-    public Predicate[] getPredicates(List<? extends Query.QueryElement> criteria) {
-        return generator.getPredicates(criteriaQuery, root, criteria, queryContext, entity);
     }
 }

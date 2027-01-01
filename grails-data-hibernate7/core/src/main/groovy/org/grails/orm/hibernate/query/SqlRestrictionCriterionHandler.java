@@ -21,30 +21,31 @@ package org.grails.orm.hibernate.query;
 import java.util.List;
 
 import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.ParameterExpression;
 import jakarta.persistence.criteria.Predicate;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 
+import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
+
 /**
- * Handles raw native SQL restriction criteria with optional parameter binding and alias substitution.
- *
- * @since 8.0.1
+ * Converts a restriction written in native SQL.
  */
 class SqlRestrictionCriterionHandler implements InternalCriterionHandler<SqlRestriction> {
 
     @Override
     public Predicate handle(CriterionContext context, SqlRestriction restriction) {
+        From<?, ?> root = context.getRoot();
+        JpaQueryContext fromsByProvider = context.getQueryContext();
+        GrailsHibernatePersistentEntity entity = context.getEntity();
         HibernateCriteriaBuilder criteriaBuilder = context.getCriteriaBuilder();
-        List<Expression<?>> arguments = PredicateGenerator.nativeSqlArguments(
-                criteriaBuilder, restriction.sql(), context.getRoot(), context.getEntity());
-
+        List<Expression<?>> arguments = PredicateGenerator.nativeSqlArguments(criteriaBuilder, restriction.sql(), root, entity);
         for (Object value : restriction.values()) {
             ParameterExpression<?> parameter = criteriaBuilder.parameter(value.getClass());
-            context.getQueryContext().bindParameter(parameter, value);
+            fromsByProvider.bindParameter(parameter, value);
             arguments.add(parameter);
         }
-
         return criteriaBuilder.isTrue(criteriaBuilder.function(
                 GrailsSqlRestrictionFunction.NAME, Boolean.class, arguments.toArray(new Expression<?>[0])));
     }

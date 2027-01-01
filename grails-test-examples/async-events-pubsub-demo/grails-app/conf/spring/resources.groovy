@@ -17,6 +17,22 @@
  *  under the License.
  */
 
+import org.springframework.boot.web.servlet.FilterRegistrationBean
+import org.springframework.boot.web.servlet.ServletListenerRegistrationBean
+
+import pubsub.demo.RequestCleanupListener
+import pubsub.demo.TaskRequestFailureFilter
+
 // Place your Spring DSL code here
 beans = {
+    taskRequestFailureFilter(FilterRegistrationBean) {
+        filter = { TaskRequestFailureFilter filter ->
+            taskRequestService = ref('taskRequestService')
+        }
+        urlPatterns = ['/taskRequest/failedInFilter']
+    }
+    // Ordered ahead of the listeners whose order is not set, as an application can order its listeners
+    requestCleanupListener(ServletListenerRegistrationBean, new RequestCleanupListener()) {
+        order = 0
+    }
 }

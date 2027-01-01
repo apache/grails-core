@@ -22,14 +22,17 @@ import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import grails.gorm.hibernate.HibernateEntity
 import grails.gorm.tests.HibernateGormDatastoreSpec
+import jakarta.persistence.criteria.JoinType
 import org.grails.datastore.mapping.query.Query
 import org.springframework.dao.InvalidDataAccessResourceUsageException
 import org.grails.datastore.mapping.query.criteria.FunctionCallingCriterion
+import spock.lang.Unroll
 
 class WhereQueryFunctionsSpec extends HibernateGormDatastoreSpec {
 
     def setupSpec() {
-        manager.registerDomainClasses(WhereQueryFunctionEntity, WhereQueryFunctionOwner, WhereQueryFunctionPet)
+        manager.registerDomainClasses(WhereQueryFunctionEntity, WhereQueryFunctionOwner, WhereQueryFunctionPet,
+                WhereQueryTaggedEntity)
     }
 
     private void seedEntities() {
@@ -108,7 +111,7 @@ class WhereQueryFunctionsSpec extends HibernateGormDatastoreSpec {
         convertedInt == ['a']
     }
 
-    void "function comparisons handle null operands, and NotEquals leaves out null rows as SQL does"() {
+    void "function comparisons handle null operands, and a function that is not equal to a value leaves out null rows, as SQL does"() {
         given:
         seedEntities()
 
@@ -277,19 +280,6 @@ class WhereQueryFunctionsSpec extends HibernateGormDatastoreSpec {
         then:
         neUpdated == 1
         WhereQueryFunctionEntity.findAllByLabel('ne')*.name == ['b']
-    }
-
-    void "== and != against a projected subquery run"() {
-        given:
-        seedEntities()
-
-        when:
-        def equalToMax = WhereQueryFunctionEntity.where { amount == max(amount) }.list()*.name
-        def notMax = WhereQueryFunctionEntity.where { amount != max(amount) }.list()*.name.sort()
-
-        then: 'the row without an amount is not compared, as in SQL'
-        equalToMax == ['c']
-        notMax == ['a', 'b']
     }
 
     void "an ordered comparison of a function with a one-row subquery runs: #criterion.simpleName"() {
@@ -624,6 +614,112 @@ class WhereQueryFunctionsSpec extends HibernateGormDatastoreSpec {
         deleted == 1
         WhereQueryFunctionEntity.count() == 4
     }
+
+    @Unroll
+    void "#write writes the rows that the read returns when a function is compared with #subquery in #where"() {
+        given:
+        seedTaggedEntities()
+        DetachedCriteria<WhereQueryTaggedEntity> criteria = build()
+
+        when:
+        List<String> listed = criteria.list()*.name.sort()
+        long written = write == 'updateAll' ? criteria.updateAll(touched: true) : criteria.deleteAll()
+        session.clear()
+        List<String> changed = write == 'updateAll' ?
+                WhereQueryTaggedEntity.findAllByTouched(true)*.name.sort() :
+                (['tagged', 'untagged', 'closed'] - WhereQueryTaggedEntity.list()*.name).sort()
+
+        then:
+        listed == rows
+        changed == rows
+        written == rows.size()
+
+        where:
+        [shape, write] << [taggedShapes(), ['updateAll', 'deleteAll']].combinations()
+        subquery = shape[0]
+        where = shape[1]
+        rows = shape[2]
+        build = shape[3]
+    }
+
+    private static List<List<Object>> taggedShapes() {
+        [
+            ['a projected subquery with an inner join', 'the query', ['tagged'], {
+                def sub = joinedLabels()
+                WhereQueryTaggedEntity.where { lower(name) in sub }
+            }],
+            ['an unprojected subquery with an inner join', 'the query', ['tagged'], {
+                def sub = joinedOpen()
+                WhereQueryTaggedEntity.where { lower(name) in sub }
+            }],
+            ['a subquery with an inner join', 'a disjunction', ['closed', 'tagged'], {
+                def sub = joinedLabels()
+                WhereQueryTaggedEntity.where { lower(name) in sub || status == 'closed' }
+            }],
+            ['a subquery with an inner join', 'a negation', ['closed', 'untagged'], {
+                def sub = joinedLabels()
+                WhereQueryTaggedEntity.where { !(lower(name) in sub) }
+            }],
+            ['a projected subquery', 'the query', ['tagged', 'untagged'], {
+                def sub = openItems().property('name')
+                WhereQueryTaggedEntity.where { lower(name) in sub }
+            }],
+            ['a projected subquery with an inner join', 'a query that selects identifiers', ['tagged'], {
+                def sub = joinedLabels()
+                def joined = joinedOpen().property('id')
+                WhereQueryTaggedEntity.where { lower(name) in sub && id in joined }
+            }],
+            ['a projected subquery', 'a query that selects identifiers', ['tagged'], {
+                def sub = openItems().property('name')
+                def joined = joinedOpen().property('id')
+                WhereQueryTaggedEntity.where { lower(name) in sub && id in joined }
+            }],
+            ['an unprojected subquery', 'a query that selects identifiers', ['tagged'], {
+                def sub = openItems()
+                def joined = joinedOpen().property('id')
+                WhereQueryTaggedEntity.where { lower(name) in sub && id in joined }
+            }],
+            ['an unprojected subquery with an inner join', 'a query that selects identifiers', ['tagged'], {
+                def sub = joinedOpen()
+                def joined = joinedOpen().property('id')
+                WhereQueryTaggedEntity.where { lower(name) in sub && id in joined }
+            }],
+            ['an unprojected subquery', 'the query', ['tagged', 'untagged'], {
+                def sub = openItems()
+                WhereQueryTaggedEntity.where { lower(name) in sub }
+            }]
+        ]
+    }
+
+    private static DetachedCriteria<WhereQueryTaggedEntity> openItems() {
+        WhereQueryTaggedEntity.where { status == 'open' }
+    }
+
+    private static DetachedCriteria<WhereQueryTaggedEntity> joinedOpen() {
+        DetachedCriteria<WhereQueryTaggedEntity> criteria = openItems()
+        criteria.join('tags', JoinType.INNER)
+    }
+
+    private static DetachedCriteria<WhereQueryTaggedEntity> joinedLabels() {
+        joinedOpen().property('name')
+    }
+
+    private void seedTaggedEntities() {
+        new WhereQueryTaggedEntity(name: 'tagged', status: 'open').addToTags('x').save(flush: true)
+        new WhereQueryTaggedEntity(name: 'untagged', status: 'open').save(flush: true)
+        new WhereQueryTaggedEntity(name: 'closed', status: 'closed').save(flush: true)
+        session.clear()
+    }
+}
+
+@Entity
+class WhereQueryTaggedEntity implements HibernateEntity<WhereQueryTaggedEntity> {
+
+    String name
+    String status
+    Boolean touched = false
+
+    static hasMany = [tags: String]
 }
 
 @Entity

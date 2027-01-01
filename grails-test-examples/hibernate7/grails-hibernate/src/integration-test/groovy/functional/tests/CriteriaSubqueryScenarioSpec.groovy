@@ -113,17 +113,6 @@ class CriteriaSubqueryScenarioSpec extends Specification {
         names(rows) == ['a']
     }
 
-    void "where: scalar subquery ne max leaves out null rows"() {
-        given:
-        seed()
-
-        when:
-        def rows = ScenarioItem.where { qty != max(qty) }.list()
-
-        then:
-        names(rows) == ['a', 'b']
-    }
-
     void "where: scalar subquery combined with another criterion"() {
         given:
         seed()

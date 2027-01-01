@@ -18,9 +18,12 @@
  */
 package org.grails.datastore.mapping.query.criteria
 
+import org.springframework.core.convert.ConversionService
 import org.springframework.core.convert.support.DefaultConversionService
 import spock.lang.Specification
 import spock.lang.Unroll
+
+import org.grails.datastore.mapping.query.Query
 
 class FunctionOperandSpec extends Specification {
 
@@ -29,8 +32,7 @@ class FunctionOperandSpec extends Specification {
     @Unroll
     void "#number (#type) is #whole as a whole int"() {
         expect:
-        FunctionCallingCriterion.isWholeInt(number) == whole
-        FunctionCallingCriterion.isFractional(number) == !whole
+        FunctionComparison.needsLiteral(number) == !whole
 
         where:
         number                                | whole
@@ -78,15 +80,15 @@ class FunctionOperandSpec extends Specification {
 
     void "a value that is not a number is not fractional"() {
         expect:
-        !FunctionCallingCriterion.isFractional('3.5')
-        !FunctionCallingCriterion.isFractional(null)
-        !FunctionCallingCriterion.isFractional(new Date())
+        !FunctionComparison.needsLiteral('3.5')
+        !FunctionComparison.needsLiteral(null)
+        !FunctionComparison.needsLiteral(new Date())
     }
 
     @Unroll
     void "#function takes #value as #expected (#expected.class.simpleName) with a conversion service"() {
         when:
-        def operand = FunctionCallingCriterion.convertOperand(conversion, function, value)
+        def operand = operandOf(conversion, function, value)
 
         then:
         operand == expected
@@ -114,14 +116,14 @@ class FunctionOperandSpec extends Specification {
 
     void "no operand is a null operand, whatever the function and the service"() {
         expect:
-        FunctionCallingCriterion.convertOperand(conversion, 'length', null) == null
-        FunctionCallingCriterion.convertOperand(null, 'upper', null) == null
+        operandOf(conversion, 'length', null) == null
+        operandOf(null, 'upper', null) == null
     }
 
     @Unroll
     void "without a conversion service #function leaves #value as #expected"() {
         when:
-        def operand = FunctionCallingCriterion.convertOperand(null, function, value)
+        def operand = operandOf(null, function, value)
 
         then:
         operand == expected
@@ -137,5 +139,9 @@ class FunctionOperandSpec extends Specification {
         'upper'  | "A${'B'}"  | 'AB'
         'upper'  | 3.5d       | '3.5'
         'lower'  | 7          | '7'
+    }
+
+    private static Object operandOf(ConversionService service, String function, Object value) {
+        FunctionComparison.of(new FunctionCallingCriterion(function, new Query.GreaterThan('name', value)), service).operand
     }
 }

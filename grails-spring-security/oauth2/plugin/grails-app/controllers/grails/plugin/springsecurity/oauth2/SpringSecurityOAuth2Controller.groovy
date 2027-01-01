@@ -103,11 +103,11 @@ class SpringSecurityOAuth2Controller {
         int colon = hostAndPort.lastIndexOf(':')
         String host = colon >= 0 ? hostAndPort.substring(0, colon) : hostAndPort
         String port = colon >= 0 ? hostAndPort.substring(colon + 1) : ''
-        if (!host || host.startsWith('[') || (port && !port.every { String digit -> Character.isDigit(digit.charAt(0)) })) {
+        if (!host || host.startsWith('[') || (port && !port.every { String digit -> digit >= '0' && digit <= '9' })) {
             return null
         }
         try {
-            IDN.toASCII(host, IDN.USE_STD3_ASCII_RULES)
+            IDN.toASCII(host, IDN.USE_STD3_ASCII_RULES | IDN.ALLOW_UNASSIGNED)
             return host
         } catch (IllegalArgumentException ignored) {
             return null

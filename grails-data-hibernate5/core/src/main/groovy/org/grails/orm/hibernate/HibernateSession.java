@@ -19,6 +19,7 @@
 package org.grails.orm.hibernate;
 
 import java.io.Serializable;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -51,6 +52,7 @@ import org.hibernate.type.Type;
 
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.convert.ConversionService;
+import org.springframework.dao.InvalidDataAccessResourceUsageException;
 
 import org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria;
 import org.grails.datastore.gorm.timestamp.DefaultTimestampProvider;
@@ -65,6 +67,7 @@ import org.grails.datastore.mapping.model.types.ToOne;
 import org.grails.datastore.mapping.proxy.ProxyHandler;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.QueryableCriteria;
+import org.grails.datastore.mapping.query.criteria.FunctionCallingCriterion;
 import org.grails.datastore.mapping.query.event.PostQueryEvent;
 import org.grails.datastore.mapping.query.event.PreQueryEvent;
 import org.grails.datastore.mapping.query.jpa.JpaQueryBuilder;
@@ -119,12 +122,72 @@ public class HibernateSession extends AbstractHibernateSession {
     }
 
     /**
+     * {@code AbstractDetachedCriteria.defaultMax} and {@code defaultOffset}, read by reflection because this patch
+     * line adds no public accessor for them. From 8.1.x on, the criteria has getters for them.
+     */
+    private static final Field DEFAULT_MAX = criteriaField("defaultMax");
+    private static final Field DEFAULT_OFFSET = criteriaField("defaultOffset");
+
+    private static Field criteriaField(String name) {
+        try {
+            Field field = AbstractDetachedCriteria.class.getDeclaredField(name);
+            field.setAccessible(true);
+            return field;
+        }
+        catch (NoSuchFieldException e) {
+            throw new IllegalStateException("AbstractDetachedCriteria has no field " + name, e);
+        }
+    }
+
+    private static Integer criteriaValue(Field field, AbstractDetachedCriteria<?> criteria) {
+        try {
+            return (Integer) field.get(criteria);
+        }
+        catch (IllegalAccessException e) {
+            throw new IllegalStateException("Cannot read " + field.getName() + " of " + criteria.getClass().getName(), e);
+        }
+    }
+
+    /**
+     * A bulk {@code delete} or {@code update} statement has no {@code LIMIT} or {@code OFFSET}, so a
+     * criteria that carries {@code max} or an {@code offset} would write to every matching row. Refuse it. An
+     * {@code offset} of 0 skips no rows, so it is no page: the query lists the rows that the write changes, and it is
+     * accepted. Any other {@code offset}, negative ones included, is refused, as is {@code max}.
+     */
+    private static void rejectPagination(QueryableCriteria<?> criteria, String operation) {
+        if (!(criteria instanceof AbstractDetachedCriteria)) {
+            return;
+        }
+        Integer max = criteriaValue(DEFAULT_MAX, (AbstractDetachedCriteria<?>) criteria);
+        Integer offset = criteriaValue(DEFAULT_OFFSET, (AbstractDetachedCriteria<?>) criteria);
+        // an offset of 0 skips no rows: the query lists the rows that a bulk write changes, so it is not a page
+        boolean skipsRows = offset != null && offset != 0;
+        if (max == null && !skipsRows) {
+            return;
+        }
+        StringBuilder unsupported = new StringBuilder();
+        if (max != null) {
+            unsupported.append("max(").append(max).append(')');
+        }
+        if (skipsRows) {
+            if (unsupported.length() > 0) {
+                unsupported.append(", ");
+            }
+            unsupported.append("offset(").append(offset).append(')');
+        }
+        throw new InvalidDataAccessResourceUsageException(operation + " cannot limit the rows it writes to, " +
+                "so it does not support " + unsupported + ": call it before max or offset are applied to the query, " +
+                "which a criteria cannot drop once they are set, or select the ids first and write by id");
+    }
+
+    /**
      * Deletes all objects matching the given criteria.
      *
      * @param criteria The criteria
      * @return The total number of records deleted
      */
     public long deleteAll(final QueryableCriteria criteria) {
+        rejectPagination(criteria, "deleteAll()");
         return getHibernateTemplate().execute((GrailsHibernateTemplate.HibernateCallback<Integer>) session -> {
             JpaQueryBuilder builder = new JpaQueryBuilder(criteria);
             builder.setConversionService(getMappingContext().getConversionService());
@@ -156,6 +219,7 @@ public class HibernateSession extends AbstractHibernateSession {
      * @return The total number of records updated
      */
     public long updateAll(final QueryableCriteria criteria, final Map<String, Object> properties) {
+        rejectPagination(criteria, "updateAll()");
         return getHibernateTemplate().execute((GrailsHibernateTemplate.HibernateCallback<Integer>) session -> {
             JpaQueryBuilder builder = new JpaQueryBuilder(criteria);
             builder.setConversionService(getMappingContext().getConversionService());
@@ -209,6 +273,10 @@ public class HibernateSession extends AbstractHibernateSession {
             else if (criterion instanceof Query.PropertyCriterion && ((Query.PropertyCriterion) criterion).getValue() instanceof QueryableCriteria) {
                 subquery = (QueryableCriteria) ((Query.PropertyCriterion) criterion).getValue();
             }
+            else if (criterion instanceof FunctionCallingCriterion &&
+                    ((FunctionCallingCriterion) criterion).getPropertyCriterion().getValue() instanceof QueryableCriteria) {
+                subquery = (QueryableCriteria) ((FunctionCallingCriterion) criterion).getPropertyCriterion().getValue();
+            }
             if (subquery != null) {
                 if (subquery instanceof AbstractDetachedCriteria) {
                     for (JoinType type : ((AbstractDetachedCriteria<?>) subquery).getJoinTypes().values()) {
@@ -226,10 +294,63 @@ public class HibernateSession extends AbstractHibernateSession {
     }
 
     /**
+     * Whether the criteria compare the result of a function, outside a subquery.
+     *
+     * @throws InvalidDataAccessResourceUsageException when a subquery compares the result of a function, or a
+     *     function is compared with a subquery
+     */
+    private static boolean comparesFunction(List<Query.Criterion> criteria) {
+        boolean found = false;
+        for (Query.Criterion criterion : criteria) {
+            if (criterion instanceof FunctionCallingCriterion) {
+                Query.PropertyCriterion wrapped = ((FunctionCallingCriterion) criterion).getPropertyCriterion();
+                boolean comparesSubquery = wrapped instanceof Query.In ? ((Query.In) wrapped).getSubquery() != null :
+                        wrapped.getValue() instanceof QueryableCriteria;
+                if (comparesSubquery) {
+                    throw new InvalidDataAccessResourceUsageException("A function compared with a subquery is not supported by " +
+                            "updateAll and deleteAll on Hibernate 5");
+                }
+                // the others may hold a subquery with a function as well
+                found = true;
+                continue;
+            }
+            if (criterion instanceof Query.Junction) {
+                found |= comparesFunction(((Query.Junction) criterion).getCriteria());
+            }
+            QueryableCriteria subquery = null;
+            if (criterion instanceof Query.In) {
+                subquery = ((Query.In) criterion).getSubquery();
+            }
+            else if (criterion instanceof Query.NotIn) {
+                subquery = ((Query.NotIn) criterion).getSubquery();
+            }
+            else if (criterion instanceof Query.Exists) {
+                subquery = ((Query.Exists) criterion).getSubquery();
+            }
+            else if (criterion instanceof Query.NotExists) {
+                subquery = ((Query.NotExists) criterion).getSubquery();
+            }
+            else if (criterion instanceof Query.PropertyCriterion && ((Query.PropertyCriterion) criterion).getValue() instanceof QueryableCriteria) {
+                subquery = (QueryableCriteria) ((Query.PropertyCriterion) criterion).getValue();
+            }
+            if (subquery != null && comparesFunction(subquery.getCriteria())) {
+                // a query leaves a function out of a subquery, or fails on it, so the instances that it returns are
+                // not the ones that the criteria name, which for an update or a delete can be all of them
+                throw new InvalidDataAccessResourceUsageException("A function in a subquery is not supported by " +
+                        "updateAll and deleteAll on Hibernate 5");
+            }
+        }
+        return found;
+    }
+
+    /**
      * Whether an update or a delete selects the identifiers of the instances first, and then changes
      * the instances by their identifiers, see {@link #modifyByIdentifiers(Session, QueryableCriteria, Map)},
      * instead of restricting the update or the delete itself. That is the case:
      * <ul>
+     *     <li>when the criteria compare the result of a function: a query binds its operands differently from
+     *     an update or a delete, and cannot run every comparison, so the statement changes exactly the
+     *     instances that a query returns, and is refused where a query is refused;</li>
      *     <li>when a subquery requests a join type, which the subquery of an update or a delete
      *     cannot apply;</li>
      *     <li>for a delete, when a requested join is applied through a collection of the queried class
@@ -240,7 +361,9 @@ public class HibernateSession extends AbstractHibernateSession {
      * </ul>
      */
     private boolean modifiesByIdentifiers(QueryableCriteria criteria, List<RequestedJoinRestriction> restrictions, boolean delete) {
-        if (hasRequestedSubqueryJoin(criteria.getCriteria())) {
+        // first, as it refuses the function that a query would leave out of a subquery
+        boolean comparesFunction = comparesFunction(criteria.getCriteria());
+        if (comparesFunction || hasRequestedSubqueryJoin(criteria.getCriteria())) {
             return true;
         }
         for (RequestedJoinRestriction restriction : restrictions) {

@@ -173,18 +173,12 @@ class FunctionComparisonSpec extends Specification {
     }
 
     @Unroll
-    void "#function returns text: #expected"() {
+    void "#function takes a pattern, as it returns text"() {
         expect:
-        FunctionCallingCriterion.returnsText(function) == expected
+        of(function, new Query.Like('name', 'a%')).operand == 'a%'
 
         where:
-        function | expected
-        'lower'  | true
-        'upper'  | true
-        'trim'   | true
-        'length' | false
-        'year'   | false
-        'second' | false
+        function << ['lower', 'upper', 'trim']
     }
 
     void "an unsupported function name is rejected before anything else"() {
@@ -194,21 +188,5 @@ class FunctionComparisonSpec extends Specification {
         then:
         def e = thrown(InvalidDataAccessResourceUsageException)
         !(e instanceof FunctionComparison.UnsupportedComparisonException)
-    }
-
-    @Unroll
-    void "#operator renders as #jpql"() {
-        expect:
-        operator.jpql() == jpql
-
-        where:
-        operator     | jpql
-        Operator.EQ  | ' = '
-        Operator.NE  | ' != '
-        Operator.GT  | ' > '
-        Operator.GE  | ' >= '
-        Operator.LT  | ' < '
-        Operator.LE  | ' <= '
-        Operator.LIKE | ' LIKE '
     }
 }

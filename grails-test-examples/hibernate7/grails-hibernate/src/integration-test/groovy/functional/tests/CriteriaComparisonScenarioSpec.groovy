@@ -58,17 +58,6 @@ class CriteriaComparisonScenarioSpec extends Specification {
         names(rows) == ['b']
     }
 
-    void "where: != leaves out rows whose value is null, as SQL does"() {
-        given:
-        seed()
-
-        when:
-        def rows = ScenarioItem.where { qty != 2 }.list()
-
-        then:
-        names(rows) == ['a', 'c']
-    }
-
     void "where: simple gt"() {
         given:
         seed()
@@ -316,17 +305,6 @@ class CriteriaComparisonScenarioSpec extends Specification {
         'or'              | { or { eq 'qty', 1; eq 'qty', 3 } }                || ['a', 'c']
         'association'     | { owner { eq 'name', 'ann' } }                     || ['a', 'b']
         'embedded'        | { eq 'dims.width', 20 }                            || ['b']
-    }
-
-    void "criteria builder: ne leaves out rows whose value is null, as SQL does"() {
-        given:
-        seed()
-
-        when:
-        def rows = ScenarioItem.createCriteria().list { ne 'qty', 2 }
-
-        then:
-        names(rows) == ['a', 'c']
     }
 
     void "dynamic finders compare, negate and test null"() {

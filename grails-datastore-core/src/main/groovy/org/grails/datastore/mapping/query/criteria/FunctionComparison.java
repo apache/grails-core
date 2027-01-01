@@ -18,9 +18,13 @@
  */
 package org.grails.datastore.mapping.query.criteria;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+
+import groovy.transform.Internal;
 
 import org.springframework.core.convert.ConversionService;
 import org.springframework.dao.InvalidDataAccessResourceUsageException;
@@ -36,9 +40,8 @@ import org.grails.datastore.mapping.query.api.QueryableCriteria;
  *
  * <p>Internal to GORM: it is public only because the Hibernate modules and the query builder, which are in other
  * packages and modules, build their queries from it. It may change in a minor release.</p>
- *
- * @since 8.0.1
  */
+@Internal
 public final class FunctionComparison {
 
     /**
@@ -67,20 +70,7 @@ public final class FunctionComparison {
      * The comparison operator of {@link Kind#COMPARE}, {@link Kind#COMPARE_SUBQUERY} and a like comparison.
      */
     public enum Operator {
-        EQ(" = "), NE(" != "), GT(" > "), GE(" >= "), LT(" < "), LE(" <= "), LIKE(" LIKE ");
-
-        private final String jpql;
-
-        Operator(String jpql) {
-            this.jpql = jpql;
-        }
-
-        /**
-         * @return the operator as JPQL text, with a space on each side
-         */
-        public String jpql() {
-            return jpql;
-        }
+        EQ, NE, GT, GE, LT, LE, LIKE
     }
 
     /**
@@ -123,7 +113,7 @@ public final class FunctionComparison {
      */
     public static FunctionComparison of(FunctionCallingCriterion criterion, ConversionService conversionService) {
         String functionName = criterion.getFunctionName();
-        FunctionCallingCriterion.requireSupported(functionName);
+        requireSupported(functionName);
         if (criterion.isOnValue()) {
             throw new UnsupportedComparisonException("A function on the value of a comparison is not supported: " + functionName);
         }
@@ -136,7 +126,7 @@ public final class FunctionComparison {
             }
             List<Object> converted = new ArrayList<>();
             for (Object value : in.getValues()) {
-                converted.add(FunctionCallingCriterion.convertOperand(conversionService, functionName, value));
+                converted.add(convertOperand(conversionService, functionName, value));
             }
             return new FunctionComparison(functionName, property, Kind.IN_VALUES, null, null,
                     Collections.unmodifiableList(converted), null);
@@ -157,7 +147,7 @@ public final class FunctionComparison {
             throw new UnsupportedComparisonException("Unsupported criterion in a function call: " + wrapped.getClass().getSimpleName());
         }
         if ((wrapped instanceof Query.Like || wrapped instanceof Query.ILike || wrapped instanceof Query.RLike) &&
-                !FunctionCallingCriterion.returnsText(functionName)) {
+                !returnsText(functionName)) {
             throw new UnsupportedComparisonException("The function " + functionName + " returns a number, so its result cannot be matched " +
                     "with a pattern of like, ilike or rlike; compare it with a number, or use lower, upper or trim on a text property");
         }
@@ -165,7 +155,7 @@ public final class FunctionComparison {
             return new FunctionComparison(functionName, property, Kind.COMPARE_SUBQUERY, operator, null, null, subquery);
         }
         return new FunctionComparison(functionName, property, kind, operator,
-                FunctionCallingCriterion.convertOperand(conversionService, functionName, raw), null, null);
+                convertOperand(conversionService, functionName, raw), null, null);
     }
 
     private static Operator operatorOf(Query.PropertyCriterion wrapped) {
@@ -243,6 +233,92 @@ public final class FunctionComparison {
      * @param value an operand or a value
      */
     public static boolean needsLiteral(Object value) {
-        return FunctionCallingCriterion.isFractional(value);
+        return value instanceof Number && !isWholeInt((Number) value);
+    }
+
+    /**
+     * Rejects a function name that the where DSL does not support.
+     *
+     * @param functionName the name of the function
+     * @throws InvalidDataAccessResourceUsageException when the name is not one of {@link FunctionCallingCriterion#SUPPORTED_FUNCTIONS}
+     */
+    private static void requireSupported(String functionName) {
+        if (!FunctionCallingCriterion.SUPPORTED_FUNCTIONS.contains(functionName)) {
+            throw new InvalidDataAccessResourceUsageException("Unsupported function defined in query [" + functionName +
+                    "]. The functions supported are " + FunctionCallingCriterion.SUPPORTED_FUNCTIONS);
+        }
+    }
+
+    /**
+     * Whether a function returns text, as {@code lower}, {@code upper} and {@code trim} do. The others return a number, which a
+     * pattern of {@code like} cannot be compared with.
+     *
+     * @param functionName the name of a supported function
+     */
+    private static boolean returnsText(String functionName) {
+        return "lower".equals(functionName) || "upper".equals(functionName) || "trim".equals(functionName);
+    }
+
+    private static final BigDecimal INT_MIN = BigDecimal.valueOf(Integer.MIN_VALUE);
+    private static final BigDecimal INT_MAX = BigDecimal.valueOf(Integer.MAX_VALUE);
+
+    /**
+     * Whether a number is a whole number that an int holds exactly. The functions a where query can call return an
+     * int, so such a number can be compared as an int. Any other number, a fraction or one that is too large, has
+     * to be compared as it is: narrowing it changes which rows match. The test is exact, so a decimal a hair past
+     * a whole number is not the whole number.
+     *
+     * @param number the operand of a comparison with a function
+     */
+    private static boolean isWholeInt(Number number) {
+        BigDecimal exact;
+        if (number instanceof BigDecimal) {
+            exact = (BigDecimal) number;
+        }
+        else if (number instanceof BigInteger) {
+            exact = new BigDecimal((BigInteger) number);
+        }
+        else if (number instanceof Double || number instanceof Float) {
+            double value = number.doubleValue();
+            if (Double.isNaN(value) || Double.isInfinite(value)) {
+                return false;
+            }
+            exact = new BigDecimal(value);
+        }
+        else {
+            exact = BigDecimal.valueOf(number.longValue());
+        }
+        return exact.stripTrailingZeros().scale() <= 0 && exact.compareTo(INT_MIN) >= 0 && exact.compareTo(INT_MAX) <= 0;
+    }
+
+    /**
+     * The operand of a comparison with a function, as the type the function returns: text for a string function,
+     * a whole number for the others. A number that does not fit an int, or has a fraction, stays as it is, as
+     * narrowing it would change the answer.
+     *
+     * @param conversionService converts the operand, may be {@code null}
+     * @param functionName the name of the function
+     * @param value the operand
+     * @return the operand to compare the function with
+     */
+    private static Object convertOperand(ConversionService conversionService, String functionName, Object value) {
+        if (value == null) {
+            return null;
+        }
+        Class<?> targetType = returnsText(functionName) ? String.class : Integer.class;
+        if (value instanceof CharSequence) {
+            // a GString or any other text is bound as the text it holds, not as the object
+            value = value.toString();
+        }
+        if (targetType == String.class) {
+            return conversionService != null && conversionService.canConvert(value.getClass(), String.class) ?
+                    conversionService.convert(value, String.class) : value.toString();
+        }
+        if (value instanceof Number number && !isWholeInt(number)) {
+            return value;
+        }
+        return conversionService != null && conversionService.canConvert(value.getClass(), targetType) ?
+                conversionService.convert(value, targetType) :
+                value;
     }
 }

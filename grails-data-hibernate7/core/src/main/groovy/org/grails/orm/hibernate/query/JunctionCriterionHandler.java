@@ -18,6 +18,8 @@
  */
 package org.grails.orm.hibernate.query;
 
+import java.util.List;
+
 import jakarta.persistence.criteria.Predicate;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
@@ -25,17 +27,15 @@ import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 import org.grails.datastore.mapping.query.Query;
 
 /**
- * Handles logical conjunction, disjunction, and negation junctions.
- *
- * @since 8.0.1
+ * Converts a conjunction, a disjunction or a negation.
  */
 class JunctionCriterionHandler implements InternalCriterionHandler<Query.Junction> {
 
     @Override
     public Predicate handle(CriterionContext context, Query.Junction junction) {
-        Predicate[] predicates = context.getPredicates(junction.getCriteria());
         HibernateCriteriaBuilder criteriaBuilder = context.getCriteriaBuilder();
-
+        List<Query.Criterion> criteriaList = junction.getCriteria();
+        Predicate[] predicates = context.getPredicates(criteriaList);
         if (junction instanceof Query.Conjunction) {
             return criteriaBuilder.and(predicates);
         } else if (junction instanceof Query.Disjunction) {

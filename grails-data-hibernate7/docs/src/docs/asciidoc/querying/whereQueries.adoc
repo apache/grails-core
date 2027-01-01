@@ -80,8 +80,6 @@ Operator,Criteria Method,Description
 *`=~`*,ilike,Case insensitive like
 |===
 
-A `!=` or `ne` comparison does not return the rows whose property is `null`, as SQL does, so `where { qty != 2 }` returns the rows whose `qty` is something other than 2. To include the rows with no `qty`, write `qty != 2 || qty == null`.
-
 It is possible use regular Groovy comparison operators and logic to formulate complex queries:
 
 [source,groovy]
