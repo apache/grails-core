@@ -20,7 +20,9 @@ package grails.rest.web
 
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
+import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.annotation.Bean
@@ -98,6 +100,11 @@ class WebTraitBeanRoutesSpec extends Specification {
         where:
         overriding << [true, false]
         mode = overriding ? 'allowed' : 'disabled'
+    }
+
+    void "the URL mappings holder and link generator that a bean definition registry post-processor of the test registers, after the test's configuration is read, are replaced as the framework's are"() {
+        expect:
+        runs(PostProcessorRouteSpec, true)
     }
 
     void "a test that registers none of these beans gets the traits' own, with bean definition overriding #mode"() {
@@ -289,6 +296,36 @@ class PluginWithNestedComponentRouteSpec extends Specification implements Contro
         ((DefaultListableBeanFactory) applicationContext.beanFactory).allowBeanDefinitionOverriding ==
                 Boolean.parseBoolean(System.getProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, 'true'))
         applicationContext.getBean('grailsLinkGenerator') instanceof RouteConfiguration.NestedLinkGenerator
+    }
+}
+
+class PostProcessorRouteSpec extends Specification implements ControllerUnitTest<TraitRouteController> {
+
+    @Configuration
+    static class RouteConfiguration {
+
+        @Bean
+        static BeanDefinitionRegistryPostProcessor linkBeansRegistrar() {
+            new LinkBeansPostProcessor()
+        }
+    }
+
+    static class LinkBeansPostProcessor implements BeanDefinitionRegistryPostProcessor {
+
+        @Override
+        void postProcessBeanDefinitionRegistry(BeanDefinitionRegistry registry) {
+            new RouteBeanDefinitionRegistrar().registerBeanDefinitions(null, registry)
+        }
+
+        @Override
+        void postProcessBeanFactory(ConfigurableListableBeanFactory beanFactory) {
+        }
+    }
+
+    void "the traits' URL mappings holder and link generator are the ones the test gets"() {
+        expect:
+        applicationContext.getBean('grailsUrlMappingsHolder').getClass() == GrailsControllerUrlMappings
+        applicationContext.getBean('grailsLinkGenerator').getClass() == DefaultLinkGenerator
     }
 }
 
