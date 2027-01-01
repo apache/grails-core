@@ -7766,6 +7766,24 @@ class GrailsBeansASTTransformationSpec extends Specification {
                     bean('inferredWildcardCollectionArgChain', ServiceApi).autowireByName() {
                         GenericServiceFactory.firstOf(List.of(new ServiceMaker())).create()
                     }
+                    bean('lowerBoundedWildcardConcreteReturn', ServiceApi).autowireByName() {
+                        List<Object> sink = []
+                        GenericServiceFactory.makeWithLowerBoundSink(sink)
+                    }
+                    bean('lowerBoundedWildcardBoundedReturn', ServiceApi).autowireByName() {
+                        List<Object> sink = []
+                        GenericServiceFactory.makerFromLowerBoundSink(sink).create()
+                    }
+                    bean('manyGenericParamsRetainsReturnCandidates', ServiceApi).autowireByName() {
+                        def flag = System.currentTimeMillis() > 0
+                        GenericServiceFactory.pickFirst(
+                                flag ? new ServiceMaker() : new OtherServiceMaker(),
+                                flag ? 'a' : 1,
+                                flag ? 'b' : 2,
+                                flag ? 'c' : 3,
+                                flag ? 'd' : 4
+                        ).create()
+                    }
                     group('groupedService') {
                         bean('groupCallingLaterOuterStatic', ServiceApi).autowireByName() {
                             staticMaker().create()
@@ -7876,6 +7894,9 @@ class GrailsBeansASTTransformationSpec extends Specification {
                 <T extends U, U extends ServiceApi> T createByForwardBound(Integer key) { null }
                 static <T> T unwrap(Optional<T> opt) { opt.orElseThrow() }
                 static <T> T firstOf(Collection<? extends T> items) { items.iterator().next() }
+                static <T extends Number> ConcreteServiceImpl makeWithLowerBoundSink(List<? super T> sink) { new ConcreteServiceImpl() }
+                static <T extends ServiceMaker> T makerFromLowerBoundSink(List<? super T> sink) { new ServiceMaker() as T }
+                static <A, B, C, D, E> A pickFirst(A a, B b, C c, D d, E e) { a }
             }
         '''
 
@@ -7926,6 +7947,9 @@ class GrailsBeansASTTransformationSpec extends Specification {
         beans.getDeclaredMethod('inferredVarargsArraysAsListChain').getAnnotation(AutowireByName).targetTypeNames() as Set == ['ConcreteServiceImpl', 'OtherServiceImpl'] as Set
         beans.getDeclaredMethod('inferredNestedGenericArgChain').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('inferredWildcardCollectionArgChain').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('lowerBoundedWildcardConcreteReturn').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('lowerBoundedWildcardBoundedReturn').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('manyGenericParamsRetainsReturnCandidates').getAnnotation(AutowireByName).targetTypeNames() as Set == ['ConcreteServiceImpl', 'OtherServiceImpl'] as Set
         groupClass.getDeclaredMethod('groupCallingLaterOuterStatic').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
     }
 

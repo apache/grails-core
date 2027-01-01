@@ -2883,6 +2883,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                 GenericsType[] methodParams = method.getGenericsTypes();
                 boolean hasExplicitCallGenerics = callGenerics != null && callGenerics.length > 0;
                 if (!hasExplicitCallGenerics && methodParams != null && methodParams.length > 0 &&
+                        GenericsUtils.hasUnresolvedGenerics(returnType) &&
                         argTypes != null && !argTypes.isEmpty()) {
                     addAllTypes(results, resolveMethodReturnTypesWithArgumentInference(
                             returnType, method, receiverType, argTypes));
@@ -2902,9 +2903,11 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
     private Collection<ClassNode> resolveMethodReturnTypesWithArgumentInference(ClassNode returnType,
             MethodNode method, ClassNode receiverType, List<Collection<ClassNode>> argTypes) {
         GenericsType[] methodParams = method.getGenericsTypes();
-        Set<String> methodParamNames = new LinkedHashSet<>();
-        for (GenericsType param : methodParams) {
-            methodParamNames.add(param.getName());
+        Set<String> relevantParamNames = relevantMethodTypeParameters(returnType, methodParams);
+        if (relevantParamNames.isEmpty()) {
+            ClassNode fallback = resolveTypeWithReceiverGenerics(
+                    returnType, method.getDeclaringClass(), receiverType, method, (GenericsType[]) null);
+            return fallback != null ? List.of(fallback) : List.of();
         }
         Map<String, Map<String, ClassNode>> inferredByParam = new LinkedHashMap<>();
         Parameter[] parameters = method.getParameters();
@@ -2924,15 +2927,15 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                 if (varargs && i >= parameters.length - 1) {
                     ClassNode varargsParamType = parameters[parameters.length - 1].getType();
                     if (i == parameters.length - 1 && argTypes.size() == parameters.length && actualType.isArray()) {
-                        bindMethodTypeParameters(varargsParamType, actualType, methodParamNames, inferredByParam, 0);
+                        bindMethodTypeParameters(varargsParamType, actualType, relevantParamNames, inferredByParam, 0);
                     }
                     else {
                         bindMethodTypeParameters(
-                                varargsParamType.getComponentType(), actualType, methodParamNames, inferredByParam, 0);
+                                varargsParamType.getComponentType(), actualType, relevantParamNames, inferredByParam, 0);
                     }
                 }
                 else {
-                    bindMethodTypeParameters(parameters[i].getType(), actualType, methodParamNames, inferredByParam, 0);
+                    bindMethodTypeParameters(parameters[i].getType(), actualType, relevantParamNames, inferredByParam, 0);
                 }
             }
         }
@@ -2941,7 +2944,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                     returnType, method.getDeclaringClass(), receiverType, method, (GenericsType[]) null);
             return fallback != null ? List.of(fallback) : List.of();
         }
-        List<ClassNode[]> combinations = expandInferredMethodTypeArguments(methodParams, inferredByParam);
+        List<ClassNode[]> combinations = expandInferredMethodTypeArguments(methodParams, relevantParamNames, inferredByParam);
         Map<String, ClassNode> results = new LinkedHashMap<>();
         for (ClassNode[] inferredArgs : combinations) {
             ClassNode resolved = resolveTypeWithReceiverGenerics(
@@ -2950,7 +2953,86 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                 addType(results, resolved);
             }
         }
+        if (results.isEmpty()) {
+            ClassNode fallback = resolveTypeWithReceiverGenerics(
+                    returnType, method.getDeclaringClass(), receiverType, method, (GenericsType[]) null);
+            if (fallback != null) {
+                addType(results, fallback);
+            }
+        }
         return results.values();
+    }
+
+    private static Set<String> relevantMethodTypeParameters(ClassNode returnType, GenericsType[] methodParams) {
+        Map<String, GenericsType> byName = new LinkedHashMap<>();
+        for (GenericsType param : methodParams) {
+            byName.put(param.getName(), param);
+        }
+        Set<String> relevant = new LinkedHashSet<>();
+        collectReferencedPlaceholders(returnType, byName.keySet(), relevant, 0);
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (String name : new ArrayList<>(relevant)) {
+                GenericsType param = byName.get(name);
+                ClassNode[] bounds = param != null ? param.getUpperBounds() : null;
+                if (bounds == null) {
+                    continue;
+                }
+                int sizeBefore = relevant.size();
+                for (ClassNode bound : bounds) {
+                    collectReferencedPlaceholders(bound, byName.keySet(), relevant, 0);
+                }
+                if (relevant.size() > sizeBefore) {
+                    changed = true;
+                }
+            }
+        }
+        return relevant;
+    }
+
+    private static void collectReferencedPlaceholders(ClassNode type, Set<String> candidates,
+            Set<String> found, int depth) {
+        if (type == null || depth >= MAX_TYPE_SIGNATURE_DEPTH) {
+            return;
+        }
+        if (type.isGenericsPlaceHolder()) {
+            String name = type.getUnresolvedName();
+            if (candidates.contains(name)) {
+                found.add(name);
+            }
+            return;
+        }
+        if (type.isArray()) {
+            collectReferencedPlaceholders(type.getComponentType(), candidates, found, depth + 1);
+            return;
+        }
+        GenericsType[] generics = type.getGenericsTypes();
+        if (generics == null) {
+            return;
+        }
+        for (GenericsType gt : generics) {
+            if (gt == null) {
+                continue;
+            }
+            if (gt.isPlaceholder()) {
+                if (candidates.contains(gt.getName())) {
+                    found.add(gt.getName());
+                }
+            }
+            else if (gt.isWildcard()) {
+                ClassNode[] upper = gt.getUpperBounds();
+                if (upper != null) {
+                    for (ClassNode u : upper) {
+                        collectReferencedPlaceholders(u, candidates, found, depth + 1);
+                    }
+                }
+                collectReferencedPlaceholders(gt.getLowerBound(), candidates, found, depth + 1);
+            }
+            else {
+                collectReferencedPlaceholders(gt.getType(), candidates, found, depth + 1);
+            }
+        }
     }
 
     private void bindMethodTypeParameters(ClassNode formal, ClassNode actual, Set<String> methodParamNames,
@@ -3015,10 +3097,8 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                 if (upperBounds != null && upperBounds.length > 0 && upperBounds[0] != null) {
                     bindMethodTypeParameters(upperBounds[0], actualBound, methodParamNames, inferredByParam, depth + 1);
                 }
-                else if (formalGeneric.getLowerBound() != null) {
-                    bindMethodTypeParameters(
-                            formalGeneric.getLowerBound(), actualBound, methodParamNames, inferredByParam, depth + 1);
-                }
+                // Lower-bounded wildcards (? super T) constrain T to subtypes of actualBound rather
+                // than pinning T to actualBound itself, so do not bind them as exact type arguments.
             }
             else {
                 bindMethodTypeParameters(formalGeneric.getType(), actualBound, methodParamNames, inferredByParam, depth + 1);
@@ -3043,30 +3123,62 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
     }
 
     private static List<ClassNode[]> expandInferredMethodTypeArguments(GenericsType[] methodParams,
-            Map<String, Map<String, ClassNode>> inferredByParam) {
+            Set<String> relevantParamNames, Map<String, Map<String, ClassNode>> inferredByParam) {
         int maxCombinations = 16;
-        List<ClassNode[]> combinations = new ArrayList<>();
-        combinations.add(new ClassNode[methodParams.length]);
+        List<Integer> activeIndices = new ArrayList<>();
+        List<List<ClassNode>> candidateLists = new ArrayList<>();
         for (int i = 0; i < methodParams.length; i++) {
-            Map<String, ClassNode> candidates = inferredByParam.get(methodParams[i].getName());
-            if (candidates == null || candidates.isEmpty()) {
+            String name = methodParams[i].getName();
+            if (!relevantParamNames.contains(name)) {
                 continue;
             }
-            List<ClassNode[]> next = new ArrayList<>();
-            for (ClassNode[] prefix : combinations) {
-                for (ClassNode candidate : candidates.values()) {
-                    if (next.size() >= maxCombinations) {
-                        break;
-                    }
-                    ClassNode[] copy = prefix.clone();
-                    copy[i] = candidate;
-                    next.add(copy);
-                }
-                if (next.size() >= maxCombinations) {
-                    break;
-                }
+            Map<String, ClassNode> candidates = inferredByParam.get(name);
+            if (candidates != null && !candidates.isEmpty()) {
+                activeIndices.add(i);
+                candidateLists.add(new ArrayList<>(candidates.values()));
             }
-            combinations = next;
+        }
+        if (activeIndices.isEmpty()) {
+            return List.of();
+        }
+        long totalProduct = 1L;
+        for (List<ClassNode> list : candidateLists) {
+            totalProduct = Math.min(maxCombinations + 1L, totalProduct * list.size());
+        }
+        if (totalProduct <= maxCombinations) {
+            List<ClassNode[]> combinations = new ArrayList<>();
+            combinations.add(new ClassNode[methodParams.length]);
+            for (int k = 0; k < activeIndices.size(); k++) {
+                int paramIndex = activeIndices.get(k);
+                List<ClassNode> candidates = candidateLists.get(k);
+                List<ClassNode[]> next = new ArrayList<>(combinations.size() * candidates.size());
+                for (ClassNode[] prefix : combinations) {
+                    for (ClassNode candidate : candidates) {
+                        ClassNode[] copy = prefix.clone();
+                        copy[paramIndex] = candidate;
+                        next.add(copy);
+                    }
+                }
+                combinations = next;
+            }
+            return combinations;
+        }
+        // When the full Cartesian product exceeds the cap, ensure every candidate of every
+        // relevant type parameter is represented in at least one combination before stopping.
+        ClassNode[] baseline = new ClassNode[methodParams.length];
+        for (int k = 0; k < activeIndices.size(); k++) {
+            baseline[activeIndices.get(k)] = candidateLists.get(k).get(0);
+        }
+        List<ClassNode[]> combinations = new ArrayList<>();
+        combinations.add(baseline);
+        for (int k = 0; k < activeIndices.size(); k++) {
+            int paramIndex = activeIndices.get(k);
+            List<ClassNode> candidates = candidateLists.get(k);
+            for (int c = 1; c < candidates.size(); c++) {
+                ClassNode[] copy = baseline.clone();
+                copy[paramIndex] = candidates.get(c);
+                combinations.add(copy);
+            }
         }
         return combinations;
     }
