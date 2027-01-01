@@ -2137,6 +2137,8 @@ When `grails.transaction.chainedTransactionManager.enabled` is `true`, Grails 8.
 
 - With Hibernate 7, Grails 8.0.0 to 8.0.2 render `rlike` as `like` on CockroachDB. Grails 8.0.3 matches with `~*`, a case-insensitive regular expression operator, so the same query can return different rows. `%` and `_` are literal characters. A plain pattern such as `abc` matches any text containing `abc` in any case. Regular expression metacharacters such as `+`, `.` and `^` retain their regex meaning.
 - Search criteria, where queries and `Rlike` finders that run on CockroachDB and use a `%` or `_` pattern, or rely on the pattern matching the whole text. Use `like` or a `Like` finder for wildcard matching.
+- The change applies when Hibernate uses `CockroachDialect`, which it selects when it detects CockroachDB. A PostgreSQL dialect configured for a CockroachDB server keeps `~`, which is case-sensitive.
+- No setting restores the earlier matching.
 
 # After the Upgrade
 
