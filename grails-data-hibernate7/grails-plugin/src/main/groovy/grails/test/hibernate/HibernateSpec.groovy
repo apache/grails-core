@@ -57,7 +57,7 @@ import org.hibernate.boot.internal.MetadataBuilderImpl
 import org.hibernate.boot.registry.BootstrapServiceRegistry
 import org.hibernate.boot.registry.StandardServiceRegistryBuilder
 import org.hibernate.dialect.H2Dialect
-import org.hibernate.internal.SessionFactoryImpl
+import org.hibernate.engine.spi.SessionFactoryImplementor
 import org.hibernate.service.spi.ServiceRegistryImplementor
 import org.springframework.context.ApplicationContext
 
@@ -222,7 +222,7 @@ abstract class HibernateSpec extends Specification {
     }
 
     protected ServiceRegistryImplementor getServiceRegistry() {
-        (hibernateDatastore.sessionFactory as SessionFactoryImpl)
+        hibernateDatastore.sessionFactory.unwrap(SessionFactoryImplementor)
                 .getServiceRegistry()
     }
 
