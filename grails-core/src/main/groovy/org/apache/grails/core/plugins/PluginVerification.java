@@ -24,9 +24,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.springframework.boot.env.PropertiesPropertySourceLoader;
 import org.springframework.boot.env.PropertySourceLoader;
@@ -34,6 +38,7 @@ import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
+import org.springframework.util.StringUtils;
 
 import grails.plugins.exceptions.PluginException;
 import grails.util.Environment;
@@ -56,6 +61,9 @@ import org.grails.core.cfg.GroovyConfigPropertySourceLoader;
 public final class PluginVerification {
 
     private static final String[] CONFIGURATION_EXTENSIONS = {".yml", ".yaml", ".properties", ".groovy"};
+    private static final String SPRING_PROFILES_ACTIVE = "spring.profiles.active";
+    private static final String SPRING_PROFILES_INCLUDE = "spring.profiles.include";
+    private static final String SPRING_PROFILES_GROUP_PREFIX = "spring.profiles.group.";
 
     private PluginVerification() {
     }
@@ -160,19 +168,133 @@ public final class PluginVerification {
     }
 
     private static StandardEnvironment configuration(ClassLoader classLoader, String environmentName) {
+        Map<String, List<PropertySource<?>>> loadedByPrefix = new LinkedHashMap<>();
+        List<PropertySource<?>> baseSources = loadConfigSources(classLoader, "application", loadedByPrefix);
+        List<String> currentProfiles = (environmentName != null && !environmentName.isBlank()) ?
+                List.of(environmentName) : List.of();
+        Set<List<String>> seenProfileOrders = new HashSet<>();
+
+        while (true) {
+            StandardEnvironment environment = buildEnvironment(classLoader, currentProfiles, baseSources, loadedByPrefix);
+            List<String> resolvedProfiles = resolveActiveProfiles(environment, environmentName);
+            if (resolvedProfiles.equals(currentProfiles) || !seenProfileOrders.add(resolvedProfiles)) {
+                environment.setActiveProfiles(resolvedProfiles.toArray(String[]::new));
+                return environment;
+            }
+            currentProfiles = resolvedProfiles;
+        }
+    }
+
+    private static StandardEnvironment buildEnvironment(
+            ClassLoader classLoader,
+            List<String> profiles,
+            List<PropertySource<?>> baseSources,
+            Map<String, List<PropertySource<?>>> loadedByPrefix) {
         StandardEnvironment environment = new StandardEnvironment();
-        if (environmentName != null && !environmentName.isBlank()) {
-            environment.setActiveProfiles(environmentName);
+        // Profile/environment-specific configuration files take precedence over base application.* files,
+        // and later active profiles take precedence over earlier ones (matching Spring Boot / GrailsApp).
+        for (int i = profiles.size() - 1; i >= 0; i--) {
+            String profile = profiles.get(i);
+            if (profile != null && !profile.isBlank()) {
+                for (PropertySource<?> source : loadConfigSources(classLoader, "application-" + profile, loadedByPrefix)) {
+                    environment.getPropertySources().addLast(source);
+                }
+            }
         }
-        // Profile/environment-specific configuration files take precedence over base application.* files
-        if (environmentName != null && !environmentName.isBlank()) {
-            loadConfigPrefix(classLoader, environment, "application-" + environmentName);
+        for (PropertySource<?> source : baseSources) {
+            environment.getPropertySources().addLast(source);
         }
-        loadConfigPrefix(classLoader, environment, "application");
         return environment;
     }
 
-    private static void loadConfigPrefix(ClassLoader classLoader, StandardEnvironment environment, String baseName) {
+    private static List<String> resolveActiveProfiles(StandardEnvironment environment, String environmentName) {
+        LinkedHashSet<String> active = new LinkedHashSet<>();
+        active.addAll(readProfileValues(environment, SPRING_PROFILES_ACTIVE, false));
+        if (environmentName != null && !environmentName.isBlank()) {
+            active.add(environmentName);
+        }
+        active.addAll(readProfileValues(environment, SPRING_PROFILES_INCLUDE, true));
+        // Expand spring.profiles.group.<profile> transitively
+        boolean added = true;
+        while (added) {
+            added = false;
+            for (String profile : List.copyOf(active)) {
+                for (String member : readProfileValues(environment, SPRING_PROFILES_GROUP_PREFIX + profile, false)) {
+                    if (active.add(member)) {
+                        added = true;
+                    }
+                }
+            }
+        }
+        return List.copyOf(active);
+    }
+
+    private static List<String> readProfileValues(StandardEnvironment environment, String key, boolean mergeAllSources) {
+        List<String> values = new ArrayList<>();
+        for (PropertySource<?> source : environment.getPropertySources()) {
+            List<String> fromSource = extractValues(environment, source, key);
+            if (!fromSource.isEmpty()) {
+                values.addAll(fromSource);
+                if (!mergeAllSources) {
+                    return values;
+                }
+            }
+        }
+        return values;
+    }
+
+    private static List<String> extractValues(StandardEnvironment environment, PropertySource<?> source, String key) {
+        List<String> result = new ArrayList<>();
+        Object raw = source.getProperty(key);
+        if (raw != null) {
+            addProfileEntries(environment, raw, result);
+            return result;
+        }
+        for (int index = 0; ; index++) {
+            Object indexed = source.getProperty(key + "[" + index + "]");
+            if (indexed == null) {
+                break;
+            }
+            addProfileEntries(environment, indexed, result);
+        }
+        return result;
+    }
+
+    private static void addProfileEntries(StandardEnvironment environment, Object raw, List<String> target) {
+        if (raw instanceof Collection<?> collection) {
+            for (Object item : collection) {
+                if (item != null) {
+                    addProfileEntries(environment, item, target);
+                }
+            }
+            return;
+        }
+        if (raw instanceof String[] array) {
+            for (String item : array) {
+                if (item != null) {
+                    addProfileEntries(environment, item, target);
+                }
+            }
+            return;
+        }
+        String text = environment.resolvePlaceholders(String.valueOf(raw));
+        for (String token : StringUtils.commaDelimitedListToStringArray(text)) {
+            String trimmed = token.trim();
+            if (!trimmed.isEmpty()) {
+                target.add(trimmed);
+            }
+        }
+    }
+
+    private static List<PropertySource<?>> loadConfigSources(
+            ClassLoader classLoader,
+            String baseName,
+            Map<String, List<PropertySource<?>>> cache) {
+        List<PropertySource<?>> cached = cache.get(baseName);
+        if (cached != null) {
+            return cached;
+        }
+        List<PropertySource<?>> loaded = new ArrayList<>();
         for (String ext : CONFIGURATION_EXTENSIONS) {
             String file = baseName + ext;
             Resource resource = new ClassPathResource(file, classLoader);
@@ -181,14 +303,15 @@ public final class PluginVerification {
             }
             PropertySourceLoader loader = loaderFor(ext);
             try {
-                for (PropertySource<?> source : loader.load(file, resource)) {
-                    environment.getPropertySources().addLast(source);
-                }
+                loaded.addAll(loader.load(file, resource));
             }
             catch (IOException e) {
                 throw new PluginException("Could not read the application configuration " + file, e);
             }
         }
+        List<PropertySource<?>> immutable = List.copyOf(loaded);
+        cache.put(baseName, immutable);
+        return immutable;
     }
 
     private static PropertySourceLoader loaderFor(String extension) {

@@ -172,6 +172,86 @@ class PluginVerificationSpec extends Specification {
         !orders.test.contains('prodProfile')
     }
 
+    void 'resolves additional profiles from application configuration and catches startup failures in profile-gated plugins'() {
+        given: 'application.properties activates profile extra and application-extra.properties sets custom.enabled=true'
+        compile(root, 'ExtraProfileVerifiedGrailsPlugin.groovy', '''
+            package verified
+            @grails.plugins.metadata.GrailsPluginDescriptor(name = 'extraProfile')
+            @org.springframework.context.annotation.Profile('extra')
+            class ExtraProfileVerifiedGrailsPlugin extends grails.plugins.Plugin { }
+        ''')
+        compile(root, 'ExtraPropVerifiedGrailsPlugin.groovy', '''
+            package verified
+            @grails.plugins.metadata.GrailsPluginDescriptor(name = 'extraProp')
+            @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = 'custom.enabled', havingValue = 'true')
+            class ExtraPropVerifiedGrailsPlugin extends grails.plugins.Plugin { }
+        ''')
+        write(root, 'application.properties', 'spring.profiles.active=extra\n')
+        write(root, 'application-extra.properties', 'custom.enabled=true\n')
+
+        when:
+        Map<String, List<String>> orders = PluginVerification.verify(classPath(), ['production'])
+
+        then: 'both production and extra profiles are active, enabling both the @Profile and @ConditionalOnProperty plugins'
+        orders.production.contains('extraProfile')
+        orders.production.contains('extraProp')
+
+        when: 'the profile-gated plugin declares an unmet dependency that fails real startup'
+        compile(root, 'ExtraProfileVerifiedGrailsPlugin.groovy', '''
+            package verified
+            @grails.plugins.metadata.GrailsPluginDescriptor(name = 'extraProfile', dependsOn = ['missing'])
+            @org.springframework.context.annotation.Profile('extra')
+            class ExtraProfileVerifiedGrailsPlugin extends grails.plugins.Plugin { }
+        ''')
+        loader.close()
+        PluginVerification.verify(classPath(), ['production'])
+
+        then: 'the verifier catches the startup failure rather than silently omitting the profile-gated plugin'
+        PluginException e = thrown()
+        e.message.startsWith('In the production environment: ')
+        e.message.contains('[extraProfile]')
+        e.message.contains('[missing]')
+    }
+
+    void 'resolves YAML profile lists, spring.profiles.include, and spring.profiles.group'() {
+        given:
+        compile(root, 'GroupedProfileVerifiedGrailsPlugin.groovy', '''
+            package verified
+            @grails.plugins.metadata.GrailsPluginDescriptor(name = 'groupedProfile')
+            @org.springframework.context.annotation.Profile('grouped')
+            class GroupedProfileVerifiedGrailsPlugin extends grails.plugins.Plugin { }
+        ''')
+        compile(root, 'IncludedProfilePropVerifiedGrailsPlugin.groovy', '''
+            package verified
+            @grails.plugins.metadata.GrailsPluginDescriptor(name = 'includedProp')
+            @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = 'included.flag', havingValue = 'true')
+            class IncludedProfilePropVerifiedGrailsPlugin extends grails.plugins.Plugin { }
+        ''')
+        write(root, 'application.yml', '''
+            spring:
+                profiles:
+                    active:
+                        - extra
+                    group:
+                        extra:
+                            - grouped
+        '''.stripIndent())
+        write(root, 'application-grouped.yml', '''
+            spring:
+                profiles:
+                    include:
+                        - nested
+        '''.stripIndent())
+        write(root, 'application-nested.properties', 'included.flag=true\n')
+
+        when:
+        Map<String, List<String>> orders = PluginVerification.verify(classPath(), ['production'])
+
+        then:
+        orders.production.contains('groupedProfile')
+        orders.production.contains('includedProp')
+    }
+
     void 'verification isolates consecutive custom environments and restores the caller even after failure'() {
         given:
         String previous = System.getProperty(Environment.KEY)
