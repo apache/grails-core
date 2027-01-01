@@ -19,10 +19,12 @@
 package org.grails.datastore.gorm.boot.autoconfigure
 
 import grails.gorm.annotation.Entity
+import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.orm.hibernate.HibernateDatastore
 import org.springframework.boot.autoconfigure.AutoConfigurations
 import org.springframework.boot.autoconfigure.AutoConfigurationPackages
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
+import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType
@@ -62,8 +64,50 @@ class HibernateGormAutoConfigurationSpec extends Specification {
         dataSource.shutdown()
     }
 
+    def "backs off when the context already has a HibernateDatastore, as a Grails application with the Hibernate plugin does"() {
+        given:
+        def dataSource = new EmbeddedDatabaseBuilder()
+                .setType(EmbeddedDatabaseType.H2)
+                .setName('hibernateGormAutoConfigurationBackOff')
+                .build()
+
+        when:
+        contextRunner
+                .withBean(DataSource, { dataSource })
+                .withUserConfiguration(ExistingDatastoreConfiguration)
+                .run { context ->
+                    assert context.startupFailure == null
+                    assert context.getBeanNamesForType(HibernateDatastore).toList() == ['existingHibernateDatastore']
+                    assert context.getBean(HibernateDatastore).is(context.getBean(ExistingDatastoreConfiguration).datastore)
+                    assert !context.containsBean('hibernateDatastore')
+                    assert !context.containsBean('sessionFactory')
+                    assert !context.containsBean('hibernateTransactionManager')
+                }
+
+        then:
+        noExceptionThrown()
+
+        cleanup:
+        dataSource.shutdown()
+    }
+
     @Configuration
     static class TestConfiguration {
+    }
+
+    @Configuration
+    static class ExistingDatastoreConfiguration {
+
+        HibernateDatastore datastore
+
+        @Bean(destroyMethod = 'close')
+        HibernateDatastore existingHibernateDatastore() {
+            datastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver([
+                    'dataSource.url'        : 'jdbc:h2:mem:existingHibernateDatastore;LOCK_TIMEOUT=10000',
+                    'hibernate.hbm2ddl.auto': 'create-drop'
+            ]), [] as Class[])
+            datastore
+        }
     }
 }
 

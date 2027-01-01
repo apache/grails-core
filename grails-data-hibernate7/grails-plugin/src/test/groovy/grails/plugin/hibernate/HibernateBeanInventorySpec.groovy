@@ -30,7 +30,8 @@ import spock.lang.Unroll
 /**
  * Pins every bean the Hibernate 7 plugin registers, for a single data source and with an additional one, in a web
  * application and not, with the open-session-in-view interceptor on and off: the names, the type each resolves to,
- * whether it is primary and lazy, and which object it is. {@link HibernateBeanInventory} holds the table.
+ * whether it is primary and lazy, and which object it is, and the configuration classes its auto-configuration adds.
+ * {@link HibernateBeanInventory} holds the table.
  */
 class HibernateBeanInventorySpec extends Specification {
 
@@ -57,8 +58,12 @@ class HibernateBeanInventorySpec extends Specification {
         withoutHibernate = HibernatePluginContexts.start(plugins, InventoryApplication, properties, false, web)
         context = HibernatePluginContexts.start(plugins + [HibernateGrailsPlugin], InventoryApplication, properties, false, web)
 
-        then: 'the plugin registers exactly these names'
-        HibernateBeanInventory.addedNames(context, withoutHibernate) == expected.keySet()
+        Set<String> added = HibernateBeanInventory.addedNames(context, withoutHibernate)
+        Set<String> configurationClasses = HibernateBeanInventory.configurationClassNames(openSessionInView)
+
+        then: 'the plugin registers exactly these names, and its configuration classes'
+        added - configurationClasses == expected.keySet()
+        added.findAll { it.contains('.') } as Set == configurationClasses
 
         and: 'each resolves to its type, is primary and lazy, and is destroyed as the table says'
         HibernateBeanInventory.describe(context, expected.keySet()) == expected

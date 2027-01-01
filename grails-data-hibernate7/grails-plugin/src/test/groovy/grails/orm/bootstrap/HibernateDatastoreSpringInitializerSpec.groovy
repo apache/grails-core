@@ -21,6 +21,9 @@ package grails.orm.bootstrap
 import javax.sql.DataSource
 
 import grails.gorm.annotation.Entity
+import grails.spring.BeanBuilder
+import org.grails.datastore.gorm.bootstrap.support.InstanceFactoryBean
+import org.grails.datastore.gorm.services.DefaultTransactionService
 import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.grails.orm.hibernate.HibernateDatastore
@@ -31,6 +34,7 @@ import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.support.GenericApplicationContext
+import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.web.context.request.WebRequest
@@ -295,6 +299,87 @@ class HibernateDatastoreSpringInitializerSpec extends Specification{
 
         then: 'the dataSource bean is the given data source'
         applicationContext.getBean('dataSource', DataSource).is(dataSource)
+    }
+
+    void "the bean definitions an existing caller evaluates with a bean builder register the datastore beans"() {
+        given: 'an initializer and a context that does not allow bean definition overriding'
+        def datastoreInitializer = new HibernateDatastoreSpringInitializer([
+                'dataSource.url': 'jdbc:h2:mem:beanDefinitionsCaller;LOCK_TIMEOUT=10000',
+                'hibernate.hbm2ddl.auto': 'create',
+                'dataSources.books.url': 'jdbc:h2:mem:beanDefinitionsCallerBooks;LOCK_TIMEOUT=10000'
+        ], Person, Book, Author)
+        def context = new GenericApplicationContext()
+        context.allowBeanDefinitionOverriding = false
+        applicationContext = context
+
+        when: 'the definitions are evaluated inside a bean builder closure of the caller, as a plugin\'s doWithSpring does'
+        def beanBuilder = new BeanBuilder()
+        beanBuilder.beans {
+            def definitions = datastoreInitializer.getBeanDefinitions(context)
+            definitions.delegate = delegate
+            definitions.call()
+        }
+        beanBuilder.registerBeans(context)
+        context.refresh()
+        def hibernateDatastore = context.getBean('hibernateDatastore', HibernateDatastore)
+
+        then: 'the datastore beans are registered, each once'
+        context.getBean('sessionFactory', SessionFactory).is(hibernateDatastore.sessionFactory)
+        context.getBean('transactionManager', PlatformTransactionManager).is(hibernateDatastore.transactionManager)
+        context.getBean('sessionFactory_books', SessionFactory).is(hibernateDatastore.getDatastoreForConnection('books').sessionFactory)
+        context.getBean('dataSource', DataSource).is(hibernateDatastore.dataSource)
+        context.getBean('dataSource_books', DataSource).is(hibernateDatastore.getDataSource('books'))
+
+        and: 'a data service is a bean, the datastore\'s service'
+        context.getBean('defaultTransactionService').is(hibernateDatastore.getService(DefaultTransactionService))
+    }
+
+    void "a bean the beanDefinitions of the initializer define under a datastore name is kept"() {
+        given: 'an initializer whose own bean definitions define a transactionManager'
+        def transactionManager = new DataSourceTransactionManager(new DriverManagerDataSource('jdbc:h2:mem:initializerOwnTransactionManager'))
+        def datastoreInitializer = new HibernateDatastoreSpringInitializer(['dataSource.url': 'jdbc:h2:mem:initializerOwnBeans;LOCK_TIMEOUT=10000'], Person)
+        datastoreInitializer.beanDefinitions = { ->
+            delegate.transactionManager(InstanceFactoryBean, transactionManager, PlatformTransactionManager)
+        }
+        def context = new GenericApplicationContext()
+        context.allowBeanDefinitionOverriding = false
+        applicationContext = context
+
+        when:
+        datastoreInitializer.configureForBeanDefinitionRegistry(context)
+        context.refresh()
+
+        then: 'the context starts, and the name is the initializer\'s own bean'
+        context.getBean('transactionManager').is(transactionManager)
+        !context.getBean(HibernateDatastore).transactionManager.is(transactionManager)
+    }
+
+    void "configured into a context that has already started, the initializer adds the datastore beans and keeps the context's own"() {
+        given: 'a started context with a transactionManager, that does not allow bean definition overriding'
+        def context = new GenericApplicationContext()
+        context.allowBeanDefinitionOverriding = false
+        def transactionManager = new DataSourceTransactionManager(new DriverManagerDataSource('jdbc:h2:mem:startedContextTransactionManager'))
+        context.registerBean('transactionManager', PlatformTransactionManager, { transactionManager })
+        context.refresh()
+        applicationContext = context
+        def datastoreInitializer = new HibernateDatastoreSpringInitializer([
+                'dataSource.url': 'jdbc:h2:mem:startedContext;LOCK_TIMEOUT=10000',
+                'hibernate.hbm2ddl.auto': 'create',
+                'dataSources.books.url': 'jdbc:h2:mem:startedContextBooks;LOCK_TIMEOUT=10000'
+        ], Person, Book, Author)
+
+        when:
+        datastoreInitializer.configureForBeanDefinitionRegistry(context)
+        def hibernateDatastore = context.getBean('hibernateDatastore', HibernateDatastore)
+
+        then: 'the datastore maps the persistent classes'
+        hibernateDatastore.mappingContext.getPersistentEntity(Person.name) != null
+
+        and: 'the context keeps its transactionManager, and the other beans are the datastore\'s'
+        context.getBean('transactionManager').is(transactionManager)
+        context.getBean('sessionFactory', SessionFactory).is(hibernateDatastore.sessionFactory)
+        context.getBean('sessionFactory_books', SessionFactory).is(hibernateDatastore.getDatastoreForConnection('books').sessionFactory)
+        context.getBean('transactionManager_books', PlatformTransactionManager).is(hibernateDatastore.getDatastoreForConnection('books').transactionManager)
     }
 }
 @Entity

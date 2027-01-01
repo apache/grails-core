@@ -18,27 +18,22 @@ import javax.sql.DataSource
 
 import groovy.transform.CompileStatic
 
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
-import grails.spring.BeanBuilder
 import org.springframework.context.ApplicationContext
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.PropertyResolver
-import org.springframework.transaction.PlatformTransactionManager
 
+import grails.spring.BeanBuilder
 import org.grails.datastore.gorm.bootstrap.AbstractDatastoreInitializer
-import org.grails.datastore.gorm.jdbc.connections.CachedDataSourceConnectionSourceFactory
 import org.grails.datastore.gorm.support.AbstractDatastorePersistenceContextInterceptor
-import org.grails.datastore.mapping.config.DatastoreServiceMethodInvokingFactoryBean
 import org.grails.datastore.mapping.core.connections.AbstractConnectionSources
 import org.grails.datastore.mapping.core.connections.ConnectionSource
-import org.grails.datastore.mapping.reflect.ClassUtils
-import org.grails.orm.hibernate.HibernateDatastore
 import org.grails.orm.hibernate.cfg.Settings
-import org.grails.orm.hibernate.connections.HibernateConnectionSourceFactory
-import org.grails.orm.hibernate.proxy.GrailsBytecodeProvider
-import org.grails.orm.hibernate.proxy.HibernateProxyHandler
 import org.grails.orm.hibernate.support.HibernateDatastoreConnectionSourcesRegistrar
+import org.grails.plugin.hibernate.HibernateDatastoreConfigurationPostProcessor
+import org.grails.plugin.hibernate.HibernateDatastoreSetup
 
 /**
  * Class that handles the details of initializing GORM for Hibernate
@@ -116,6 +111,18 @@ class HibernateDatastoreSpringInitializer extends AbstractDatastoreInitializer {
         return applicationContext
     }
 
+    /**
+     * Registers the beans of GORM for Hibernate with the registry: the post-processor that reads the configuration the
+     * Hibernate plugin reads in a Grails application, built from the configuration, the persistent classes and the data
+     * sources of this initializer, and the post-processor that registers the {@code dataSource} bean of the default
+     * data source, together with the {@link #beanDefinitions} of this initializer.
+     *
+     * <p>The configuration registers each bean only when the registry has no bean of its name, so a bean the registry
+     * already has, or that {@link #beanDefinitions} defines, is the one it keeps. A context that has already been
+     * started runs no post-processor registered with it, so the configuration is read into such a context here.</p>
+     *
+     * @param beanDefinitionRegistry the registry, usually an application context
+     */
     void configureForBeanDefinitionRegistry(BeanDefinitionRegistry beanDefinitionRegistry) {
         def definitions = getBeanDefinitions(beanDefinitionRegistry)
         BeanBuilder beanBuilder = new BeanBuilder()
@@ -124,8 +131,14 @@ class HibernateDatastoreSpringInitializer extends AbstractDatastoreInitializer {
             beanBuilder.beans(this.beanDefinitions)
         }
         beanBuilder.registerBeans(beanDefinitionRegistry)
-        if (!beanDefinitionRegistry.containsBeanDefinition('hibernateDatastore')) {
+        boolean readsConfiguration = beanDefinitionRegistry.containsBeanDefinition(HibernateDatastoreConfigurationPostProcessor.BEAN_NAME)
+        if (!readsConfiguration && !beanDefinitionRegistry.containsBeanDefinition('hibernateDatastore')) {
             throw new IllegalStateException('Failed to register hibernateDatastore bean!')
+        }
+        ConfigurableListableBeanFactory beanFactory = startedBeanFactory(beanDefinitionRegistry)
+        if (readsConfiguration && beanFactory != null) {
+            beanFactory.getBean(HibernateDatastoreConfigurationPostProcessor.BEAN_NAME, HibernateDatastoreConfigurationPostProcessor)
+                    .read(beanDefinitionRegistry)
         }
     }
 
@@ -138,88 +151,42 @@ class HibernateDatastoreSpringInitializer extends AbstractDatastoreInitializer {
         return applicationContext
     }
 
+    /**
+     * The bean definitions of GORM for Hibernate, in the bean builder DSL: the post-processor that reads, when the
+     * context is started, the configuration the Hibernate plugin reads in a Grails application, built from the
+     * configuration, the persistent classes and the data sources of this initializer, and the post-processor that then
+     * registers the {@code dataSource} bean of the default data source. Each bean of the configuration is registered
+     * only when the context has no bean of its name.
+     *
+     * @param beanDefinitionRegistry the registry the definitions are registered with
+     * @return the bean definitions
+     */
     Closure getBeanDefinitions(BeanDefinitionRegistry beanDefinitionRegistry) {
+        HibernateDatastoreSetup setup = new HibernateDatastoreSetup(configuration, persistentClasses, dataSources)
         return { ->
             def common = getCommonConfiguration(beanDefinitionRegistry, 'hibernate')
             common.delegate = delegate
             common.call()
 
-            // for unwrapping / inspecting proxies
-            hibernateProxyHandler(HibernateProxyHandler)
-
-            hibernateBytecodeProvider(GrailsBytecodeProvider)
-
-            def config = this.configuration
-            Object configurationReference = configurationReference(beanDefinitionRegistry)
-            final boolean isGrailsPresent = isGrailsPresent()
-            def appContext = this.applicationContext
-            // Registered rather than built here, so what the datastore holds is a reference the
-            // container can build. Holding the publisher itself puts a live object in the
-            // definition, and generating code for a definition means writing out what it holds --
-            // which a publisher bound to a running context is not.
-            grailsDatastoreEventPublisher(findEventPublisherClass(beanDefinitionRegistry))
-            dataSourceConnectionSourceFactory(CachedDataSourceConnectionSourceFactory)
-            hibernateConnectionSourceFactory(HibernateConnectionSourceFactory, ref('hibernateBytecodeProvider'), persistentClasses as Class[]) { bean ->
-                bean.autowire = true
-                dataSourceConnectionSourceFactory = ref('dataSourceConnectionSourceFactory')
-                if (appContext != null) {
-                    applicationContext = appContext
-                }
-            }
-            hibernateDatastore(HibernateDatastore, configurationReference, hibernateConnectionSourceFactory, ref('grailsDatastoreEventPublisher')) { bean ->
-                bean.primary = true
-            }
-            sessionFactory(hibernateDatastore: 'getSessionFactory') { bean ->
-                bean.primary = true
-            }
-            transactionManager(hibernateDatastore: 'getTransactionManager') { bean ->
-                bean.primary = true
-            }
-            autoTimestampEventListener(hibernateDatastore: 'getAutoTimestampEventListener')
-            getBeanDefinition('transactionManager').beanClass = PlatformTransactionManager
-
-            for (String dataSourceName in dataSources) {
-                if (dataSourceName == defaultDataSourceBeanName) continue
-
-                // The session factory and the transaction manager of an additional data source are
-                // defined once, by the hibernateDatastoreConnectionSourcesRegistrar registered below
-                "dataSource_$dataSourceName"(hibernateDatastore: 'getDataSource', dataSourceName)
-            }
-
-            hibernateDatastoreConnectionSourcesRegistrar(HibernateDatastoreConnectionSourcesRegistrar, dataSources)
-            // domain model mapping context, used for configuration
-            grailsDomainClassMappingContext(hibernateDatastore: 'getMappingContext')
-
-            loadDataServices(null)
-                    .each { serviceName, serviceClass ->
-                        "$serviceName"(DatastoreServiceMethodInvokingFactoryBean, serviceClass) {
-                            targetObject = ref('hibernateDatastore')
-                            targetMethod = 'getService'
-                            arguments = [serviceClass]
-                        }
-                    }
-
-            if (isGrailsPresent) {
-                if (ClassUtils.isPresent('org.grails.plugin.hibernate.support.AggregatePersistenceContextInterceptor')) {
-                    ClassLoader cl = ClassUtils.getClassLoader()
-                    persistenceInterceptor(cl.loadClass('org.grails.plugin.hibernate.support.AggregatePersistenceContextInterceptor'), ref('hibernateDatastore'))
-                    proxyHandler(cl.loadClass('org.grails.datastore.gorm.proxy.ProxyHandlerAdapter'), ref('hibernateProxyHandler'))
-                }
-
-                boolean osivEnabled = config.getProperty('hibernate.osiv.enabled', Boolean, true)
-                boolean isWebApplication = isWebApplicationRegistry(beanDefinitionRegistry) ||
-                        beanDefinitionRegistry?.containsBeanDefinition('grailsControllerHelper')
-
-                if (isWebApplication && osivEnabled && ClassUtils.isPresent('org.grails.plugin.hibernate.support.GrailsOpenSessionInViewInterceptor')) {
-                    ClassLoader cl = ClassUtils.getClassLoader()
-                    boolean lazyOsiv = config.getProperty('hibernate.osiv.lazy', Boolean, false)
-                    openSessionInViewInterceptor(cl.loadClass('org.grails.plugin.hibernate.support.GrailsOpenSessionInViewInterceptor')) {
-                        hibernateDatastore = ref('hibernateDatastore')
-                        lazy = lazyOsiv
-                    }
-                }
-            }
+            "${HibernateDatastoreConfigurationPostProcessor.BEAN_NAME}"(HibernateDatastoreConfigurationPostProcessor, setup)
+            hibernateDatastoreConnectionSourcesRegistrar(HibernateDatastoreConnectionSourcesRegistrar, [ConnectionSource.DEFAULT])
         }
+    }
+
+    /**
+     * The bean factory of a registry whose post-processors have already run, as those of a started context have,
+     * or {@code null}.
+     */
+    @CompileStatic
+    private static ConfigurableListableBeanFactory startedBeanFactory(BeanDefinitionRegistry registry) {
+        ConfigurableListableBeanFactory beanFactory = null
+        if (registry instanceof GenericApplicationContext) {
+            beanFactory = ((GenericApplicationContext) registry).beanFactory
+        }
+        else if (registry instanceof ConfigurableListableBeanFactory) {
+            beanFactory = (ConfigurableListableBeanFactory) registry
+        }
+        beanFactory?.configurationFrozen ? beanFactory : null
     }
 
     protected GenericApplicationContext createApplicationContext() {

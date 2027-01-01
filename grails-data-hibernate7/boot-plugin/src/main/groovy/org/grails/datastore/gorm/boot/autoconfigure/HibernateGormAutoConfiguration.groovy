@@ -50,6 +50,9 @@ import org.grails.orm.hibernate.cfg.HibernateMappingContextConfiguration
 /**
  * Auto configuration for GORM for Hibernate
  *
+ * <p>It backs off when the context already has a {@link HibernateDatastore}, such as the one the GORM for Hibernate
+ * plugin registers in a Grails application, whose auto-configuration is read before this one.</p>
+ *
  * @author Graeme Rocher
  * @since 1.0
  */
@@ -57,8 +60,8 @@ import org.grails.orm.hibernate.cfg.HibernateMappingContextConfiguration
 @Configuration
 @ConditionalOnClass(HibernateMappingContextConfiguration)
 @ConditionalOnBean(DataSource)
-@ConditionalOnMissingBean(type = 'grails.orm.bootstrap.HibernateDatastoreSpringInitializer')
-@AutoConfigureAfter(DataSourceAutoConfiguration)
+@ConditionalOnMissingBean(HibernateDatastore)
+@AutoConfigureAfter(value = [DataSourceAutoConfiguration], name = ['org.grails.plugin.hibernate.HibernateDatastoreAutoConfiguration'])
 @AutoConfigureBefore([HibernateJpaAutoConfiguration])
 class HibernateGormAutoConfiguration implements ApplicationContextAware,BeanFactoryAware {
 
