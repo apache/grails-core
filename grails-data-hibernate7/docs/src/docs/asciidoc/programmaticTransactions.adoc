@@ -91,7 +91,7 @@ Book.withStatelessSession { StatelessSession session ->
 ----
 <1> In Hibernate 7, `StatelessSession` participates in the second-level cache by default; set `CacheMode.IGNORE` to bypass it for bulk operations.
 
-`withStatelessSession` runs isolated from any enclosing stateful `Session` or Spring transaction, rolls back any uncommitted active transaction on exit, and closes the `StatelessSession` automatically. Under `@CompileStatic`, the closure parameter is inferred as `org.hibernate.StatelessSession`. Named datasources (such as `Book.secondary.withStatelessSession`) and multi-tenancy (`DATABASE`, `SCHEMA`, and `DISCRIMINATOR`) are supported; in `DISCRIMINATOR` mode, queries are filtered to the current tenant automatically (unless inside `Tenants.withoutId`), and inserted entities must set `tenantId` explicitly.
+`withStatelessSession` runs isolated from any enclosing stateful `Session` or Spring transaction, rolls back any uncommitted active transaction on exit, and closes the `StatelessSession` automatically. Under `@CompileStatic`, the closure parameter is inferred as `org.hibernate.StatelessSession`. Named datasources (such as `Book.secondary.withStatelessSession`) and multi-tenancy (`DATABASE`, `SCHEMA`, and `DISCRIMINATOR`) are supported; in `DISCRIMINATOR` mode, Hibernate's `tenantId` filter applies automatically to queries such as `createSelectionQuery` (unless inside `Tenants.withoutId`), **not** to identifier loads (`session.get(...)`), and direct `StatelessSession` writes (`insert`, `update`, `upsert`, `delete`) bypass GORM's automatic tenant assignment and enforcement so callers must assign the tenant identifier property explicitly.
 
 === Service-Layer Transactions
 

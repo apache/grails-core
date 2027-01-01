@@ -33,6 +33,10 @@ import org.hibernate.dialect.H2Dialect
 import org.hibernate.exception.DataException
 import org.springframework.jdbc.datasource.DelegatingDataSource
 import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.support.DefaultTransactionDefinition
+import org.springframework.transaction.support.TransactionSynchronization
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import spock.lang.AutoCleanup
 import spock.lang.Specification
 
@@ -428,6 +432,73 @@ class HibernateStatelessSessionSpec extends Specification {
 
         then:
         titles == ['Outer Read', 'Outer Read', 'Outer Read']
+    }
+
+    void 'withStatelessSession preserves outer named readOnly custom-isolation transaction metadata and synchronizations across nested withNewTransaction'() {
+        given:
+        DefaultTransactionDefinition outerDef = new DefaultTransactionDefinition()
+        outerDef.setName('outer-readonly-tx')
+        outerDef.setReadOnly(true)
+        outerDef.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ)
+
+        List<String> outerSyncCallbacks = []
+        TransactionSynchronization outerSync = new TransactionSynchronization() {
+            @Override
+            void afterCompletion(int status) {
+                outerSyncCallbacks.add("completed:${status}".toString())
+            }
+        }
+        Map<String, Object> insideStateless = [:]
+        Map<String, Object> afterStateless = [:]
+
+        when:
+        StatelessArticle.withTransaction(outerDef) {
+            TransactionSynchronizationManager.registerSynchronization(outerSync)
+            assert TransactionSynchronizationManager.isActualTransactionActive()
+            assert TransactionSynchronizationManager.getCurrentTransactionName() == 'outer-readonly-tx'
+            assert TransactionSynchronizationManager.isCurrentTransactionReadOnly()
+            assert TransactionSynchronizationManager.getCurrentTransactionIsolationLevel() == TransactionDefinition.ISOLATION_REPEATABLE_READ
+
+            StatelessArticle.withStatelessSession { StatelessSession ss ->
+                insideStateless.actualActive = TransactionSynchronizationManager.isActualTransactionActive()
+                insideStateless.txName = TransactionSynchronizationManager.getCurrentTransactionName()
+                insideStateless.readOnly = TransactionSynchronizationManager.isCurrentTransactionReadOnly()
+                insideStateless.isolation = TransactionSynchronizationManager.getCurrentTransactionIsolationLevel()
+                insideStateless.syncActive = TransactionSynchronizationManager.isSynchronizationActive()
+
+                StatelessArticle.withNewTransaction {
+                    new StatelessArticle(code: 'NEST-TX', title: 'Nested New Tx', views: 3L).save(flush: true, failOnError: true)
+                }
+            }
+
+            afterStateless.actualActive = TransactionSynchronizationManager.isActualTransactionActive()
+            afterStateless.txName = TransactionSynchronizationManager.getCurrentTransactionName()
+            afterStateless.readOnly = TransactionSynchronizationManager.isCurrentTransactionReadOnly()
+            afterStateless.isolation = TransactionSynchronizationManager.getCurrentTransactionIsolationLevel()
+            afterStateless.syncActive = TransactionSynchronizationManager.isSynchronizationActive()
+            afterStateless.hasOuterSync = TransactionSynchronizationManager.getSynchronizations().contains(outerSync)
+        }
+
+        then: 'inside withStatelessSession, all 4 outer metadata fields and synchronizations were cleared'
+        !insideStateless.actualActive
+        insideStateless.txName == null
+        !insideStateless.readOnly
+        insideStateless.isolation == null
+        !insideStateless.syncActive
+
+        and: 'after withStatelessSession returned, all 4 outer metadata fields and synchronizations were intact'
+        afterStateless.actualActive
+        afterStateless.txName == 'outer-readonly-tx'
+        afterStateless.readOnly
+        afterStateless.isolation == TransactionDefinition.ISOLATION_REPEATABLE_READ
+        afterStateless.syncActive
+        afterStateless.hasOuterSync
+
+        and: 'outer synchronization completed normally and nested withNewTransaction persisted its row'
+        outerSyncCallbacks == ["completed:${TransactionSynchronization.STATUS_COMMITTED}".toString()]
+        StatelessArticle.withNewTransaction {
+            StatelessArticle.countByCode('NEST-TX')
+        } == 1L
     }
 
     void 'openStatelessSession on HibernateDatastore returns a real AutoCloseable StatelessSession'() {

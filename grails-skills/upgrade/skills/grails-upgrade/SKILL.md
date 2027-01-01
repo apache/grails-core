@@ -126,6 +126,16 @@ The `grails-upgrade` skill of the last Grails 9 release describes what each sett
 
 The section "Opt Into Spring MVC Content Negotiation for Grails Formats" of the Grails 9 upgrade guide lists every kind of answer that changes.
 
+## Hibernate 7 `withStatelessSession` Exposes Native `StatelessSession`
+
+In GORM for Hibernate 7, `Domain.withStatelessSession { session -> ... }` (including named datasources such as `Domain.secondary.withStatelessSession` and multi-tenant calls via `Tenants.withId` or `Domain.withTenant`) now passes a native Hibernate `org.hibernate.StatelessSession` rather than a stateful GORM `Session`.
+
+- Review existing `withStatelessSession` closures for assumptions about stateful GORM `Session` methods or automatic dirty checking; use `StatelessSession` APIs directly (`insert`, `insertMultiple`, `update`, `updateMultiple`, `delete`, `deleteMultiple`, `upsert`, `get`, `createSelectionQuery`, `createMutationQuery`, `setJdbcBatchSize`, `setCacheMode`). Under `@CompileStatic`, the closure parameter is inferred as `org.hibernate.StatelessSession`.
+- `StatelessSession` bypasses the first-level cache, automatic dirty checking, cascading, GORM validation, entity lifecycle events, and `dateCreated`/`lastUpdated` auto-timestamping.
+- Each `withStatelessSession` block runs isolated from any enclosing stateful `Session` or Spring transaction; start and commit transactions on the `StatelessSession` explicitly. Any active uncommitted transaction is rolled back automatically and the session is closed on exit.
+- Hibernate 7 `StatelessSession` participates in the second-level cache by default; call `session.setCacheMode(CacheMode.IGNORE)` when bypassing it for bulk workloads.
+- Under `DISCRIMINATOR` multi-tenancy, Hibernate's `tenantId` filter applies to queries such as `createSelectionQuery` (and is disabled inside `Tenants.withoutId`), **not** to identifier loads (`session.get(...)`), and direct `StatelessSession` writes (`insert`, `update`, `upsert`, `delete`) bypass GORM's automatic tenant assignment and enforcement — callers must assign the tenant identifier property explicitly.
+
 ## MongoDB Subqueries Carried Forward from Grails 9
 
 Grails 10 includes the MongoDB subquery correction carried by Grails 9.0.0. An application that has already applied those upgrade notes needs no further change for it.
@@ -147,6 +157,7 @@ Grails 10 includes the Spring Security Core X.509 entry-point change carried by 
 - [ ] Every announced setting the application depends on is set explicitly.
 - [ ] `grails-xml` is declared if the application serves or reads XML.
 - [ ] Requests answered `406` or in another format than on Grails 9 have been checked against Spring MVC content negotiation, or `grails.mime.negotiation.spring: false` keeps the Grails rules.
+- [ ] Any `withStatelessSession` closures have been checked for native Hibernate 7 `StatelessSession` semantics.
 - [ ] The test suite passes on the target Grails 10 version.
 - [ ] The upgrade guide of the target version has been read section by section.
 

@@ -68,14 +68,17 @@ import grails.orm.HibernateCriteriaBuilder
 import grails.gorm.DetachedCriteria
 import grails.gorm.api.GormAllOperations
 import org.grails.datastore.gorm.ConnectionSourceNameResolver
+import org.grails.datastore.gorm.DatastoreResolver
+import org.grails.datastore.gorm.GormRegistry
 import org.grails.datastore.gorm.GormStaticApi
 import org.grails.datastore.gorm.events.AutoTimestampEventListener
 import org.grails.datastore.gorm.finders.DynamicFinder
 import org.grails.datastore.gorm.finders.FinderMethod
 import org.grails.datastore.gorm.internal.RefreshLockArguments
-import org.grails.datastore.gorm.multitenancy.TenantDelegatingGormOperations
+import org.grails.datastore.mapping.core.Datastore
 import org.grails.datastore.mapping.core.Session as DatastoreSession
 import org.grails.datastore.mapping.core.connections.ConnectionSource
+import org.grails.datastore.mapping.model.MappingContext
 import org.grails.datastore.mapping.multitenancy.MultiTenancySettings
 import org.grails.datastore.mapping.proxy.ProxyHandler
 import org.grails.datastore.mapping.model.PersistentProperty
@@ -245,8 +248,8 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     @Override
     GormAllOperations<D> withTenant(Serializable tenantId) {
         HibernateDatastore hds = (HibernateDatastore) datastore
-        if (hds.getMultiTenancyMode() == MultiTenancySettings.MultiTenancyMode.DISCRIMINATOR) {
-            return new TenantDelegatingGormOperations<D>(hds, tenantId, this)
+        if (tenantId != null && hds.getMultiTenancyMode() == MultiTenancySettings.MultiTenancyMode.DISCRIMINATOR) {
+            return createDiscriminatorTenantApi(hds, tenantId)
         }
         if (tenantId != null && hds.getMultiTenancyMode() == MultiTenancySettings.MultiTenancyMode.DATABASE &&
                 registry.getDatastore(persistentClass.name, tenantId.toString()) != null) {
@@ -256,6 +259,73 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             }
         }
         return super.withTenant(tenantId)
+    }
+
+    private GormAllOperations<D> createDiscriminatorTenantApi(HibernateDatastore hds, Serializable tenantId) {
+        final String tenantQualifier = tenantId.toString()
+        final GormRegistry gormRegistry = this.registry
+        final Class<D> entityClass = this.persistentClass
+        DatastoreResolver resolver = new DatastoreResolver() {
+            @Override
+            Datastore resolve() {
+                gormRegistry.apiResolver.findDatastore(entityClass, tenantQualifier)
+            }
+        }
+        List<FinderMethod> qualifiedFinders = gormRegistry.createDynamicFinders(resolver, hds.mappingContext)
+        return new DiscriminatorTenantStaticApi<D>(
+                entityClass,
+                hds.mappingContext,
+                qualifiedFinders,
+                resolver,
+                tenantQualifier,
+                gormRegistry,
+                hds,
+                tenantId
+        )
+    }
+
+    @CompileStatic
+    private static class DiscriminatorTenantStaticApi<D> extends GormStaticApi<D> {
+
+        private final HibernateDatastore hibernateDatastore
+        private final Serializable tenantId
+
+        DiscriminatorTenantStaticApi(
+                Class<D> persistentClass,
+                MappingContext mappingContext,
+                List<FinderMethod> finders,
+                DatastoreResolver resolver,
+                String qualifier,
+                GormRegistry registry,
+                HibernateDatastore hibernateDatastore,
+                Serializable tenantId) {
+            super(persistentClass, mappingContext, finders, resolver, qualifier, registry)
+            this.hibernateDatastore = hibernateDatastore
+            this.tenantId = tenantId
+        }
+
+        @Override
+        <T> T withNewSession(Closure<T> callable) {
+            inConnectionScope {
+                hibernateDatastore.withNewSession(callable)
+            }
+        }
+
+        @Override
+        <T> T withSession(Closure<T> callable) {
+            inConnectionScope {
+                hibernateDatastore.withSession(callable)
+            }
+        }
+
+        @Override
+        <T> T withStatelessSession(
+                @ClosureParams(value = SimpleType, options = 'org.hibernate.StatelessSession')
+                Closure<T> callable) {
+            inConnectionScope {
+                hibernateDatastore.withStatelessSession(tenantId, callable)
+            }
+        }
     }
 
     @Override

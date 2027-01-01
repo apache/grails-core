@@ -223,6 +223,51 @@ class StatelessSessionMultiConnectionSpec extends Specification {
         datastore?.close()
     }
 
+    void 'withStatelessSession in SCHEMA mode isolates inner commit from outer transaction rollback on separate connections'() {
+        given:
+        String prefix = "h7_ss_schema_iso_${UUID.randomUUID().toString().replace('-', '')}"
+        Map<String, Object> config = [
+                'grails.gorm.multiTenancy.mode'          : MultiTenancySettings.MultiTenancyMode.SCHEMA,
+                'grails.gorm.multiTenancy.tenantResolver': new SystemPropertyTenantResolver(),
+                'dataSource.url'                         : "jdbc:h2:mem:${prefix};DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000".toString(),
+                'dataSource.dbCreate'                    : 'create-drop',
+                'dataSource.dialect'                     : H2Dialect.name,
+                'hibernate.flush.mode'                   : 'COMMIT'
+        ] as Map<String, Object>
+
+        HibernateDatastore datastore = new HibernateDatastore(
+                DatastoreUtils.createPropertyResolver(config),
+                StatelessSchemaTenantItem
+        )
+        datastore.addTenantForSchema('schemaIso')
+
+        when: 'outer schema transaction inserts a row and rolls back after inner withStatelessSession commits'
+        Tenants.withId('schemaIso') {
+            StatelessSchemaTenantItem.withTransaction { status ->
+                new StatelessSchemaTenantItem(name: 'outer-rolled-back').save(flush: true, failOnError: true)
+
+                StatelessSchemaTenantItem.withStatelessSession { StatelessSession ss ->
+                    Transaction tx = ss.beginTransaction()
+                    ss.insert(new StatelessSchemaTenantItem(name: 'inner-committed'))
+                    tx.commit()
+                }
+
+                status.setRollbackOnly()
+            }
+        }
+
+        then: 'inner stateless commit survives and outer schema transaction rolled back cleanly'
+        Tenants.withId('schemaIso') {
+            StatelessSchemaTenantItem.withStatelessSession { StatelessSession ss ->
+                ss.createSelectionQuery('select i.name from StatelessSchemaTenantItem i order by i.name', String).list()
+            }
+        } == ['inner-committed']
+
+        cleanup:
+        System.clearProperty(SystemPropertyTenantResolver.PROPERTY_NAME)
+        datastore?.close()
+    }
+
     void 'withStatelessSession enables tenant filter in DISCRIMINATOR mode and respects Tenants.withoutId'() {
         given:
         String prefix = "h7_ss_disc_${UUID.randomUUID().toString().replace('-', '')}"
@@ -283,6 +328,57 @@ class StatelessSessionMultiConnectionSpec extends Specification {
 
         then:
         thrown(TenantNotFoundException)
+
+        cleanup:
+        System.clearProperty(SystemPropertyTenantResolver.PROPERTY_NAME)
+        datastore?.close()
+    }
+
+    void 'withTenant in DISCRIMINATOR mode preserves ambient tenant for withTransaction and withNewSession while targeting tenant for withStatelessSession'() {
+        given:
+        String prefix = "h7_ss_disc_wt_${UUID.randomUUID().toString().replace('-', '')}"
+        Map<String, Object> config = [
+                'grails.gorm.multiTenancy.mode'          : MultiTenancySettings.MultiTenancyMode.DISCRIMINATOR,
+                'grails.gorm.multiTenancy.tenantResolver': new SystemPropertyTenantResolver(),
+                'dataSource.url'                         : "jdbc:h2:mem:${prefix};DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000".toString(),
+                'dataSource.dbCreate'                    : 'create-drop',
+                'dataSource.dialect'                     : H2Dialect.name,
+                'hibernate.hbm2ddl.auto'                 : 'create-drop',
+                'hibernate.cache.use_second_level_cache' : false,
+                'hibernate.cache.use_query_cache'        : false
+        ] as Map<String, Object>
+
+        HibernateDatastore datastore = new HibernateDatastore(
+                DatastoreUtils.createPropertyResolver(config),
+                StatelessDiscTenantItem
+        )
+
+        and: 'two rows for ambient tenant t1 and one row for tenant t2'
+        System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 't1')
+        StatelessDiscTenantItem.withTransaction {
+            new StatelessDiscTenantItem(name: 't1-first').save(flush: true, failOnError: true)
+            new StatelessDiscTenantItem(name: 't1-second').save(flush: true, failOnError: true)
+        }
+        StatelessDiscTenantItem.withTenant('t2') {
+            StatelessDiscTenantItem.withTransaction {
+                new StatelessDiscTenantItem(name: 't2-only').save(flush: true, failOnError: true)
+            }
+        }
+
+        expect: 'withTransaction and withNewSession on withTenant leave unqualified calls on the ambient tenant'
+        StatelessDiscTenantItem.withTenant('t2').withTransaction { StatelessDiscTenantItem.count() } == 2L
+        StatelessDiscTenantItem.withTenant('t2').withNewSession { StatelessDiscTenantItem.count() } == 2L
+
+        and: 'direct domain operation on withTenant targets t2'
+        StatelessDiscTenantItem.withTransaction {
+            StatelessDiscTenantItem.withTenant('t2').count()
+        } == 1L
+
+        and: 'withStatelessSession on withTenant targets t2 without disturbing the ambient tenant'
+        StatelessDiscTenantItem.withTenant('t2').withStatelessSession { StatelessSession ss ->
+            ss.createSelectionQuery('select i.name from StatelessDiscTenantItem i order by i.name', String).list()
+        } == ['t2-only']
+        StatelessDiscTenantItem.withTransaction { StatelessDiscTenantItem.count() } == 2L
 
         cleanup:
         System.clearProperty(SystemPropertyTenantResolver.PROPERTY_NAME)
