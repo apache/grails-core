@@ -113,7 +113,8 @@ class OrBranchRequirements {
      */
     Predicate requireFor(JpaQueryContext context, PersistentEntity entity, Query.PropertyNameCriterion criterion,
             Predicate predicate) {
-        if (alternativesDepth == 0) {
+        // a criterion on a property that cannot be resolved has no predicate and is left out
+        if (alternativesDepth == 0 || predicate == null) {
             return predicate;
         }
         Predicate required = requireThrough(context, entity, criterion.getProperty(), predicate);
@@ -141,8 +142,8 @@ class OrBranchRequirements {
             owner = association.getAssociatedEntity();
             path = path == null ? names[i] : path + "." + names[i];
             // a root. identifier of an association is a test of the foreign key, which holds with no associated row
-            boolean foreignKey = rootQualified && i == names.length - 2 && owner.getIdentity() != null &&
-                    owner.getIdentity().getName().equals(names[i + 1]);
+            boolean foreignKey = rootQualified && i == names.length - 2 &&
+                    HqlListQueryBuilder.isForeignKey(association, names[i + 1]);
             if (!foreignKey && context.isLeftForAlternatives(path)) {
                 required = require(context, path, context.resolveAssociation(path), owner, required);
             }

@@ -46,7 +46,7 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
         if (setting != null) {
             config['grails.gorm.leftJoinAssociationInOr'] = setting
         }
-        datastore = new HibernateDatastore(config, OrClub, OrTeam, OrPlayer, OrTag, OrEmployee)
+        datastore = new HibernateDatastore(config, OrClub, OrTeam, OrPlayer, OrTag, OrStadium, OrEmployee, OjTop, OjMid, OjLeaf)
     }
 
     private static void createTeams() {
@@ -669,7 +669,110 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
         where:
         setting << [null, false, true]
     }
+
+    @Unroll
+    void 'a second block that gives its join type as a Long keeps its inner join, with the setting #setting'() {
+        given:
+        start(setting)
+        Closure block = { or { club { eq('name', 'Arsenal') }; club(0L) { eq('name', 'Chelsea') }; eq('name', 'Unattached') } }
+
+        expect:
+        OrTeam.withNewSession {
+            OrTeam.withTransaction {
+                createTeams()
+                datastore.currentSession.clear()
+                assert OrTeam.createCriteria().list(block)*.name.sort() == ['Arsenal', 'Squad']
+                assert OrTeam.createCriteria().count(block) == 2
+                true
+            }
+        }
+
+        where:
+        setting << [null, false, true]
+    }
+
+    @Unroll
+    void 'a join type on a nested block is kept beside a dotted property, leaf(#joinType), #order, with the setting #setting'() {
+        given:
+        start(setting)
+        Closure typed = { leaf(joinType) { eq('name', 'A') } }
+        Closure block = {
+            mid {
+                or {
+                    if (order == 'block first') {
+                        typed.delegate = delegate
+                        typed()
+                        eq('leaf.name', 'B')
+                    } else {
+                        eq('leaf.name', 'B')
+                        typed.delegate = delegate
+                        typed()
+                    }
+                    eq('name', 'M')
+                }
+            }
+        }
+
+        expect:
+        OjTop.withNewSession {
+            OjTop.withTransaction {
+                new OjTop(name: 'a', mid: new OjMid(name: 'x', leaf: new OjLeaf(name: 'A').save()).save()).save()
+                new OjTop(name: 'b', mid: new OjMid(name: 'y', leaf: new OjLeaf(name: 'B').save()).save()).save()
+                new OjTop(name: 'leafless', mid: new OjMid(name: 'M').save()).save(flush: true)
+                datastore.currentSession.clear()
+                assert OjTop.createCriteria().list(block)*.name.sort() == ['a', 'b']
+                assert OjTop.createCriteria().count(block) == 2
+                true
+            }
+        }
+
+        where:
+        [joinType, order, setting] << [[0, 1], ['block first', 'dotted first'], [null, false, true]].combinations()
+    }
+
+    @Unroll
+    void 'an identifier through #property is not a foreign key of the queried entity in an or, with the setting #setting'() {
+        given:
+        start(setting)
+        Closure block = { or { isNull(property); eq('name', 'nobody') } }
+
+        expect:
+        OrTeam.withNewSession {
+            OrTeam.withTransaction {
+                createTeams()
+                datastore.currentSession.clear()
+                assert OrTeam.createCriteria().list(block).isEmpty()
+                assert OrTeam.createCriteria().count(block) == 0
+                assert new DetachedCriteria(OrTeam).build(block).list().isEmpty()
+                true
+            }
+        }
+
+        where:
+        [property, setting] << [['root.players.id', 'root.tags.id', 'root.stadium.id', 'players.id'], [null, false, true]].combinations()
+    }
+
+    @Unroll
+    void 'an unresolved property comparison through an association in an or is left out, with the setting #setting'() {
+        given:
+        start(setting)
+        Closure block = { or { eqProperty('club.name', 'missing'); eq('name', 'Arsenal') } }
+
+        expect:
+        OrTeam.withNewSession {
+            OrTeam.withTransaction {
+                createTeams()
+                datastore.currentSession.clear()
+                assert OrTeam.createCriteria().list(block)*.name == ['Arsenal']
+                true
+            }
+        }
+
+        where:
+        setting << [null, false, true]
+    }
 }
+
 
 @Entity
 class OrClub {
@@ -682,10 +785,18 @@ class OrTeam {
     OrClub club
     OrClub sponsor
     static hasMany = [players: OrPlayer, tags: OrTag]
+    static hasOne = [stadium: OrStadium]
     static constraints = {
+        stadium nullable: true
         club nullable: true
         sponsor nullable: true
     }
+}
+
+@Entity
+class OrStadium {
+    String name
+    OrTeam team
 }
 
 @Entity
