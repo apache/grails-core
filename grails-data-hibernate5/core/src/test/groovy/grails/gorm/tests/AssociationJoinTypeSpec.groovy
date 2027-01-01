@@ -1881,7 +1881,7 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckM
 
         then: 'only the item with a tag is changed'
         changed == 1
-        resultOf { RequestedJoinCompositeItem.list(sort: 'region').collect { it.region + ':' + it.label } } == 'NullPointerException: Cannot invoke "org.grails.datastore.mapping.model.PersistentProperty.getName()" because the return value of "org.grails.datastore.mapping.model.PersistentEntity.getIdentity()" is null' // Hibernate 7: ['EU:changed', 'US:null']
+        RequestedJoinCompositeItem.list(sort: 'region').collect { it.region + ':' + it.label } == ['EU:changed', 'US:null']
     }
 
     @IgnoreIf({ instance.leftJoinSort })

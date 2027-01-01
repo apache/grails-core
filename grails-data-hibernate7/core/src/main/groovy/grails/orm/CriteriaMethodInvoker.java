@@ -24,16 +24,22 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import groovy.lang.Closure;
+import groovy.lang.GroovyObjectSupport;
 import groovy.lang.MetaMethod;
+import org.codehaus.groovy.runtime.InvokerHelper;
 
 import jakarta.persistence.FetchType;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.metamodel.Attribute;
 import jakarta.persistence.metamodel.EntityType;
 import jakarta.persistence.metamodel.Metamodel;
+
+import org.hibernate.Hibernate;
+import org.hibernate.NonUniqueResultException;
 
 import org.springframework.beans.BeanUtils;
 
@@ -44,6 +50,7 @@ import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.types.Association;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
+import org.grails.orm.hibernate.query.ElementsInAll;
 import org.grails.orm.hibernate.query.HibernateAlias;
 import org.grails.orm.hibernate.query.HibernatePagedResultList;
 import org.grails.orm.hibernate.query.HibernateQuery;
@@ -115,7 +122,16 @@ public class CriteriaMethodInvoker {
         if (method == null || !isCriteriaConstructionMethod(method, args)) {
             return UNHANDLED;
         }
+        try {
+            return runCriteria(method, args);
+        } catch (RuntimeException | Error e) {
+            // the session the builder opened is closed when the call throws, as it is when the call returns
+            builder.closeSessionAfterFailure();
+            throw e;
+        }
+    }
 
+    private Object runCriteria(CriteriaMethods method, Object... args) {
         try {
             return runCriteriaConstruction(method, args);
         } finally {
@@ -148,6 +164,7 @@ public class CriteriaMethodInvoker {
         if (method == CriteriaMethods.LIST_CALL && args.length == 2) {
             builder.setPaginationEnabledList(true);
             if (args[0] instanceof Map<?, ?> map) {
+                hibernateQuery.setArguments(map);
                 if (map.get("max") instanceof Number max) {
                     hibernateQuery.maxResults(max.intValue());
                 }
@@ -173,8 +190,18 @@ public class CriteriaMethodInvoker {
         return result;
     }
 
+    /** The one row that matches: null for none, and an exception for several. */
     private Object uniqueResult(HibernateQuery hibernateQuery) {
-        return hibernateQuery.singleResult();
+        if (Integer.valueOf(1).equals(hibernateQuery.getMax())) {
+            // one row cannot be several, and the query for a single instance does not join two collections that repeat each other
+            return Hibernate.unproxy(hibernateQuery.singleResult());
+        }
+        List<?> rows = hibernateQuery.list();
+        if (rows.size() > 1) {
+            throw new NonUniqueResultException(rows.size());
+        }
+        // the row may be a proxy that the session already held; a get answers with the instance, as on Hibernate 5
+        return rows.isEmpty() ? null : Hibernate.unproxy(rows.get(0));
     }
 
     /** The result of a call that can find several rows, in the form that the call asks for. */
@@ -309,7 +336,11 @@ public class CriteriaMethodInvoker {
             final boolean embedded =
                     attribute.getPersistentAttributeType() == Attribute.PersistentAttributeType.EMBEDDED;
 
-            if (attribute.isAssociation() || embedded) {
+            // a block over a collection of basic values joins the collection, as an association block does
+            final boolean elements =
+                    attribute.getPersistentAttributeType() == Attribute.PersistentAttributeType.ELEMENT_COLLECTION;
+
+            if (attribute.isAssociation() || embedded || elements) {
                 Class<?> oldTargetClass = builder.getTargetClass();
                 Class<?> associationClass = builder.getClassForAssociationType(attribute);
                 builder.setTargetClass(associationClass);
@@ -393,7 +424,11 @@ public class CriteriaMethodInvoker {
                         hibernateQuery.setDetachedCriteria(associationCriteria);
                         blockPath = path;
                         try {
-                            invokeClosureNode(callable);
+                            if (elements) {
+                                restrictElements(hibernateQuery, name, callable);
+                            } else {
+                                invokeClosureNode(callable);
+                            }
                         } finally {
                             hibernateQuery.setDetachedCriteria(oldDetachedCriteria);
                             blockPath = enclosingPath;
@@ -750,5 +785,80 @@ public class CriteriaMethodInvoker {
         callable.setDelegate(builder);
         callable.setResolveStrategy(Closure.DELEGATE_FIRST);
         callable.call();
+    }
+
+    /**
+     * Evaluates a block over a collection of basic values and restricts the joined elements with its restrictions.
+     */
+    private static void restrictElements(HibernateQuery query, String collection, Closure<?> callable) {
+        ElementCollectionRestrictions restrictions = new ElementCollectionRestrictions(collection, callable.getThisObject());
+        callable.setDelegate(restrictions);
+        callable.setResolveStrategy(Closure.DELEGATE_ONLY);
+        callable.call();
+        if (!restrictions.restrictions.isEmpty()) {
+            query.getDetachedCriteria().add(new ElementsInAll(restrictions.restrictions));
+        }
+    }
+
+    /**
+     * The criteria available inside a block over a collection of basic values (for example enums):
+     * the values are addressed through the {@code elements} pseudo property, as in Hibernate 5.
+     * Any other name is one of the class around the block, never one of the query of the owner of the collection.
+     */
+    private static final class ElementCollectionRestrictions extends GroovyObjectSupport {
+
+        private static final String ELEMENTS = "elements";
+
+        private final String collection;
+        private final Object caller;
+        // The values that each restriction of the block accepts: every restriction is a test of the same element, as in
+        // Hibernate 5, so an element has to satisfy all of them and no element has to be found for each.
+        private final java.util.List<Collection<?>> restrictions = new java.util.ArrayList<>();
+
+        private ElementCollectionRestrictions(String collection, Object caller) {
+            this.collection = collection;
+            this.caller = caller;
+        }
+
+        public Object eq(String property, Object value) {
+            return in(property, java.util.Collections.singletonList(value));
+        }
+
+        public Object in(String property, Collection<?> values) {
+            if (!ELEMENTS.equals(property)) {
+                throw new IllegalArgumentException("Only the [" + ELEMENTS + "] property can be queried on the collection of basic values [" +
+                        collection + "], not [" + property + "]");
+            }
+            // no element of a collection is null, so a null among the values matches nothing
+            restrictions.add(values.stream().filter(Objects::nonNull).toList());
+            return this;
+        }
+
+        public Object in(String property, Object[] values) {
+            return in(property, java.util.Arrays.asList(values));
+        }
+
+        public Object inList(String property, Collection<?> values) {
+            return in(property, values);
+        }
+
+        public Object inList(String property, Object[] values) {
+            return in(property, values);
+        }
+
+        @Override
+        public Object invokeMethod(String name, Object args) {
+            return InvokerHelper.invokeMethod(caller, name, args);
+        }
+
+        @Override
+        public Object getProperty(String name) {
+            return InvokerHelper.getProperty(caller, name);
+        }
+
+        @Override
+        public void setProperty(String name, Object value) {
+            InvokerHelper.setProperty(caller, name, value);
+        }
     }
 }

@@ -124,6 +124,7 @@ public class PredicateGenerator {
             return context.getCriteriaBuilder().equal(propertyPath, context.convertValue(propertyName, idEquals.getValue(), propertyPath));
         });
         register(Query.PropertyCriterion.class, requiringAssociations(new PropertyCriterionHandler()));
+        register(ElementsInAll.class, new ElementsInAllCriterionHandler());
         register(Query.PropertyComparisonCriterion.class, requiringAssociations(new PropertyComparisonCriterionHandler()));
         register(Query.PropertyNameCriterion.class, requiringAssociations(new PropertyNameCriterionHandler()));
         register(Query.Exists.class, new ExistsCriterionHandler());
