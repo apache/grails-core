@@ -20,6 +20,9 @@ package grails.plugin.springsecurity.ui.strategy
 
 import groovy.transform.CompileStatic
 
+import org.springframework.beans.factory.ObjectProvider
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.transaction.TransactionStatus
 
 import grails.plugin.springsecurity.ui.SpringSecurityUiService
@@ -30,21 +33,44 @@ import grails.plugin.springsecurity.ui.SpringSecurityUiService
 @CompileStatic
 class DefaultPropertiesStrategy implements PropertiesStrategy {
 
-    SpringSecurityUiService springSecurityUiService
+    private volatile SpringSecurityUiService springSecurityUiService
+
+    // The service is looked up when it is first needed rather than injected: the service is given this strategy as
+    // it is created, so a strategy given the service as it is created depends on a bean that depends on it.
+    @Autowired(required = false)
+    @Qualifier('springSecurityUiService')
+    private ObjectProvider<SpringSecurityUiService> springSecurityUiServiceProvider
+
+    /**
+     * @return The service this strategy was given, or else the {@code springSecurityUiService} bean, looked up the
+     * first time it is asked for
+     */
+    SpringSecurityUiService getSpringSecurityUiService() {
+        SpringSecurityUiService service = springSecurityUiService
+        if (service == null && springSecurityUiServiceProvider != null) {
+            service = springSecurityUiServiceProvider.getObject()
+            springSecurityUiService = service
+        }
+        return service
+    }
+
+    void setSpringSecurityUiService(SpringSecurityUiService springSecurityUiService) {
+        this.springSecurityUiService = springSecurityUiService
+    }
 
     Map<Class<?>, Map<String, String>> findClassMappings() {
-        springSecurityUiService.findClassMappings()
+        getSpringSecurityUiService().findClassMappings()
     }
 
     def getProperty(instance, String paramName) {
-        springSecurityUiService.getProperty instance, paramName
+        getSpringSecurityUiService().getProperty instance, paramName
     }
 
     def setProperties(Map data, instanceOrClass, TransactionStatus transactionStatus) {
-        springSecurityUiService.setProperties data, instanceOrClass, transactionStatus
+        getSpringSecurityUiService().setProperties data, instanceOrClass, transactionStatus
     }
 
     String paramNameToPropertyName(String paramName, String controllerName) {
-        springSecurityUiService.paramNameToPropertyName paramName, controllerName
+        getSpringSecurityUiService().paramNameToPropertyName paramName, controllerName
     }
 }

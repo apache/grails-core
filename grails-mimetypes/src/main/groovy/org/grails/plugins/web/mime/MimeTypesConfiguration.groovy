@@ -131,9 +131,14 @@ class MimeTypesConfiguration {
         return new DefaultMimeUtility(mimeTypesHolder.mimeTypes)
     }
 
+    /**
+     * Static, so that the resolver is created without this configuration, whose constructor collects every
+     * {@code MimeTypeProvider}. The renderers among them are built with the GSP page locator, which is given this
+     * resolver, so a renderer would otherwise depend on the configuration that is being created to collect it.
+     */
     @Bean('mimeTypeResolver')
     @Primary
-    protected MimeTypeResolver mimeTypeResolver() {
+    protected static MimeTypeResolver mimeTypeResolver() {
         return new DefaultMimeTypeResolver()
     }
 

@@ -28,6 +28,7 @@ import groovy.util.logging.Slf4j
 
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpStatus
 import org.springframework.http.HttpHeaders
@@ -98,8 +99,20 @@ class DefaultJsonRenderer<T> implements Renderer<T> {
     @Autowired(required = false)
     ObjectProvider<GrailsConventionGroovyPageLocator> groovyPageLocatorProvider
 
+    private RendererRegistry rendererRegistry
+
+    // The registry a renderer bean uses is looked up when it is first needed rather than injected: the registry is
+    // given every renderer bean as it is created, so a renderer bean given the registry as it is created depends on a
+    // bean that depends on it.
     @Autowired(required = false)
-    RendererRegistry rendererRegistry
+    private ObjectProvider<RendererRegistry> rendererRegistryProvider
+
+    // the registry named rendererRegistry, which injection chose where an application has several
+    @Autowired(required = false)
+    @Qualifier('rendererRegistry')
+    private ObjectProvider<RendererRegistry> namedRendererRegistryProvider
+
+    private volatile RendererRegistry resolvedRendererRegistry
 
     /**
      * The legacy {@link JSON} named configuration the renderer writes with.
@@ -158,6 +171,25 @@ class DefaultJsonRenderer<T> implements Renderer<T> {
         this.targetType = targetType
     }
 
+    /**
+     * @return The registry this renderer was given, or else the application's, looked up the first time it is asked for
+     */
+    RendererRegistry getRendererRegistry() {
+        if (rendererRegistry != null) {
+            return rendererRegistry
+        }
+        RendererRegistry registry = resolvedRendererRegistry
+        if (registry == null) {
+            registry = rendererRegistryProvider?.getIfUnique() ?: namedRendererRegistryProvider?.getIfAvailable()
+            resolvedRendererRegistry = registry
+        }
+        return registry
+    }
+
+    void setRendererRegistry(RendererRegistry rendererRegistry) {
+        this.rendererRegistry = rendererRegistry
+    }
+
     DefaultJsonRenderer(Class<T> targetType, MimeType...mimeTypes) {
         this.targetType = targetType
         this.mimeTypes = mimeTypes
@@ -188,9 +220,10 @@ class DefaultJsonRenderer<T> implements Renderer<T> {
             requireRegisteredConfiguration(context)
             // if a view is provided, we use the HTML renderer to return an appropriate model to the view; one an
             // application registers for problems renders their HTML page rather than the view respond names
-            Renderer htmlRenderer = object instanceof ProblemDetail ? null : rendererRegistry?.findRenderer(MimeType.HTML, object)
+            RendererRegistry registry = getRendererRegistry()
+            Renderer htmlRenderer = object instanceof ProblemDetail ? null : registry?.findRenderer(MimeType.HTML, object)
             if (htmlRenderer == null) {
-                htmlRenderer = DefaultHtmlRenderer.forFormatView(targetType, rendererRegistry, encoding)
+                htmlRenderer = DefaultHtmlRenderer.forFormatView(targetType, registry, encoding)
             }
             htmlRenderer.render((Object) object, context)
         } else {

@@ -29,6 +29,7 @@ import groovy.lang.GroovyObject;
 
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.InitializingBean;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationContextAware;
 
@@ -43,10 +44,17 @@ import org.grails.taglib.encoder.WithCodecHelper;
 /**
  * Looks up tag library instances.
  *
+ * <p>The tags of every tag library are known once the lookup is initialized, but the tag library
+ * beans themselves are obtained from the application context only once all singletons of the context
+ * exist, or when a tag is first looked up if that comes sooner. Every tag library is given this
+ * lookup, so obtaining them while the lookup itself was being created made each of them depend on a
+ * bean that did not exist yet, which an application that does not allow circular references cannot
+ * start with.</p>
+ *
  * @author Graeme Rocher
  * @since 1.1
  */
-public class TagLibraryLookup implements ApplicationContextAware, GrailsApplicationAware, InitializingBean {
+public class TagLibraryLookup implements ApplicationContextAware, GrailsApplicationAware, InitializingBean, SmartInitializingSingleton {
     protected ApplicationContext applicationContext;
     protected GrailsApplication grailsApplication;
     protected Map<String, Map<String, Object>> tagNamespaces = new LinkedHashMap<>();
@@ -100,6 +108,28 @@ public class TagLibraryLookup implements ApplicationContextAware, GrailsApplicat
      */
     public void registerTagLib(GrailsTagLibClass taglib) {
         registerTagLib(taglib, false);
+        // A tag library registered after startup, as one reloaded during development or mocked in a
+        // unit test is, is obtained from the application context straight away.
+        Map<String, Object> tags = tagNamespaces.get(taglib.getNamespace());
+        if (tags != null) {
+            for (String tagName : taglib.getTagNames()) {
+                resolve(tags.get(tagName));
+            }
+        }
+    }
+
+    /**
+     * Obtains the tag library beans registered while the lookup was initialized, once every singleton
+     * of the application context exists, so a tag library that cannot be created still stops the
+     * application from starting.
+     */
+    @Override
+    public void afterSingletonsInstantiated() {
+        for (Map<String, Object> tags : tagNamespaces.values()) {
+            for (Object tagLibrary : tags.values()) {
+                resolve(tagLibrary);
+            }
+        }
     }
 
     private void registerTagLib(GrailsTagLibClass taglib, boolean isInitialization) {
@@ -147,8 +177,16 @@ public class TagLibraryLookup implements ApplicationContextAware, GrailsApplicat
         }
     }
 
+    /**
+     * Maps a tag to the bean of its tag library. The bean is obtained from the application context
+     * when it is first needed rather than here, see {@link TagLibraryLookup}.
+     *
+     * @param tags The tags of the namespace, by name
+     * @param name The tag name
+     * @param taglib The tag library declaring the tag
+     */
     protected void putTagLib(Map<String, Object> tags, String name, GrailsTagLibClass taglib) {
-        tags.put(name, applicationContext.getBean(taglib.getFullName()));
+        tags.put(name, new TagLibraryBean(applicationContext, taglib.getFullName()));
     }
 
     /**
@@ -163,7 +201,11 @@ public class TagLibraryLookup implements ApplicationContextAware, GrailsApplicat
         if (tags == null) {
             return null;
         }
-        return (GroovyObject) tags.get(tagName);
+        return (GroovyObject) resolve(tags.get(tagName));
+    }
+
+    private static Object resolve(Object tagLibrary) {
+        return tagLibrary instanceof TagLibraryBean bean ? bean.get() : tagLibrary;
     }
 
     public boolean doesTagReturnObject(String namespace, String tagName) {
@@ -227,5 +269,32 @@ public class TagLibraryLookup implements ApplicationContextAware, GrailsApplicat
 
     public void setGrailsApplication(GrailsApplication grailsApplication) {
         this.grailsApplication = grailsApplication;
+    }
+
+    /**
+     * The bean of a tag library, obtained from the application context the first time it is asked
+     * for and kept from then on. It is obtained without a lock, which the context may itself be
+     * waiting on another thread for; two threads asking at once are both handed the tag library's
+     * singleton.
+     */
+    private static final class TagLibraryBean {
+
+        private final ApplicationContext applicationContext;
+        private final String beanName;
+        private volatile Object bean;
+
+        private TagLibraryBean(ApplicationContext applicationContext, String beanName) {
+            this.applicationContext = applicationContext;
+            this.beanName = beanName;
+        }
+
+        private Object get() {
+            Object resolved = bean;
+            if (resolved == null) {
+                resolved = applicationContext.getBean(beanName);
+                bean = resolved;
+            }
+            return resolved;
+        }
     }
 }
