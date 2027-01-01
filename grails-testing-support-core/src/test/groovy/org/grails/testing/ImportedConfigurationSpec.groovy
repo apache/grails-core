@@ -33,17 +33,21 @@ import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.annotation.AnnotatedGenericBeanDefinition
 import org.springframework.beans.factory.config.BeanDefinition
+import org.springframework.beans.factory.config.ConfigurableBeanFactory
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.BeanNameGenerator
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
+import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
+import org.springframework.context.annotation.AnnotationConfigUtils
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.ComponentScan
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.DeferredImportSelector
 import org.springframework.context.annotation.FilterType
+import org.springframework.context.annotation.FullyQualifiedAnnotationBeanNameGenerator
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.ImportAware
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
@@ -2125,5 +2129,73 @@ class ScopedCollidingWithImportedScopedProxyBeanSpec extends Specification imple
         GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
         applicationContext.getBeanNamesForType(ScopedCollidingWithImportedScopedProxyBeanSpec).length == 0
         applicationContext.getBeansOfType(BeanNameGenerator).isEmpty()
+    }
+}
+
+@Configuration(proxyBeanMethods = false)
+class BeanNameGeneratorObservingImportConfiguration {
+
+    @Bean
+    @ConditionalOnBean(BeanNameGenerator)
+    String sawBeanNameGenerator() {
+        'unexpected'
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(BeanNameGenerator)
+    String beanNameGeneratorFallback() {
+        'fallback'
+    }
+}
+
+@Component('greeting')
+@Import([CollidingBeanNameImportConfiguration, BeanNameGeneratorObservingImportConfiguration])
+class BeanNameGeneratorNotExposedToImportedConditionsSpec extends Specification implements GrailsUnitTest {
+
+    void "temporary test-class naming is configured on ConfigurationClassPostProcessor and does not trip BeanNameGenerator conditions"() {
+        expect:
+        applicationContext.active
+        applicationContext.getBean('greeting') == 'hello'
+        applicationContext.getBean('other') == 'present'
+        !applicationContext.containsBean('sawBeanNameGenerator')
+        applicationContext.getBean('beanNameGeneratorFallback') == 'fallback'
+        applicationContext.getBeansOfType(BeanNameGenerator).isEmpty()
+    }
+}
+
+class PreExistingBeanNameGeneratorWrappedSpec extends Specification {
+
+    void "a pre-existing CONFIGURATION_BEAN_NAME_GENERATOR singleton is wrapped during test import naming and restored afterwards"() {
+        given:
+        BeanNameGenerator customGenerator = new FullyQualifiedAnnotationBeanNameGenerator()
+        GrailsApplicationBuilder builder = new GrailsApplicationBuilder() {
+            @Override
+            protected void prepareContext(ConfigurableApplicationContext applicationContext,
+                    ConfigurableBeanFactory beanFactory) {
+                super.prepareContext(applicationContext, beanFactory)
+                beanFactory.registerSingleton(
+                        AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR, customGenerator
+                )
+            }
+        }
+        builder.testClass = ScopedTargetClassCollidingStereotypeNameImportingSpec
+        builder.configurationClasses = [] as Set<Class<?>>
+
+        when:
+        builder.build()
+        ConfigurableApplicationContext context = (ConfigurableApplicationContext) builder.grailsApplication.mainContext
+
+        then:
+        context.active
+        context.getBean('greeting') == 'hello'
+        context.getBean('other') == 'present'
+        context.getBeanNamesForType(ScopedTargetClassCollidingStereotypeNameImportingSpec).length == 0
+        context.beanFactory.getSingleton(AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR).is(customGenerator)
+
+        cleanup:
+        if (builder.grailsApplication?.mainContext instanceof Closeable) {
+            ((Closeable) builder.grailsApplication.mainContext).close()
+        }
+        Holders.clear()
     }
 }

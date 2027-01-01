@@ -41,7 +41,6 @@ import org.springframework.beans.factory.config.BeanDefinition
 import org.springframework.beans.factory.config.ConfigurableBeanFactory
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.config.ConstructorArgumentValues
-import org.springframework.beans.factory.config.SingletonBeanRegistry
 import org.springframework.beans.factory.support.AbstractBeanDefinition
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor
@@ -267,6 +266,9 @@ class GrailsApplicationBuilder {
             }
         }
         prepareContext(context, beanFactory)
+        if (hasImports(testClass)) {
+            installTemporaryBeanNameGenerator(beanFactory, testClass.name)
+        }
         // Added by hand, so it runs before the configuration classes are read, as an application's
         // early phase does
         context.addBeanFactoryPostProcessor(new IncludedPluginBeansPostProcessor(this, context))
@@ -323,21 +325,52 @@ class GrailsApplicationBuilder {
             ((AbstractBeanDefinition) definition).defaultCandidate = false
         }
         definition.setAttribute(TEST_CLASS_NAME_ATTRIBUTE, testClassName)
-        if (registry instanceof SingletonBeanRegistry &&
-                !((SingletonBeanRegistry) registry).containsSingleton(AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR)) {
-            ((SingletonBeanRegistry) registry).registerSingleton(
-                    AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR,
-                    new TemporaryTestImportBeanNameGenerator(testClassName)
-            )
+    }
+
+    private static void installTemporaryBeanNameGenerator(BeanDefinitionRegistry registry, String testClassName) {
+        if (registry instanceof DefaultSingletonBeanRegistry &&
+                ((DefaultSingletonBeanRegistry) registry)
+                        .containsSingleton(AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR)) {
+            Object existing = ((DefaultSingletonBeanRegistry) registry)
+                    .getSingleton(AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR)
+            if (existing instanceof BeanNameGenerator && !(existing instanceof TemporaryTestImportBeanNameGenerator)) {
+                ((DefaultSingletonBeanRegistry) registry)
+                        .destroySingleton(AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR)
+                ((DefaultSingletonBeanRegistry) registry).registerSingleton(
+                        AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR,
+                        new TemporaryTestImportBeanNameGenerator(testClassName, (BeanNameGenerator) existing)
+                )
+            }
+            return
+        }
+        if (registry.containsBeanDefinition(AnnotationConfigUtils.CONFIGURATION_ANNOTATION_PROCESSOR_BEAN_NAME)) {
+            BeanDefinition processorDefinition = registry
+                    .getBeanDefinition(AnnotationConfigUtils.CONFIGURATION_ANNOTATION_PROCESSOR_BEAN_NAME)
+            Object existing = processorDefinition.propertyValues.get('beanNameGenerator')
+            if (!(existing instanceof TemporaryTestImportBeanNameGenerator)) {
+                BeanNameGenerator delegate = existing instanceof BeanNameGenerator ? (BeanNameGenerator) existing : null
+                processorDefinition.propertyValues.add(
+                        'beanNameGenerator',
+                        new TemporaryTestImportBeanNameGenerator(testClassName, delegate)
+                )
+            }
         }
     }
 
-    private static void removeTemporaryBeanNameGeneratorIfPresent(BeanDefinitionRegistry registry) {
-        if (registry instanceof DefaultSingletonBeanRegistry &&
+    private static void restoreTemporaryBeanNameGeneratorIfPresent(BeanDefinitionRegistry registry) {
+        if (registry instanceof DefaultSingletonBeanRegistry) {
+            Object current = ((DefaultSingletonBeanRegistry) registry)
+                    .getSingleton(AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR)
+            if (current instanceof TemporaryTestImportBeanNameGenerator) {
+                BeanNameGenerator delegate = ((TemporaryTestImportBeanNameGenerator) current).delegate
                 ((DefaultSingletonBeanRegistry) registry)
-                        .getSingleton(AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR) instanceof TemporaryTestImportBeanNameGenerator) {
-            ((DefaultSingletonBeanRegistry) registry)
-                    .destroySingleton(AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR)
+                        .destroySingleton(AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR)
+                if (delegate != null) {
+                    ((DefaultSingletonBeanRegistry) registry).registerSingleton(
+                            AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR, delegate
+                    )
+                }
+            }
         }
     }
 
@@ -563,7 +596,7 @@ class GrailsApplicationBuilder {
     void registerBeans(GrailsApplication grailsApplication) {
         BeanDefinitionRegistry registry = (BeanDefinitionRegistry) grailsApplication.mainContext
         removeBeanDefinitionIfPresent(registry, TEST_IMPORTS_BEAN_NAME)
-        removeTemporaryBeanNameGeneratorIfPresent(registry)
+        restoreTemporaryBeanNameGeneratorIfPresent(registry)
         // These stand in for framework beans that give way to an application's own configuration (an
         // auto-configuration's @ConditionalOnMissingBean backs off from it) and to a plugin's beans,
         // so what the test's configuration and the included plugins registered under one of their
@@ -768,7 +801,7 @@ class GrailsApplicationBuilder {
             importsDefinition.removeAttribute(BEFORE_TEST_BEANS_ATTRIBUTE)
             if (before == null) {
                 removeTemporaryTestBeanDefinitions(registry, testClassName)
-                removeTemporaryBeanNameGeneratorIfPresent(registry)
+                restoreTemporaryBeanNameGeneratorIfPresent(registry)
                 return
             }
             for (String name : registry.beanDefinitionNames) {
@@ -781,7 +814,7 @@ class GrailsApplicationBuilder {
                     }
                 }
             }
-            removeTemporaryBeanNameGeneratorIfPresent(registry)
+            restoreTemporaryBeanNameGeneratorIfPresent(registry)
         }
     }
 
@@ -796,35 +829,33 @@ class GrailsApplicationBuilder {
 
         private final String testClassName
         private final String temporaryBeanName
+        final BeanNameGenerator delegate
 
-        TemporaryTestImportBeanNameGenerator(String testClassName) {
+        TemporaryTestImportBeanNameGenerator(String testClassName, BeanNameGenerator delegate = null) {
             this.testClassName = testClassName
             this.temporaryBeanName = TEMPORARY_TEST_BEAN_NAME_PREFIX + testClassName
+            this.delegate = delegate
         }
 
         @Override
         String generateBeanName(BeanDefinition definition, BeanDefinitionRegistry registry) {
             if (definition instanceof ScannedGenericBeanDefinition) {
-                return AnnotationBeanNameGenerator.INSTANCE.generateBeanName(definition, registry)
+                return (delegate ?: AnnotationBeanNameGenerator.INSTANCE).generateBeanName(definition, registry)
             }
             if (isTemporaryTestClassDefinition(definition, testClassName)) {
                 return uniqueTemporaryBeanName(registry)
             }
-            FullyQualifiedAnnotationBeanNameGenerator.INSTANCE.generateBeanName(definition, registry)
+            (delegate ?: FullyQualifiedAnnotationBeanNameGenerator.INSTANCE).generateBeanName(definition, registry)
         }
 
         private String uniqueTemporaryBeanName(BeanDefinitionRegistry registry) {
             String candidate = temporaryBeanName
             int suffix = 0
-            while (isNameInUse(registry, candidate) ||
-                    isNameInUse(registry, ScopedProxyUtils.getTargetBeanName(candidate))) {
+            while (registry.isBeanNameInUse(candidate) ||
+                    registry.isBeanNameInUse(ScopedProxyUtils.getTargetBeanName(candidate))) {
                 candidate = "${temporaryBeanName}#${++suffix}"
             }
             candidate
-        }
-
-        private static boolean isNameInUse(BeanDefinitionRegistry registry, String name) {
-            registry.containsBeanDefinition(name) || registry.isAlias(name)
         }
     }
 
