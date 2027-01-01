@@ -619,8 +619,8 @@ class GrailsApplicationBuilder {
     }
 
     // Intentionally checks definitions, aliases, and local singletons rather than delegating to
-    // BeanDefinitionRegistry.isBeanNameInUse, whose hasDependentBean check treats @DependsOn('name')
-    // as occupied even when no bean with that name exists yet.
+    // BeanDefinitionRegistry.isBeanNameInUse, which also checks registered dependent-bean
+    // relationships (hasDependentBean) that do not establish that a bean of that name exists.
     private static boolean isBeanNameInUse(BeanDefinitionRegistry registry, String name) {
         if (registry.containsBeanDefinition(name) || registry.isAlias(name)) {
             return true
