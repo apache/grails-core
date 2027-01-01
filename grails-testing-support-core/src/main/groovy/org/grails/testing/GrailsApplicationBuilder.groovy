@@ -31,7 +31,6 @@ import org.springframework.asm.SpringAsmInfo
 import org.springframework.beans.BeansException
 import org.springframework.beans.MutablePropertyValues
 import org.springframework.beans.factory.BeanRegistrar
-import org.springframework.beans.factory.annotation.AnnotatedBeanDefinition
 import org.springframework.beans.factory.config.BeanDefinition
 import org.springframework.beans.factory.config.ConfigurableBeanFactory
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
@@ -96,8 +95,9 @@ class GrailsApplicationBuilder {
 
     /**
      * The attribute of the definition of a bean the test declares itself, in its {@code doWithSpring}, its
-     * {@code beanRegistrar()} or one of its configuration classes, rather than a plugin or the framework. The web test
-     * traits keep such a bean where they otherwise define one of their own.
+     * {@code beanRegistrar()} or one of its configuration classes, however the class registers it, rather than a plugin
+     * or the framework. The unit test traits keep such a bean where they otherwise define one of their own; see
+     * {@link UnitTestBeans}.
      */
     static final String DECLARED_BY_TEST = GrailsApplicationBuilder.name + '.declaredByTest'
     private static final String GRAILS_BEANS_DESCRIPTOR = 'Lgrails/compiler/beans/GrailsBeans;'
@@ -207,6 +207,8 @@ class GrailsApplicationBuilder {
         configurationClasses?.each { Class<?> configurationClass ->
             ((AnnotationConfigRegistry) context).register(configurationClass)
         }
+        // Read after them and before the auto-configurations, to mark what they register as the test's
+        UnitTestBeans.markTestConfiguration((AnnotationConfigRegistry) context, beanFactory)
 
         Set<String> includedPluginAutoConfigurations = generatedAutoConfigurationNames(
                 registerPluginDiscoveryBean(context, beanFactory))
@@ -420,9 +422,6 @@ class GrailsApplicationBuilder {
     @CompileDynamic
     void registerBeans(GrailsApplication grailsApplication) {
         BeanDefinitionRegistry registry = (BeanDefinitionRegistry) grailsApplication.mainContext
-        beanDefinitionsDeclaredBy(configurationClasses, registry).values().each { BeanDefinition definition ->
-            definition.setAttribute(DECLARED_BY_TEST, Boolean.TRUE)
-        }
 
         // AutowiredAnnotationBeanPostProcessor, CommonAnnotationBeanPostProcessor and the others, each
         // registered only where the context does not have it yet
@@ -455,38 +454,6 @@ class GrailsApplicationBuilder {
                 }
             }
         }
-    }
-
-    /**
-     * The bean definitions the test's configuration classes declared, a {@code group(...)} nested in
-     * one included, read off the {@code @Bean} method each came from, which the class may inherit.
-     */
-    protected static Map<String, BeanDefinition> beanDefinitionsDeclaredBy(Collection<Class<?>> configurationClasses,
-                                                                         BeanDefinitionRegistry registry) {
-        Map<String, BeanDefinition> declared = [:]
-        if (!configurationClasses) {
-            return declared
-        }
-        Set<String> owners = configurationClasses*.name as Set<String>
-        for (String name : registry.beanDefinitionNames) {
-            BeanDefinition definition = registry.getBeanDefinition(name)
-            // the bean of a @Bean method, not a class such as a @Component nested in a configuration class
-            if (!(definition instanceof AnnotatedBeanDefinition) || ((AnnotatedBeanDefinition) definition).factoryMethodMetadata == null) {
-                continue
-            }
-            String declaringClass = ((AnnotatedBeanDefinition) definition).factoryMethodMetadata.declaringClassName
-            // the class of the configuration bean whose method creates it, which declares the method or inherits it, or,
-            // for a static method, the configuration class itself
-            String factoryName = definition.factoryBeanName
-            String factoryClass = factoryName ? (registry.containsBeanDefinition(factoryName) ?
-                    registry.getBeanDefinition(factoryName).beanClassName : null) : definition.beanClassName
-            if ([declaringClass, factoryClass].any { String type ->
-                type && owners.any { String owner -> type == owner || type.startsWith(owner + '$') }
-            }) {
-                declared[name] = definition
-            }
-        }
-        declared
     }
 
     /**

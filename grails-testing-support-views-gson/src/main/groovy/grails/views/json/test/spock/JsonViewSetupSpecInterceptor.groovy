@@ -33,7 +33,7 @@ import grails.core.GrailsApplication
 import grails.plugin.json.view.JsonViewGrailsPlugin
 import grails.views.json.test.JsonViewUnitTest
 import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingContext
-import org.grails.testing.GrailsApplicationBuilder
+import org.grails.testing.UnitTestBeans
 import org.grails.web.mapping.DefaultLinkGenerator
 import org.grails.web.mapping.UrlMappingsHolderFactoryBean
 
@@ -53,24 +53,27 @@ class JsonViewSetupSpecInterceptor implements IMethodInterceptor {
         GrailsApplication grailsApp = test.grailsApplication
         def config = grailsApp.config
         ConfigurableListableBeanFactory beanFactory = ((ConfigurableApplicationContext) test.applicationContext).beanFactory
-        boolean localeResolverPresent = test.applicationContext.containsBean('localeResolver')
 
         test.defineBeans {
-            // a URL mappings holder and link generator the spec declares, and any locale resolver the context has, such
-            // as the one grails.i18n.localeResolver configures, are kept, as the web test traits keep them
-            if (!GrailsApplicationBuilder.isDeclaredByTest(beanFactory, 'grailsLinkGenerator')) {
+            // as the web test traits register theirs: a bean the test registers under one of these names, however it
+            // does, is kept, as is a locale resolver of the framework, such as the one grails.i18n.localeResolver
+            // configures; the link generator, URL mappings holder and mapping context of the framework or of an included
+            // plugin are replaced
+            if (UnitTestBeans.registersOwn(beanFactory, 'grailsLinkGenerator', true)) {
                 grailsLinkGenerator(DefaultLinkGenerator, config?.grails?.serverURL ?: 'http://localhost:8080')
             }
-            if (!localeResolverPresent) {
+            if (UnitTestBeans.registersOwn(beanFactory, 'localeResolver', false)) {
                 localeResolver(SessionLocaleResolver)
             }
-            if (!GrailsApplicationBuilder.isDeclaredByTest(beanFactory, 'grailsUrlMappingsHolder')) {
+            if (UnitTestBeans.registersOwn(beanFactory, 'grailsUrlMappingsHolder', true)) {
                 grailsUrlMappingsHolder(UrlMappingsHolderFactoryBean) {
                     grailsApplication = grailsApp
                 }
             }
-            grailsDomainClassMappingContext(KeyValueMappingContext, 'test') {
-                canInitializeEntities = true
+            if (UnitTestBeans.registersOwn(beanFactory, 'grailsDomainClassMappingContext', true)) {
+                grailsDomainClassMappingContext(KeyValueMappingContext, 'test') {
+                    canInitializeEntities = true
+                }
             }
         }
         JsonViewGrailsPlugin plugin = new JsonViewGrailsPlugin()

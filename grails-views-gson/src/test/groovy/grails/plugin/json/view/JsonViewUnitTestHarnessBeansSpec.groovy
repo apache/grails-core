@@ -23,6 +23,7 @@ import org.springframework.beans.factory.BeanRegistry
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
+import org.springframework.stereotype.Component
 import org.springframework.web.servlet.i18n.FixedLocaleResolver
 import org.springframework.web.servlet.i18n.SessionLocaleResolver
 
@@ -94,6 +95,31 @@ class JsonViewUnitTestConfiguredBeansSpec extends Specification implements JsonV
         expect:
         applicationContext.getBean('grailsUrlMappingsHolder') instanceof OwnJsonViewUrlMappingsHolder
         applicationContext.getBean('grailsLinkGenerator').serverBaseURL == 'https://configured.example'
+    }
+}
+
+class JsonViewUnitTestNestedComponentBeansSpec extends Specification implements JsonViewUnitTest {
+
+    @Configuration
+    static class OwnBeans {
+
+        @Component('grailsUrlMappingsHolder')
+        static class NestedUrlMappingsHolder extends OwnJsonViewUrlMappingsHolder {
+        }
+
+        @Component('grailsLinkGenerator')
+        static class NestedLinkGenerator extends DefaultLinkGenerator {
+
+            NestedLinkGenerator() {
+                super('https://nested.example')
+            }
+        }
+    }
+
+    void 'the URL mappings holder and link generator of component classes nested in a configuration class of a JSON view spec are kept'() {
+        expect:
+        applicationContext.getBean('grailsUrlMappingsHolder') instanceof OwnBeans.NestedUrlMappingsHolder
+        applicationContext.getBean('grailsLinkGenerator').serverBaseURL == 'https://nested.example'
     }
 }
 

@@ -64,7 +64,7 @@ import org.grails.gsp.jsp.TagLibraryResolverImpl
 import org.grails.plugins.codecs.CodecsGrailsPlugin
 import org.grails.plugins.codecs.DefaultCodecLookup
 import org.grails.plugins.web.rest.render.SpringMessageConverters
-import org.grails.testing.GrailsApplicationBuilder
+import org.grails.testing.UnitTestBeans
 import org.grails.testing.runtime.support.GroovyPageUnitTestResourceLoader
 import org.grails.testing.runtime.support.LazyTagLibraryLookup
 import org.grails.validation.ConstraintEvalUtils
@@ -127,12 +127,12 @@ class WebSetupSpecInterceptor implements IMethodInterceptor {
     /**
      * Registers Spring MVC's content negotiation manager, which {@code respond} decides the type of a problem with, built
      * as Spring MVC builds it: from the formats of the message converters, then {@code spring.mvc.contentnegotiation.*}
-     * and the test's {@link WebMvcConfigurer} beans, in the order Spring MVC applies them; unless the test declares a bean
+     * and the test's {@link WebMvcConfigurer} beans, in the order Spring MVC applies them; unless the context has a bean
      * of its name.
      */
     protected void registerContentNegotiationManager(GrailsWebUnitTest test, List<HttpMessageConverter<?>> converters) {
         ConfigurableApplicationContext context = (ConfigurableApplicationContext) test.applicationContext
-        if (context.containsBean(MVC_CONTENT_NEGOTIATION_MANAGER)) {
+        if (!UnitTestBeans.registersOwn(context.beanFactory, MVC_CONTENT_NEGOTIATION_MANAGER, false)) {
             return
         }
         BeanDefinitionRegistry registry = (BeanDefinitionRegistry) context.beanFactory
@@ -148,11 +148,11 @@ class WebSetupSpecInterceptor implements IMethodInterceptor {
      * Registers Spring MVC's handler adapter, which {@code respond} writes a {@code ProblemDetail} with, built as Spring
      * MVC builds it: with the message converters, the content negotiation manager and the test's {@link WebMvcConfigurer}
      * beans, so that the {@code ResponseBodyAdvice} and {@code ErrorResponse.Interceptor} beans the test declares apply as
-     * in the application; unless the test declares a bean of its name. It is built when a response first needs it.
+     * in the application; unless the context has a bean of its name. It is built when a response first needs it.
      */
     protected void registerHandlerAdapter(GrailsWebUnitTest test, List<HttpMessageConverter<?>> converters) {
         ConfigurableApplicationContext context = (ConfigurableApplicationContext) test.applicationContext
-        if (context.containsBean(MVC_HANDLER_ADAPTER)) {
+        if (!UnitTestBeans.registersOwn(context.beanFactory, MVC_HANDLER_ADAPTER, false)) {
             return
         }
         RootBeanDefinition definition = new RootBeanDefinition(RequestMappingHandlerAdapter, { ->
@@ -241,6 +241,16 @@ class WebSetupSpecInterceptor implements IMethodInterceptor {
 
         def config = grailsApplication.config
         ConfigurableListableBeanFactory beanFactory = ((ConfigurableApplicationContext) test.applicationContext).beanFactory
+        // Each bean is registered only under a name nothing has registered, as the context's stand-ins are: a bean the
+        // test registers under the name, however it does, is the one it gets, and so is one of the framework or of an
+        // included plugin, such as the locale resolver grails.i18n.localeResolver configures. The URL mappings holder,
+        // the link generator and the GSP beans of the framework or of an included plugin, such as the URL mappings
+        // plugin's, which a test including the controllers or urlMappings plugin loads, are replaced: links follow the
+        // application's UrlMappings and absolute links start with grails.serverURL or http://localhost:8080, as in
+        // Grails 8, and views come from the test's views.
+        Closure<Boolean> registersOwn = { String name, boolean replacing = false ->
+            UnitTestBeans.registersOwn(beanFactory, name, replacing)
+        }
         test.defineBeans {
 
             final classLoader = ControllerUnitTest.getClassLoader()
@@ -254,24 +264,24 @@ class WebSetupSpecInterceptor implements IMethodInterceptor {
             }
 
             if (registerConstraintEvaluator) {
-                constraintRegistry(DefaultConstraintRegistry, ref('messageSource'))
-
-                'org.grails.beans.ConstraintsEvaluator'(DefaultConstraintEvaluator, constraintRegistry, new KeyValueMappingContext('test'), ConstraintEvalUtils.getDefaultConstraints(grailsApplication.config))
+                if (registersOwn('constraintRegistry')) {
+                    constraintRegistry(DefaultConstraintRegistry, ref('messageSource'))
+                }
+                if (registersOwn('org.grails.beans.ConstraintsEvaluator')) {
+                    'org.grails.beans.ConstraintsEvaluator'(DefaultConstraintEvaluator, ref('constraintRegistry'), new KeyValueMappingContext('test'), ConstraintEvalUtils.getDefaultConstraints(grailsApplication.config))
+                }
             }
 
-            String urlConverterType = config.getProperty(Settings.WEB_URL_CONVERTER)
-            "${grails.web.UrlConverter.BEAN_NAME}"('hyphenated' == urlConverterType ? HyphenatedUrlConverter : CamelCaseUrlConverter)
+            if (registersOwn(grails.web.UrlConverter.BEAN_NAME)) {
+                String urlConverterType = config.getProperty(Settings.WEB_URL_CONVERTER)
+                "${grails.web.UrlConverter.BEAN_NAME}"('hyphenated' == urlConverterType ? HyphenatedUrlConverter : CamelCaseUrlConverter)
+            }
 
-            // A URL mappings holder and link generator the spec declares are kept; the URL mappings plugin's, which a spec
-            // including the controllers or urlMappings plugin loads, are replaced, as in Grails 8, so that links follow the
-            // application's UrlMappings and absolute links start with grails.serverURL or http://localhost:8080. The
-            // plugin's holder takes the place of one the spec's configuration classes declare, so such a spec declares its
-            // holder in doWithSpring or beanRegistrar()
-            if (!GrailsApplicationBuilder.isDeclaredByTest(beanFactory, 'grailsUrlMappingsHolder')) {
+            if (registersOwn('grailsUrlMappingsHolder', true)) {
                 grailsUrlMappingsHolder(UrlMappingsHolderFactoryBean)
             }
 
-            if (!GrailsApplicationBuilder.isDeclaredByTest(beanFactory, 'grailsLinkGenerator')) {
+            if (registersOwn('grailsLinkGenerator', true)) {
                 grailsLinkGenerator(DefaultLinkGenerator, config?.grails?.serverURL ?: 'http://localhost:8080')
             }
 
@@ -286,46 +296,67 @@ class WebSetupSpecInterceptor implements IMethodInterceptor {
 
             try {
                 Class viewResolver = classLoader.loadClass('grails.plugin.json.view.mvc.JsonViewResolver')
-                jsonSmartViewResolver(viewResolver)
+                if (registersOwn('jsonSmartViewResolver')) {
+                    jsonSmartViewResolver(viewResolver)
+                }
             } catch (ClassNotFoundException ignored) { }
 
-            multipartResolver(StandardServletMultipartResolver)
+            if (registersOwn('multipartResolver')) {
+                multipartResolver(StandardServletMultipartResolver)
+            }
 
-            "${CompositeViewResolver.BEAN_NAME}"(CompositeViewResolver)
+            if (registersOwn(CompositeViewResolver.BEAN_NAME)) {
+                "${CompositeViewResolver.BEAN_NAME}"(CompositeViewResolver)
+            }
 
             if (ClassUtils.isPresent('org.grails.plugins.web.GroovyPagesGrailsPlugin', classLoader)) {
                 def lazyBean = { bean ->
                     bean.lazyInit = true
                 }
-                jspTagLibraryResolver(TagLibraryResolverImpl, lazyBean)
-                gspTagLibraryLookup(LazyTagLibraryLookup, lazyBean)
-                groovyPageUnitTestResourceLoader(GroovyPageUnitTestResourceLoader, groovyPages)
-                groovyPageLocator(GrailsConventionGroovyPageLocator) {
-                    resourceLoader = ref('groovyPageUnitTestResourceLoader')
+                if (registersOwn('jspTagLibraryResolver', true)) {
+                    jspTagLibraryResolver(TagLibraryResolverImpl, lazyBean)
                 }
-                groovyPagesTemplateEngine(GroovyPagesTemplateEngine) { bean ->
-                    bean.lazyInit = true
-                    tagLibraryLookup = ref('gspTagLibraryLookup')
-                    jspTagLibraryResolver = ref('jspTagLibraryResolver')
-                    groovyPageLocator = ref('groovyPageLocator')
+                if (registersOwn('gspTagLibraryLookup', true)) {
+                    gspTagLibraryLookup(LazyTagLibraryLookup, lazyBean)
                 }
-
-                groovyPagesTemplateRenderer(GroovyPagesTemplateRenderer) { bean ->
-                    bean.lazyInit = true
-                    groovyPageLocator = ref('groovyPageLocator')
-                    groovyPagesTemplateEngine = ref('groovyPagesTemplateEngine')
+                if (registersOwn('groovyPageUnitTestResourceLoader', true)) {
+                    groovyPageUnitTestResourceLoader(GroovyPageUnitTestResourceLoader, groovyPages)
+                }
+                if (registersOwn('groovyPageLocator', true)) {
+                    groovyPageLocator(GrailsConventionGroovyPageLocator) {
+                        resourceLoader = ref('groovyPageUnitTestResourceLoader')
+                    }
+                }
+                if (registersOwn('groovyPagesTemplateEngine', true)) {
+                    groovyPagesTemplateEngine(GroovyPagesTemplateEngine) { bean ->
+                        bean.lazyInit = true
+                        tagLibraryLookup = ref('gspTagLibraryLookup')
+                        jspTagLibraryResolver = ref('jspTagLibraryResolver')
+                        groovyPageLocator = ref('groovyPageLocator')
+                    }
+                }
+                if (registersOwn('groovyPagesTemplateRenderer', true)) {
+                    groovyPagesTemplateRenderer(GroovyPagesTemplateRenderer) { bean ->
+                        bean.lazyInit = true
+                        groovyPageLocator = ref('groovyPageLocator')
+                        groovyPagesTemplateEngine = ref('groovyPagesTemplateEngine')
+                    }
                 }
 
                 // Configure a Spring MVC view resolver
-                jspViewResolver(GroovyPageViewResolver) { bean ->
-                    prefix = GrailsApplicationAttributes.PATH_TO_VIEWS
-                    suffix = GroovyPageViewResolver.GSP_SUFFIX
-                    templateEngine = groovyPagesTemplateEngine
-                    groovyPageLocator = groovyPageLocator
+                if (registersOwn('jspViewResolver', true)) {
+                    jspViewResolver(GroovyPageViewResolver) { bean ->
+                        prefix = GrailsApplicationAttributes.PATH_TO_VIEWS
+                        suffix = GroovyPageViewResolver.GSP_SUFFIX
+                        templateEngine = ref('groovyPagesTemplateEngine')
+                        groovyPageLocator = ref('groovyPageLocator')
+                    }
                 }
             }
-            filteringCodecsByContentTypeSettings(FilteringCodecsByContentTypeSettings, grailsApplication)
-            if (!test.applicationContext.containsBean('localeResolver')) {
+            if (registersOwn('filteringCodecsByContentTypeSettings')) {
+                filteringCodecsByContentTypeSettings(FilteringCodecsByContentTypeSettings, grailsApplication)
+            }
+            if (registersOwn('localeResolver')) {
                 localeResolver(SessionLocaleResolver)
             }
         }

@@ -50,16 +50,19 @@ class WebCleanupInterceptor implements IMethodInterceptor {
         RequestContextHolder.resetRequestAttributes()
         GrailsWebRequest webRequest = test.webRequest
         def ctx = webRequest?.applicationContext
-        if (ctx?.containsBean(GROOVY_PAGES_TEMPLATE_ENGINE)) {
-            ctx.getBean(GROOVY_PAGES_TEMPLATE_ENGINE, GroovyPagesTemplateEngine).clearPageCache()
+        // the test may have its own bean under one of these names, which the web traits keep
+        Object engine = ctx?.containsBean(GROOVY_PAGES_TEMPLATE_ENGINE) ? ctx.getBean(GROOVY_PAGES_TEMPLATE_ENGINE) : null
+        if (engine instanceof GroovyPagesTemplateEngine) {
+            ((GroovyPagesTemplateEngine) engine).clearPageCache()
         }
-        if (ctx?.containsBean(GROOVY_PAGES_TEMPLATE_RENDERER)) {
-            ctx.getBean(GROOVY_PAGES_TEMPLATE_RENDERER, GroovyPagesTemplateRenderer).clearCache()
+        Object renderer = ctx?.containsBean(GROOVY_PAGES_TEMPLATE_RENDERER) ? ctx.getBean(GROOVY_PAGES_TEMPLATE_RENDERER) : null
+        if (renderer instanceof GroovyPagesTemplateRenderer) {
+            ((GroovyPagesTemplateRenderer) renderer).clearCache()
         }
-        if (ctx?.containsBean('gspTagLibraryLookup')) {
-            LazyTagLibraryLookup lookup = ctx.getBean(LazyTagLibraryLookup)
-            lookup.clear()
-            lookup.cleanTagLibsMetaClass()
+        Object lookup = ctx?.containsBean('gspTagLibraryLookup') ? ctx.getBean('gspTagLibraryLookup') : null
+        if (lookup instanceof LazyTagLibraryLookup) {
+            ((LazyTagLibraryLookup) lookup).clear()
+            ((LazyTagLibraryLookup) lookup).cleanTagLibsMetaClass()
         }
         test.webRequest = null
     }
