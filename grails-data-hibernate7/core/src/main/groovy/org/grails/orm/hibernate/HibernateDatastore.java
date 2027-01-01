@@ -62,6 +62,7 @@ import org.slf4j.LoggerFactory;
 
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.BeansException;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationContextAware;
 import org.springframework.context.ApplicationEventPublisher;
@@ -155,7 +156,8 @@ public class HibernateDatastore extends AbstractDatastore
                 Closeable,
                 MessageSourceAware,
                 MultipleConnectionSourceCapableDatastore,
-                AutoTimestampingDatastore {
+                AutoTimestampingDatastore,
+                SmartInitializingSingleton {
     private static final Logger LOG = LoggerFactory.getLogger(HibernateDatastore.class);
 
     /**
@@ -702,8 +704,28 @@ public class HibernateDatastore extends AbstractDatastore
             mappingContext.setValidatorRegistry(validatorRegistry);
 
             registerEventListeners(publisher);
-            publisher.publishEvent(new DatastoreInitializedEvent(this));
         }
+    }
+
+    /**
+     * Publishes a {@link DatastoreInitializedEvent} for the datastore of each other connection that was given the
+     * application context, and then one for this datastore, once every singleton of the context exists. Published
+     * while this datastore was still being created, the event had the context create each listener bean there and
+     * then, and a listener bean that needs this datastore, such as the {@code hibernateAutoTimestampEventListener}
+     * bean, would need it before it existed.
+     */
+    @Override
+    public void afterSingletonsInstantiated() {
+        ConfigurableApplicationContext applicationContext = getApplicationContext();
+        if (applicationContext == null) {
+            return;
+        }
+        for (HibernateDatastore childDatastore : childDatastores()) {
+            if (childDatastore.getApplicationContext() != null) {
+                applicationContext.publishEvent(new DatastoreInitializedEvent(childDatastore));
+            }
+        }
+        applicationContext.publishEvent(new DatastoreInitializedEvent(this));
     }
 
     public IHibernateTemplate getHibernateTemplate(int flushMode) {

@@ -48,6 +48,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.springframework.beans.BeansException;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -110,7 +111,7 @@ import org.grails.orm.hibernate.support.ClosureEventTriggeringInterceptor;
  * @author Graeme Rocher
  * @since 2.0
  */
-public class HibernateDatastore extends AbstractHibernateDatastore implements MessageSourceAware {
+public class HibernateDatastore extends AbstractHibernateDatastore implements MessageSourceAware, SmartInitializingSingleton {
     private static final Logger LOG = LoggerFactory.getLogger(HibernateDatastore.class);
 
     protected final GrailsHibernateTransactionManager transactionManager;
@@ -555,8 +556,28 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
             );
 
             registerEventListeners(eventPublisher);
-            this.eventPublisher.publishEvent(new DatastoreInitializedEvent(this));
         }
+    }
+
+    /**
+     * Publishes a {@link DatastoreInitializedEvent} for the datastore of each other connection that was given the
+     * application context, and then one for this datastore, once every singleton of the context exists. Published
+     * while this datastore was still being created, the event had the context create each listener bean there and
+     * then, and a listener bean that needs this datastore, such as the {@code hibernateAutoTimestampEventListener}
+     * bean, would need it before it existed.
+     */
+    @Override
+    public void afterSingletonsInstantiated() {
+        ConfigurableApplicationContext applicationContext = getApplicationContext();
+        if (applicationContext == null) {
+            return;
+        }
+        for (HibernateDatastore hibernateDatastore : new ArrayList<>(datastoresByConnectionSource.values())) {
+            if (hibernateDatastore != this && hibernateDatastore.getApplicationContext() != null) {
+                applicationContext.publishEvent(new DatastoreInitializedEvent(hibernateDatastore));
+            }
+        }
+        applicationContext.publishEvent(new DatastoreInitializedEvent(this));
     }
 
     @Override
