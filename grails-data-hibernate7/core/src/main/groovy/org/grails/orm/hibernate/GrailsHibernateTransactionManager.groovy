@@ -58,7 +58,13 @@ class GrailsHibernateTransactionManager extends HibernateTransactionManager {
 
             SessionHolder holder = (SessionHolder) TransactionSynchronizationManager.getResource(sessionFactory)
             if (holder != null) {
-                holder.session.setHibernateFlushMode(FlushMode.MANUAL)
+                FlushMode currentFlushMode = holder.session.getHibernateFlushMode()
+                if (currentFlushMode != FlushMode.MANUAL) {
+                    if (holder.previousFlushMode == null) {
+                        holder.previousFlushMode = currentFlushMode
+                    }
+                    holder.session.setHibernateFlushMode(FlushMode.MANUAL)
+                }
             }
         } else if (defaultFlushMode != FlushMode.AUTO) {
             SessionHolder holder = (SessionHolder) TransactionSynchronizationManager.getResource(sessionFactory)

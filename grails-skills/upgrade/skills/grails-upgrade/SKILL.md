@@ -65,6 +65,10 @@ Grails 10 is in development. Read the guide of the target version for the change
 
 With Hibernate 7 and Open Session in View enabled, Grails 10 adds the optional `hibernate.osiv.lazy` setting. Its default of `false` keeps eager session opening. Set it to `true` to open a session only when the request first needs that datasource. Check that the application can handle session setup failures on first use and that views can still load associations.
 
+With Hibernate 7, `@Transactional(readOnly = true)` and `@ReadOnly` now put the current Hibernate `Session` into default read-only mode even when Open Session in View (OSIV) is active, restoring the previous setting when the transaction completes (commit or rollback). Entities loaded inside a read-only transaction remain read-only in that session for the rest of the OSIV request. Review any code that mutates entities inside a `@ReadOnly` transaction (switch to `@Transactional`) or relies on implicit dirty-checking auto-flush in a later write transaction on the same OSIV request for an instance first loaded inside `@ReadOnly` (call `save()`, call `session.setReadOnly(entity, false)`, call `discard()` before reloading, or use `Propagation.REQUIRES_NEW`).
+
+With Hibernate 7, `hibernate.query.in_clause_parameter_padding` now defaults to `true` to improve query plan cache reuse for `IN` clauses. Set `hibernate.query.in_clause_parameter_padding: false` in `application.yml` if the application or tests require unpadded `IN` parameter lists.
+
 Verify these before touching application code:
 
 - The application is on the last Grails 9 release, builds, and passes its tests there.
@@ -147,6 +151,7 @@ Grails 10 includes the Spring Security Core X.509 entry-point change carried by 
 - [ ] Every announced setting the application depends on is set explicitly.
 - [ ] `grails-xml` is declared if the application serves or reads XML.
 - [ ] Requests answered `406` or in another format than on Grails 9 have been checked against Spring MVC content negotiation, or `grails.mime.negotiation.spring: false` keeps the Grails rules.
+- [ ] Methods annotated `@ReadOnly` or `@Transactional(readOnly = true)` do not rely on persisting mutations under OSIV, and any SQL assertions sensitive to padded `IN` clauses have been checked or opted out with `hibernate.query.in_clause_parameter_padding: false`.
 - [ ] The test suite passes on the target Grails 10 version.
 - [ ] The upgrade guide of the target version has been read section by section.
 

@@ -44,6 +44,9 @@ public class SessionHolder extends EntityManagerHolder {
     @Nullable
     private FlushMode previousFlushMode;
 
+    @Nullable
+    private Boolean previousDefaultReadOnly;
+
     public SessionHolder(Session session) {
         super(session);
     }
@@ -77,11 +80,21 @@ public class SessionHolder extends EntityManagerHolder {
         return this.previousFlushMode;
     }
 
+    public void setPreviousDefaultReadOnly(@Nullable Boolean previousDefaultReadOnly) {
+        this.previousDefaultReadOnly = previousDefaultReadOnly;
+    }
+
+    @Nullable
+    public Boolean getPreviousDefaultReadOnly() {
+        return this.previousDefaultReadOnly;
+    }
+
     @Override
     public void clear() {
         super.clear();
         this.transaction = null;
         this.previousFlushMode = null;
+        this.previousDefaultReadOnly = null;
     }
 
 }

@@ -144,3 +144,34 @@ Starting a transaction can open a session even if the transaction executes no SQ
 With lazy opening, session setup and any errors it raises occur on first access.
 Keep `hibernate.osiv.lazy` at its default of `false` if the application relies on setup running before the action.
 The setting has no effect when `hibernate.osiv.enabled` is `false`.
+
+==== 5. Read-Only Transactions Apply Hibernate Read-Only Mode Under OSIV
+
+With Hibernate 7, `@Transactional(readOnly = true)` and `@ReadOnly` now put the current Hibernate `Session` into default read-only mode (`Session.setDefaultReadOnly(true)`) even when Open Session in View (OSIV) is active, and restore the session's previous read-only and flush mode when the transaction completes (whether it commits or rolls back).
+
+Previously, when OSIV had already bound a session for the request, read-only transactions set the flush mode to `MANUAL` without setting `defaultReadOnly` on the session, so entities loaded inside `@ReadOnly` or `@Transactional(readOnly = true)` were still hydrated as mutable with full dirty-checking snapshots.
+
+Entities loaded while the session is in read-only mode remain read-only in that session's first-level cache for the rest of the request.
+
+===== Required Actions
+
+* If a method annotated with `@ReadOnly` or `@Transactional(readOnly = true)` intentionally modifies and persists domain instances, switch it to a read-write `@Transactional` method.
+* If a request loads an entity inside a `@ReadOnly` transaction and a subsequent `@Transactional` write method in the same OSIV request modifies that same cached instance without calling `save()`, call `save()`, switch the instance to read-write with `session.setReadOnly(entity, false)`, evict it with `entity.discard()` before reloading, or isolate the write in `@Transactional(propagation = Propagation.REQUIRES_NEW)`.
+
+==== 6. Hibernate `IN`-Clause Parameter Padding Enabled by Default
+
+For Hibernate 7 datastores, `hibernate.query.in_clause_parameter_padding` now defaults to `true`.
+Hibernate pads variable-length `IN` parameter lists (such as `inList` criteria and `getAll(ids)`) to powers of two so that queries with different list sizes share SQL query plans in the query plan cache and database statement cache.
+
+===== Required Actions
+
+* No action is required for most applications.
+* If your application or database query assertions expect exact, unpadded `IN` parameter counts, disable padding in `application.yml`:
++
+[source,yaml]
+.grails-app/conf/application.yml
+----
+hibernate:
+    query:
+        in_clause_parameter_padding: false
+----

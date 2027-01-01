@@ -529,13 +529,24 @@ public class HibernateTransactionManager extends AbstractPlatformTransactionMana
                 // As of 5.1, we're also setting Hibernate's read-only entity mode by default.
                 session.setDefaultReadOnly(true);
             }
-
-            if (!definition.isReadOnly() && !txObject.isNewSession()) {
+            else if (definition.isReadOnly() && !txObject.isNewSession()) {
+                // Apply Hibernate's read-only entity mode for the duration of a read-only
+                // transaction on a pre-bound (e.g. OSIV) session, restoring it on completion.
+                if (!session.isDefaultReadOnly()) {
+                    txObject.getSessionHolder().setPreviousDefaultReadOnly(Boolean.FALSE);
+                    session.setDefaultReadOnly(true);
+                }
+            }
+            else if (!definition.isReadOnly() && !txObject.isNewSession()) {
                 // We need AUTO or COMMIT for a non-read-only transaction.
                 FlushMode flushMode = session.getHibernateFlushMode();
                 if (FlushMode.MANUAL.equals(flushMode)) {
                     session.setHibernateFlushMode(FlushMode.AUTO);
                     txObject.getSessionHolder().setPreviousFlushMode(flushMode);
+                }
+                if (session.isDefaultReadOnly()) {
+                    txObject.getSessionHolder().setPreviousDefaultReadOnly(Boolean.TRUE);
+                    session.setDefaultReadOnly(false);
                 }
             }
 
@@ -593,6 +604,17 @@ public class HibernateTransactionManager extends AbstractPlatformTransactionMana
                 finally {
                     SessionFactoryUtils.closeSession(session);
                     txObject.setSessionHolder(null);
+                }
+            }
+            else if (session != null && txObject.hasSessionHolder()) {
+                SessionHolder holder = txObject.getSessionHolder();
+                if (holder.getPreviousFlushMode() != null) {
+                    session.setHibernateFlushMode(holder.getPreviousFlushMode());
+                    holder.setPreviousFlushMode(null);
+                }
+                if (holder.getPreviousDefaultReadOnly() != null) {
+                    session.setDefaultReadOnly(holder.getPreviousDefaultReadOnly());
+                    holder.setPreviousDefaultReadOnly(null);
                 }
             }
             throw new CannotCreateTransactionException("Could not open Hibernate Session for transaction", ex);
@@ -753,6 +775,9 @@ public class HibernateTransactionManager extends AbstractPlatformTransactionMana
             }
             if (txObject.getSessionHolder().getPreviousFlushMode() != null) {
                 session.setHibernateFlushMode(txObject.getSessionHolder().getPreviousFlushMode());
+            }
+            if (txObject.getSessionHolder().getPreviousDefaultReadOnly() != null) {
+                session.setDefaultReadOnly(txObject.getSessionHolder().getPreviousDefaultReadOnly());
             }
             if (!this.allowResultAccessAfterCompletion && !this.hibernateManagedSession) {
                 disconnectOnCompletion(session);

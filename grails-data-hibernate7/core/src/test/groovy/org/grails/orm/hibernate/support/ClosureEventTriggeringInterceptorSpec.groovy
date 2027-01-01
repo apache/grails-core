@@ -338,11 +338,67 @@ class ClosureEventTriggeringInterceptorSpec extends HibernateGormDatastoreSpec {
 
         when:
         def loaded = InterceptorBook.get(book.id)
+        loaded.title = "Tracked Change"
 
         then: "the loaded entity implements DirtyCheckable and is tracking changes"
         loaded instanceof org.grails.datastore.mapping.dirty.checking.DirtyCheckable
         ((org.grails.datastore.mapping.dirty.checking.DirtyCheckable) loaded)
-            .listDirtyPropertyNames() != null
+            .listDirtyPropertyNames() == ['title']
+    }
+
+    @Rollback
+    void "read-only entity skips dirty checking activation on post-load and still persists after setReadOnly(false)"() {
+        given:
+        def book = new InterceptorBook(title: "Read Only Original").save(flush: true, failOnError: true)
+        session.clear()
+        def listener = addCapturingListener()
+
+        when: "loading the entity read-only via Domain.read(id)"
+        def nativeSession = sessionFactory.currentSession
+        def loaded = InterceptorBook.read(book.id)
+        boolean readOnlyOnLoad = nativeSession.isReadOnly(loaded)
+        loaded.title = "Read Only Modified"
+        List<String> trackedAfterMutate = ((org.grails.datastore.mapping.dirty.checking.DirtyCheckable) loaded)
+                .listDirtyPropertyNames()
+
+        then: "PostLoadEvent still fired, Hibernate marked the entity read-only, and dirty tracking was not activated"
+        listener.eventTypes.contains(PostLoadEvent)
+        readOnlyOnLoad
+        trackedAfterMutate.isEmpty()
+
+        when: "the entity is explicitly switched to read-write and saved"
+        nativeSession.setReadOnly(loaded, false)
+        loaded.save(flush: true, failOnError: true)
+        session.clear()
+
+        then: "the change is persisted to the database"
+        InterceptorBook.get(book.id).title == "Read Only Modified"
+    }
+
+    @Rollback
+    void "persist-on-flush cascade does not clear dirty state of a read-only child switched to read-write before flush"() {
+        given:
+        def shelf = new InterceptorShelf(name: "sci-fi")
+        def book = new InterceptorBook(title: "Hyperion")
+        shelf.addToBooks(book)
+        shelf.save(flush: true, failOnError: true)
+        Long shelfId = shelf.id
+        Long bookId = book.id
+        session.clear()
+
+        when: "loading the child read-only and the parent writable, mutating the child, switching it to read-write, and flushing"
+        def nativeSession = sessionFactory.currentSession
+        def readOnlyBook = InterceptorBook.read(bookId)
+        def loadedShelf = InterceptorShelf.get(shelfId)
+        assert nativeSession.isReadOnly(readOnlyBook)
+        assert loadedShelf.books.contains(readOnlyBook)
+        readOnlyBook.title = "Endymion"
+        nativeSession.setReadOnly(readOnlyBook, false)
+        nativeSession.flush()
+        session.clear()
+
+        then: "the persist-on-flush cascade from shelf did not wipe the child's untracked dirty state"
+        InterceptorBook.get(bookId).title == "Endymion"
     }
 
     // -------------------------------------------------------------------------

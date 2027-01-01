@@ -143,6 +143,23 @@ class GrailsEntityDirtinessStrategySpec extends HibernateGormDatastoreSpec {
         then:
         !book.hasChanged()
     }
+
+    def "resetDirty skips activating dirty tracking for Status.READ_ONLY entities"() {
+        given:
+        def strategy = new GrailsEntityDirtinessStrategy()
+        def nativeSession = sessionFactory.getCurrentSession()
+        def saved = new DSBook(title: "RO1").save(flush: true)
+        nativeSession.clear()
+
+        when:
+        DSBook readOnlyBook = DSBook.read(saved.id)
+        strategy.resetDirty(readOnlyBook, null, nativeSession)
+        readOnlyBook.title = "RO2"
+
+        then:
+        nativeSession.isReadOnly(readOnlyBook)
+        readOnlyBook.listDirtyPropertyNames().isEmpty()
+    }
 }
 
 @Entity

@@ -79,6 +79,9 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
     @Override
     void resetDirty(Object entity, EntityPersister persister, Session session) {
         if (canDirtyCheck(entity, persister, session)) {
+            if (session instanceof SessionImplementor && getStatus(session, entity) == Status.READ_ONLY) {
+                return
+            }
             cast(entity).trackChanges()
             try {
                 PersistentEntity persistentEntity = GormEnhancer.findEntity(Hibernate.getClass(entity))

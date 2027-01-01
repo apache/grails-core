@@ -84,6 +84,7 @@ class HibernateConnectionSourceSettingsSpec extends Specification {
         hibernateProperties['hibernate.configLocations'] == 'file:hibernate.cfg.xml'
         hibernateProperties['hibernate.cache.use_query_cache'] == 'true'
         hibernateProperties["hibernate.connection.handling_mode"] == "DELAYED_ACQUISITION_AND_HOLD"
+        hibernateProperties['hibernate.query.in_clause_parameter_padding'] == 'true'
         hibernateProperties['hibernate.cache.region.factory_class'] == 'org.hibernate.cache.jcache.internal.JCacheRegionFactory'
         hibernateProperties['hibernate.jpa.compliance.cascade'] == 'true'
     }
@@ -172,5 +173,28 @@ class HibernateConnectionSourceSettingsSpec extends Specification {
 
         then:
         props.get("custom.key") == "custom.value"
+        props.get('hibernate.query.in_clause_parameter_padding') == 'true'
+    }
+
+    void "test in_clause_parameter_padding defaults to true and honors explicit user override"() {
+        given:
+        HibernateConnectionSourceSettings defaultSettings = new HibernateConnectionSourceSettingsBuilder(
+                DatastoreUtils.createPropertyResolver([:])
+        ).build()
+        HibernateConnectionSourceSettings overriddenSettings = new HibernateConnectionSourceSettingsBuilder(
+                DatastoreUtils.createPropertyResolver([
+                        'hibernate.query.in_clause_parameter_padding': 'false'
+                ])
+        ).build()
+        HibernateConnectionSourceSettings nestedOverriddenSettings = new HibernateConnectionSourceSettingsBuilder(
+                DatastoreUtils.createPropertyResolver([
+                        'hibernate.query': [in_clause_parameter_padding: false]
+                ])
+        ).build()
+
+        expect:
+        defaultSettings.hibernate.toProperties()['hibernate.query.in_clause_parameter_padding'] == 'true'
+        overriddenSettings.hibernate.toProperties()['hibernate.query.in_clause_parameter_padding'] == 'false'
+        nestedOverriddenSettings.hibernate.toProperties()['hibernate.query.in_clause_parameter_padding'] == false
     }
 }
