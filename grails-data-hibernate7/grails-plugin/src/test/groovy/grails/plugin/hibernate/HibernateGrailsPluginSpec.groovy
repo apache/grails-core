@@ -116,6 +116,32 @@ class HibernateGrailsPluginSpec extends Specification {
         hibernatePlugin(context).dataSourceNames == [ConnectionSource.DEFAULT, HibernatePluginContexts.BOOKS] as Set
     }
 
+    void 'a data source configured under dataSources as dataSource is a bean of its own, and has no session factory of its own'() {
+        given: 'the default data source configured under dataSources, beside an additional one'
+        Map<String, Object> settings = [
+                'dataSources.dataSource.url': 'jdbc:h2:mem:hibernateGrailsPluginSpecUnderDataSources;LOCK_TIMEOUT=10000',
+                'dataSources.books.url'     : 'jdbc:h2:mem:hibernateGrailsPluginSpecUnderDataSourcesBooks;LOCK_TIMEOUT=10000',
+                'hibernate.hbm2ddl.auto'    : 'create-drop'
+        ] as Map<String, Object>
+
+        when:
+        context = HibernatePluginContexts.start([HibernateGrailsPlugin], PluginSpecApplication, settings, false)
+        HibernateDatastore datastore = context.getBean(HibernateDatastore)
+
+        then: 'the plugin records it as a data source'
+        hibernatePlugin(context).dataSourceNames == [ConnectionSource.DEFAULT, 'dataSource', HibernatePluginContexts.BOOKS] as Set
+
+        and: 'it is a bean, as the additional data source is'
+        context.getBean('dataSource_dataSource', DataSource).is(datastore.getDataSource('dataSource'))
+        context.getBean('dataSource_books', DataSource).is(datastore.getDataSource(HibernatePluginContexts.BOOKS))
+
+        and: 'only the additional data source has a session factory and a transaction manager of its own'
+        !context.containsBean('sessionFactory_dataSource')
+        !context.containsBean('transactionManager_dataSource')
+        context.containsBean('sessionFactory_books')
+        context.containsBean('transactionManager_books')
+    }
+
     void 'the transaction manager of an additional data source that a @Bean method of the application declares is kept'() {
         when:
         context = HibernatePluginContexts.start([HibernateGrailsPlugin], BooksTransactionManagerApplication,

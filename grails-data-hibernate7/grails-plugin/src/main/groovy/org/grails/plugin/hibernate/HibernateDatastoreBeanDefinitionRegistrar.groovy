@@ -96,13 +96,16 @@ class HibernateDatastoreBeanDefinitionRegistrar implements ImportBeanDefinitionR
 
     @Override
     void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
-        Collection<String> dataSourceNames = dataSourceNames(registry).findAll { String dataSourceName ->
-            dataSourceName != ConnectionSource.DEFAULT && dataSourceName != Settings.SETTING_DATASOURCE
+        Collection<String> dataSourceNames = dataSourceNames(registry)
+        for (String dataSourceName in dataSourceNames) {
+            if (dataSourceName != ConnectionSource.DEFAULT) {
+                registerIfMissing(registry, "${Settings.SETTING_DATASOURCE}_${dataSourceName}".toString(), dataSourceOf(dataSourceName))
+            }
         }
         for (String dataSourceName in dataSourceNames) {
-            registerIfMissing(registry, "${Settings.SETTING_DATASOURCE}_${dataSourceName}".toString(), dataSourceOf(dataSourceName))
-        }
-        for (String dataSourceName in dataSourceNames) {
+            if (dataSourceName == ConnectionSource.DEFAULT || dataSourceName == Settings.SETTING_DATASOURCE) {
+                continue
+            }
             registerIfMissing(registry, "sessionFactory_${dataSourceName}".toString(), instanceOf(SessionFactory,
                     "#{${HIBERNATE_DATASTORE}.getDatastoreForConnection('${dataSourceName}').sessionFactory}".toString()))
             registerIfMissing(registry, "transactionManager_${dataSourceName}".toString(), instanceOf(PlatformTransactionManager,
