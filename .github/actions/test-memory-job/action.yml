@@ -43,7 +43,7 @@ runs:
         out="$RUNNER_TEMP/test-memory-job/$ARTIFACT.json"
         mkdir -p "$(dirname "$out")"
         if bash "$report" collect "$JOB" "$out" .; then
-          echo "Measured $(jq '.tasks | length' "$out") test tasks"
+          echo "Measured $(jq '.tasks | length' "$out") test tasks and compiler daemons"
           bash "$report" render "$out" >> "$GITHUB_STEP_SUMMARY" || echo "::warning title=Test memory report::Could not render the memory report of this job"
         else
           rm -f "$out"
