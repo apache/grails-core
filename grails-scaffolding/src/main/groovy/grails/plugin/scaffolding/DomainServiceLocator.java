@@ -21,9 +21,10 @@ package grails.plugin.scaffolding;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 import org.springframework.context.ApplicationContext;
 
@@ -40,8 +41,8 @@ import org.grails.datastore.gorm.GormEntity;
  * Replacing the main context with a different instance (as each unit test spec does) starts a new cache for
  * that context, so a service from a previous context instance is never returned. If a refresh recreates
  * services within the same context instance, call {@link #clear()} before the next lookup. The cache holds
- * both the context it belongs to and the cached service instances only weakly, so a service referencing its
- * application context does not pin an old context in memory.
+ * the context, domain class keys, and cached service instances only weakly, so neither a service referencing
+ * its application context nor a domain class pins an old context or class loader in memory.
  */
 public final class DomainServiceLocator {
 
@@ -110,11 +111,12 @@ public final class DomainServiceLocator {
         return match;
     }
 
-    /** The services found in one application context, keyed by domain class. */
+    /** The services found in one application context, weakly keyed by domain class. */
     private static final class ContextCache {
 
         private final WeakReference<ApplicationContext> context;
-        private final ConcurrentMap<Class<?>, WeakReference<GormService<?>>> services = new ConcurrentHashMap<>();
+        private final Map<Class<?>, WeakReference<GormService<?>>> services =
+                Collections.synchronizedMap(new WeakHashMap<>());
 
         private ContextCache(ApplicationContext context) {
             this.context = new WeakReference<>(context);

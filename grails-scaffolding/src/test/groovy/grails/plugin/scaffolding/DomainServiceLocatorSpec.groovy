@@ -171,6 +171,36 @@ class DomainServiceLocatorSpec extends Specification {
         resolvedSecond.is(secondService)
     }
 
+    void 'multiple domain classes in the same context are cached independently and cleared together'() {
+        given:
+        StaticApplicationContext context = new StaticApplicationContext()
+        GormService<LocatorBook> bookService = new GormService<>(LocatorBook, false)
+        GormService<LocatorAuthor> authorService = new GormService<>(LocatorAuthor, false)
+        context.defaultListableBeanFactory.registerSingleton('locatorBookService', bookService)
+        context.defaultListableBeanFactory.registerSingleton('locatorAuthorService', authorService)
+        context.refresh()
+        useApplication(context)
+
+        when:
+        GormService<LocatorBook> resolvedBook = DomainServiceLocator.resolve(LocatorBook)
+        GormService<LocatorAuthor> resolvedAuthor = DomainServiceLocator.resolve(LocatorAuthor)
+        context.defaultListableBeanFactory.destroySingleton('locatorBookService')
+        context.defaultListableBeanFactory.destroySingleton('locatorAuthorService')
+
+        then:
+        resolvedBook.is(bookService)
+        resolvedAuthor.is(authorService)
+        DomainServiceLocator.resolve(LocatorBook).is(bookService)
+        DomainServiceLocator.resolve(LocatorAuthor).is(authorService)
+
+        when:
+        DomainServiceLocator.clear()
+        DomainServiceLocator.resolve(LocatorBook)
+
+        then:
+        thrown(IllegalStateException)
+    }
+
     private static StaticApplicationContext contextWith(GormService<LocatorBook> service = null) {
         StaticApplicationContext context = new StaticApplicationContext()
         if (service != null) {
@@ -190,6 +220,10 @@ class DomainServiceLocatorSpec extends Specification {
 
 class LocatorBook implements GormEntity<LocatorBook> {
     String title
+}
+
+class LocatorAuthor implements GormEntity<LocatorAuthor> {
+    String name
 }
 
 class ContextHoldingGormService extends GormService<LocatorBook> {
