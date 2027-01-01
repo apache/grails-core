@@ -1035,6 +1035,56 @@ class PluginDiscoverySpec extends Specification {
         discovery.pluginsInTopologicalOrder*.name == ['includedDependency', 'includedDependent']
     }
 
+    def 'including a plugin includes providers of its required capabilities and their transitive dependencies'() {
+        given: 'a consumer requiring a capability whose provider depends on a base plugin, plus an unrelated plugin'
+        def gcl = new GroovyClassLoader()
+        def base = gcl.parseClass('@grails.plugins.metadata.GrailsPluginDescriptor class CatalogBaseGrailsPlugin extends grails.plugins.Plugin { }')
+        def provider = gcl.parseClass("""
+            @grails.plugins.metadata.GrailsPluginDescriptor(provides = ['catalog'], dependsOn = ['catalogBase'])
+            class CatalogProviderGrailsPlugin extends grails.plugins.Plugin { }
+        """)
+        def consumer = gcl.parseClass("""
+            @grails.plugins.metadata.GrailsPluginDescriptor(requires = ['catalog'])
+            class CatalogConsumerGrailsPlugin extends grails.plugins.Plugin { }
+        """)
+        def unrelated = gcl.parseClass('@grails.plugins.metadata.GrailsPluginDescriptor class CatalogUnrelatedGrailsPlugin extends grails.plugins.Plugin { }')
+        def discovery = directDiscovery(consumer, unrelated, provider, base).tap {
+            pluginFilter = new IncludingPluginFilter('catalogConsumer')
+        }
+
+        when: 'only the consumer is included'
+        discovery.init(new StandardEnvironment())
+
+        then: 'the capability provider and its dependency are included in topological order, while unrelated is dropped'
+        discovery.pluginsInTopologicalOrder*.name == ['catalogBase', 'catalogProvider', 'catalogConsumer']
+    }
+
+    def 'including a consumer together with one capability provider does not pull in alternative providers'() {
+        given: 'two providers of the same capability and a consumer requiring it'
+        def gcl = new GroovyClassLoader()
+        def providerA = gcl.parseClass("""
+            @grails.plugins.metadata.GrailsPluginDescriptor(provides = ['catalog'])
+            class PrimaryCatalogGrailsPlugin extends grails.plugins.Plugin { }
+        """)
+        def providerB = gcl.parseClass("""
+            @grails.plugins.metadata.GrailsPluginDescriptor(provides = ['catalog'])
+            class SecondaryCatalogGrailsPlugin extends grails.plugins.Plugin { }
+        """)
+        def consumer = gcl.parseClass("""
+            @grails.plugins.metadata.GrailsPluginDescriptor(requires = ['catalog'])
+            class SelectiveConsumerGrailsPlugin extends grails.plugins.Plugin { }
+        """)
+        def discovery = directDiscovery(consumer, providerA, providerB).tap {
+            pluginFilter = new IncludingPluginFilter('selectiveConsumer', 'primaryCatalog')
+        }
+
+        when: 'the consumer and primary provider are explicitly included'
+        discovery.init(new StandardEnvironment())
+
+        then: 'only the explicitly selected provider is loaded alongside the consumer'
+        discovery.pluginsInTopologicalOrder*.name == ['primaryCatalog', 'selectiveConsumer']
+    }
+
     def 'including a plugin whose dependency is not on the class path reports the dependency as missing'() {
         given:
         def dependent = new GroovyClassLoader().parseClass('''

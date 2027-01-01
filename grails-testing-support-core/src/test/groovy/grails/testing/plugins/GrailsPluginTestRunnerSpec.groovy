@@ -184,4 +184,37 @@ class GrailsPluginTestRunnerSpec extends Specification {
         cleanup:
         gcl.close()
     }
+
+    void 'grails.plugin.includes pulls in required capability providers and their dependencies'() {
+        given:
+        GroovyClassLoader gcl = new GroovyClassLoader(getClass().classLoader)
+        Class<?> basePlugin = gcl.parseClass('''
+            @grails.plugins.metadata.GrailsPluginDescriptor
+            class CatalogSupportGrailsPlugin extends grails.plugins.Plugin {}
+        ''')
+        Class<?> providerPlugin = gcl.parseClass('''
+            @grails.plugins.metadata.GrailsPluginDescriptor(provides = ['catalog'], dependsOn = ['catalogSupport'])
+            class CatalogProviderRunnerGrailsPlugin extends grails.plugins.Plugin {}
+        ''')
+        Class<?> consumerPlugin = gcl.parseClass('''
+            @grails.plugins.metadata.GrailsPluginDescriptor(requires = ['catalog'])
+            class CatalogConsumerRunnerGrailsPlugin extends grails.plugins.Plugin {}
+        ''')
+        Class<?> extraPlugin = gcl.parseClass('''
+            @grails.plugins.metadata.GrailsPluginDescriptor
+            class UnselectedRunnerGrailsPlugin extends grails.plugins.Plugin {}
+        ''')
+
+        expect:
+        baseRunner.withPlugins(consumerPlugin, providerPlugin, basePlugin, extraPlugin)
+                .withPropertyValues('grails.plugin.includes=catalogConsumerRunner')
+                .run { ctx ->
+                    assert ctx.hasStarted()
+                    assert ctx.pluginNames == ['catalogSupport', 'catalogProviderRunner', 'catalogConsumerRunner']
+                    assert !ctx.hasPlugin('unselectedRunner')
+                }
+
+        cleanup:
+        gcl.close()
+    }
 }
