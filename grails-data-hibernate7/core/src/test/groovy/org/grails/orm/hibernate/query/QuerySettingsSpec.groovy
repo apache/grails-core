@@ -26,8 +26,11 @@ class QuerySettingsSpec extends Specification {
     void "creates query settings with empty defaults"() {
         when:
         def settings = QuerySettings.of(null, null)
+        def settingsFromEmpty = QuerySettings.of([:], [:])
 
         then:
+        settings.is(QuerySettings.empty())
+        settingsFromEmpty.is(QuerySettings.empty())
         settings.settings().isEmpty()
         settings.hints().isEmpty()
         !settings.hasHints()

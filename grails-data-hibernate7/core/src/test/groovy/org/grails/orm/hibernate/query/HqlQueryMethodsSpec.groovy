@@ -106,7 +106,8 @@ class HqlQueryMethodsSpec extends Specification {
     void "test populateParameters with named parameters"() {
         given:
         def delegate = Mock(HqlQueryDelegate)
-        def ctx = new HqlQueryContext("hql", Object, [name: "Test", ages: [20, 30], tags: ["a", "b"] as String[]], [], [:], [:], false, false)
+        byte[] payload = [1, 2, 3] as byte[]
+        def ctx = new HqlQueryContext("hql", Object, [name: "Test", ages: [20, 30], tags: ["a", "b"] as String[], data: payload], [], [:], [:], false, false)
 
         when:
         HqlQueryMethods.populateParameters(delegate, ctx)
@@ -115,6 +116,7 @@ class HqlQueryMethodsSpec extends Specification {
         1 * delegate.setParameter("name", "Test")
         1 * delegate.setParameterList("ages", [20, 30])
         1 * delegate.setParameterList("tags", ["a", "b"] as Object[])
+        1 * delegate.setParameter("data", payload)
     }
 
     void "test populateParameters filters internal settings"() {

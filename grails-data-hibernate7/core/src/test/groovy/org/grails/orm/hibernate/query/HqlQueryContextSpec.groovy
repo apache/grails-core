@@ -316,6 +316,146 @@ class HqlQueryContextSpec extends Specification {
         then:
         ctx.targetClass() == HqlQueryContextSpecBook
     }
+
+    void "prepare skips IN expansion when parameter is reused outside IN, in tuple IN, or in position()"() {
+        when:
+        def reusedCtx = HqlQueryContext.prepare(bookEntity,
+                "from HqlQueryContextSpecBook b where :ids is null or b.id in (:ids)",
+                [ids: [1L, 2L]], null, [:], [:], false, false)
+        def tupleCtx = HqlQueryContext.prepare(bookEntity,
+                "from HqlQueryContextSpecBook b where (b.title, b.pages) in (:pairs)",
+                [pairs: [['a', 1] as Object[], ['b', 2] as Object[]]], null, [:], [:], false, false)
+        def tupleSimpleCtx = HqlQueryContext.prepare(bookEntity,
+                "from HqlQueryContextSpecBook b where (b.title, b.pages) in (:pairs)",
+                [pairs: ['a', 'b']], null, [:], [:], false, false)
+        def positionCtx = HqlQueryContext.prepare(bookEntity,
+                "from HqlQueryContextSpecBook b where position('a' in :vals) > 0",
+                [vals: ['a', 'b']], null, [:], [:], false, false)
+        def nativeCtx = HqlQueryContext.prepare(bookEntity,
+                "select * from hql_query_context_spec_book where id in (:ids)",
+                [ids: [1L, 2L, 3L]], null, [:], [:], true, false)
+
+        then:
+        reusedCtx.hql() == "from HqlQueryContextSpecBook b where :ids is null or b.id in (:ids)"
+        reusedCtx.parameters().named().containsKey('ids')
+        tupleCtx.hql() == "from HqlQueryContextSpecBook b where (b.title, b.pages) in (:pairs)"
+        tupleSimpleCtx.hql() == "from HqlQueryContextSpecBook b where (b.title, b.pages) in (:pairs)"
+        positionCtx.hql() == "from HqlQueryContextSpecBook b where position('a' in :vals) > 0"
+        nativeCtx.hql() == "select * from hql_query_context_spec_book where id in (:ids)"
+        nativeCtx.parameters().named() == [ids: [1L, 2L, 3L]]
+    }
+
+    void "prepare expands eligible IN parameter with power-of-2 padding and preserves literal/comment text"() {
+        when:
+        def ctx = HqlQueryContext.prepare(bookEntity,
+                "/* in (:ids) */ from HqlQueryContextSpecBook b where b.title = 'in (:ids)' and b.id in (:ids)",
+                [ids: [10L, 20L, 30L]], null, [:], [:], false, false)
+
+        then:
+        ctx.hql() == "/* in (:ids) */ from HqlQueryContextSpecBook b where b.title = 'in (:ids)' and b.id in (:__gorm_in_0_0, :__gorm_in_0_1, :__gorm_in_0_2, :__gorm_in_0_3)"
+        ctx.parameters().named() == [
+                __gorm_in_0_0: 10L,
+                __gorm_in_0_1: 20L,
+                __gorm_in_0_2: 30L,
+                __gorm_in_0_3: 30L
+        ]
+    }
+
+    void "prepare skips IN expansion for updates, backslash-escaped literals, and spaced or commented parameter colons"() {
+        given:
+        List<Long> ids = [1L, 2L, 3L]
+
+        when:
+        def updateCtx = HqlQueryContext.prepare(bookEntity,
+                "delete from HqlQueryContextSpecBook b where b.id in (:ids)",
+                [ids: ids], null, [:], [:], false, true)
+        def javaEscapedCtx = HqlQueryContext.prepare(bookEntity,
+                "from HqlQueryContextSpecBook b where b.id in (:ids) and b.title <> j'a\\' in (:ids) b'",
+                [ids: ids], null, [:], [:], false, false)
+        def doubleQuotedEscapedCtx = HqlQueryContext.prepare(bookEntity,
+                'from HqlQueryContextSpecBook b where b.id in (:ids) and b.title <> "a\\" in (:ids) b"',
+                [ids: ids], null, [:], [:], false, false)
+        def spacedColonCtx = HqlQueryContext.prepare(bookEntity,
+                "from HqlQueryContextSpecBook b where b.id in (:ids) or b.id in (: ids)",
+                [ids: ids], null, [:], [:], false, false)
+        def commentedColonCtx = HqlQueryContext.prepare(bookEntity,
+                "from HqlQueryContextSpecBook b where b.id in (:ids) or b.id in (:/*c*/ids)",
+                [ids: ids], null, [:], [:], false, false)
+        ids.clear()
+
+        then:
+        updateCtx.hql() == "delete from HqlQueryContextSpecBook b where b.id in (:ids)"
+        updateCtx.parameters().named() == [ids: [1L, 2L, 3L]]
+        javaEscapedCtx.hql() == "from HqlQueryContextSpecBook b where b.id in (:ids) and b.title <> j'a\\' in (:ids) b'"
+        javaEscapedCtx.parameters().named() == [ids: [1L, 2L, 3L]]
+        doubleQuotedEscapedCtx.hql() == 'from HqlQueryContextSpecBook b where b.id in (:ids) and b.title <> "a\\" in (:ids) b"'
+        doubleQuotedEscapedCtx.parameters().named() == [ids: [1L, 2L, 3L]]
+        spacedColonCtx.hql() == "from HqlQueryContextSpecBook b where b.id in (:ids) or b.id in (: ids)"
+        spacedColonCtx.parameters().named() == [ids: [1L, 2L, 3L]]
+        commentedColonCtx.hql() == "from HqlQueryContextSpecBook b where b.id in (:ids) or b.id in (:/*c*/ids)"
+        commentedColonCtx.parameters().named() == [ids: [1L, 2L, 3L]]
+    }
+
+    void "repeated prepare calls across more than 2048 distinct queries remain consistent as the internal cache clears"() {
+        given:
+        String repeatedHql = 'select title from HqlQueryContextSpecBook where pages = :pages'
+
+        when:
+        def beforeFlood = HqlQueryContext.prepare(bookEntity, repeatedHql, [pages: 10], null, [:], [:], false, false)
+        for (int i = 0; i < 2100; i++) {
+            def ctx = HqlQueryContext.prepare(bookEntity, "select title from HqlQueryContextSpecBook where pages = ${i}".toString(), [:], null, [:], [:], false, false)
+            assert ctx.targetClass() == Object
+        }
+        def afterFlood = HqlQueryContext.prepare(bookEntity, repeatedHql, [pages: 10], null, [:], [:], false, false)
+
+        then:
+        beforeFlood.hql() == 'select e.title from HqlQueryContextSpecBook e where pages = :pages'
+        afterFlood.hql() == beforeFlood.hql()
+        afterFlood.targetClass() == Object
+    }
+
+    void "prepare skips IN expansion when another multi-valued parameter remains unexpanded"() {
+        given:
+        List<Long> small = [1L, 2L, 3L]
+        List<Long> oversized = (1L..65L).toList()
+
+        when:
+        def oversizedOther = HqlQueryContext.prepare(bookEntity,
+                "from HqlQueryContextSpecBook b where b.id in (:ids) and b.pages in (:refs)",
+                [ids: small, refs: oversized], null, [:], [:], false, false)
+        def uneligibleOther = HqlQueryContext.prepare(bookEntity,
+                "from HqlQueryContextSpecBook b where b.id in (:ids) and (:refs is null or b.pages in (:refs))",
+                [ids: small, refs: small], null, [:], [:], false, false)
+
+        then:
+        oversizedOther.hql() == "from HqlQueryContextSpecBook b where b.id in (:ids) and b.pages in (:refs)"
+        oversizedOther.parameters().named() == [ids: small, refs: oversized]
+        uneligibleOther.hql() == "from HqlQueryContextSpecBook b where b.id in (:ids) and (:refs is null or b.pages in (:refs))"
+        uneligibleOther.parameters().named() == [ids: small, refs: small]
+    }
+
+    void "prepare skips IN expansion when statement-wide padded parameters would exceed the safe parameter budget"() {
+        given:
+        List<Long> thirtyThree = (1L..33L).toList()
+        String repeatedSingleHql = "from HqlQueryContextSpecBook b where " +
+                (1..9).collect { "b.id in (:ids)" }.join(" or ")
+        String multiParamHql = "from HqlQueryContextSpecBook b where " +
+                (1..9).collect { "b.id in (:p${it})" }.join(" or ")
+        Map<String, Object> multiParams = (1..9).collectEntries { ["p${it}".toString(), thirtyThree] }
+
+        when:
+        def repeatedSingleCtx = HqlQueryContext.prepare(bookEntity,
+                repeatedSingleHql, [ids: thirtyThree], null, [:], [:], false, false)
+        def multiParamCtx = HqlQueryContext.prepare(bookEntity,
+                multiParamHql, multiParams, null, [:], [:], false, false)
+
+        then:
+        // 9 * 64 = 576 > 512 statement-wide budget -> falls back unchanged
+        repeatedSingleCtx.hql() == repeatedSingleHql
+        repeatedSingleCtx.parameters().named() == [ids: thirtyThree]
+        multiParamCtx.hql() == multiParamHql
+        multiParamCtx.parameters().named() == multiParams
+    }
 }
 
 @Entity
