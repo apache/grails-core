@@ -58,7 +58,7 @@ and the test's `WebMvcConfigurer` beans, unless the test declares a `requestMapp
 application. Declare converter customizations and mapper beans as `@Bean` methods on a nested Spring
 `@Configuration` class; the deprecated `doWithSpring` callback and `beanRegistrar()` run too late for a
 mapper bean to make Boot's auto-configuration back off. In any unit test, harness stand-ins such as the
-`StaticMessageSource` named `messageSource` are registered only when the bean name is not already in use,
-matching Spring Boot's `@ConditionalOnMissingBean` defaults, so any bean registered under that name — whether
-from a declared or inherited `@Bean` method, a nested or scanned `@Component`, an `@Import`, an
-`ImportBeanDefinitionRegistrar`, or a `BeanRegistrar` — replaces the stand-in.
+`StaticMessageSource` named `messageSource` are registered only when the bean name is unused in the local
+application context (no existing bean definition, alias, or registered singleton), so any bean registered
+under that name — whether from a declared or inherited `@Bean` method, a nested or scanned `@Component`, an
+`@Import`, an `ImportBeanDefinitionRegistrar`, or a `BeanRegistrar` — takes precedence over the stand-in.

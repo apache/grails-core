@@ -1291,11 +1291,12 @@ generator a spec declares itself, in `doWithSpring`, `beanRegistrar()` or a `@Be
 class declares or inherits, from a superclass or an interface, under its name or with its name as an alias, is now kept,
 where the traits replaced it with their own; one of a class that configuration class imports is replaced, as in Grails 8.
 In every unit test, web or not, the harness stand-ins registered by the test's context (such as the
-`StaticMessageSource` named `messageSource`) are now registered only when the bean name is not already in use,
-matching Spring Boot's `@ConditionalOnMissingBean` defaults, so any bean registered under that name — from a
-declared or inherited `@Bean` method, a nested or scanned `@Component`, an `@Import`, an
-`ImportBeanDefinitionRegistrar`, or a `BeanRegistrar` — replaces the stand-in, where Grails 8 replaced it with
-the stand-in (and unit tests can also start with `spring.main.allow-bean-definition-overriding` set to `false`). A locale resolver the test's context has is kept,
+`StaticMessageSource` named `messageSource`) are now registered only when the bean name is unused in the local
+application context (no existing bean definition, alias, or registered singleton), so any bean registered under
+that name — from a declared or inherited `@Bean` method, a nested or scanned `@Component`, an `@Import`, an
+`ImportBeanDefinitionRegistrar`, or a `BeanRegistrar` — takes precedence over the stand-in, where Grails 8
+replaced it with the stand-in (and unit tests can also start with `spring.main.allow-bean-definition-overriding`
+set to `false`). A locale resolver the test's context has is kept,
 whatever declares it, where the traits replaced it with a session resolver. The URL mappings holder and link
 generator of the URL mappings plugin, which a spec that includes the `controllers` or `urlMappings` plugin loads, are
 still replaced, as in Grails 8, so that links follow the application's `UrlMappings` and absolute links start with

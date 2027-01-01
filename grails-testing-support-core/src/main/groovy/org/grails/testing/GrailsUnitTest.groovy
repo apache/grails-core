@@ -205,11 +205,12 @@ trait GrailsUnitTest {
      * configurations are read before the classes this returns (even when a nested class is annotated
      * {@code @Order}), so a {@code @Bean} method of a nested class or the {@code beans} block wins a
      * bean name it shares with an imported configuration's {@code @Bean} method. Harness stand-ins
-     * such as {@code messageSource} are registered only when the bean name is not already in use,
-     * matching Spring Boot's {@code @ConditionalOnMissingBean} defaults, so any bean registered under
-     * that name — whether via {@code @Bean}, {@code @ComponentScan}, a nested {@code @Component}, an
-     * {@code ImportSelector} or {@code DeferredImportSelector}, an
-     * {@code ImportBeanDefinitionRegistrar}, or a {@code BeanRegistrar} — replaces the stand-in.
+     * such as {@code messageSource} are registered only when the bean name is unused in the local
+     * application context (no existing bean definition, alias, or registered singleton), so any bean
+     * registered under that name — whether via {@code @Bean}, {@code @ComponentScan}, a nested
+     * {@code @Component}, an {@code ImportSelector} or {@code DeferredImportSelector}, an
+     * {@code ImportBeanDefinitionRegistrar}, or a {@code BeanRegistrar} — takes precedence over the
+     * stand-in.
      * Ordinary {@code @Configuration} classes returned by a {@code DeferredImportSelector} load last,
      * after auto-configurations, as in Spring (while an {@code ImportBeanDefinitionRegistrar} or
      * {@code BeanRegistrar} it returns is attached by Spring to the importing configuration). A

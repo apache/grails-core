@@ -78,6 +78,7 @@ import org.grails.encoder.CodecLookup
 import org.grails.plugins.codecs.CodecsConfiguration
 import org.grails.plugins.codecs.DefaultCodecLookup
 import spock.lang.Specification
+import spock.util.environment.RestoreSystemProperties
 
 class ImportedMessageSource extends StaticMessageSource {
 }
@@ -2471,11 +2472,11 @@ class DirectRegistrarDoesNotSeeInterfacesScopedImportingSpecSpec extends Specifi
     }
 }
 
+@RestoreSystemProperties
 class ImportingSpecNoBeanDefinitionOverridingSpec extends Specification {
 
     void "an @Import spec supplying messageSource (#description) starts with bean definition overriding disabled"() {
         given:
-        String previous = System.getProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING)
         System.setProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, 'false')
         GrailsApplicationBuilder builder = new GrailsApplicationBuilder(
                 testClass: specClass,
@@ -2496,11 +2497,6 @@ class ImportingSpecNoBeanDefinitionOverridingSpec extends Specification {
             ((Closeable) builder.grailsApplication.mainContext).close()
         }
         Holders.clear()
-        if (previous == null) {
-            System.clearProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING)
-        } else {
-            System.setProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, previous)
-        }
 
         where:
         description                      | specClass                                | expectedMessageSourceClass

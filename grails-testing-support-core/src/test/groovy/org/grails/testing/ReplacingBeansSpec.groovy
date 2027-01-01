@@ -20,6 +20,7 @@ package org.grails.testing
 
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
+import org.springframework.beans.factory.config.ConfigurableBeanFactory
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.ConfigurableApplicationContext
@@ -27,6 +28,7 @@ import org.springframework.context.MessageSource
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.ComponentScan
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.DependsOn
 import org.springframework.context.annotation.FilterType
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
@@ -39,6 +41,7 @@ import grails.config.Settings
 import grails.core.support.proxy.DefaultProxyHandler
 import grails.util.Holders
 import spock.lang.Specification
+import spock.util.environment.RestoreSystemProperties
 import testing.included.IncludedMessageSource
 import testing.included.RegisteredGreeting
 
@@ -205,6 +208,25 @@ class AliasedMessageSourceOverHarnessDefaultSpec extends Specification implement
     }
 }
 
+class DependsOnMessageSourceSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class DependentConfiguration {
+
+        @Bean
+        @DependsOn('messageSource')
+        String dependentBean(MessageSource messageSource) {
+            messageSource.class.simpleName
+        }
+    }
+
+    void "a @DependsOn('messageSource') declaration still receives the harness StaticMessageSource stand-in"() {
+        expect:
+        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+        applicationContext.getBean('dependentBean') == 'StaticMessageSource'
+    }
+}
+
 class EmptySpecForNoOverriding extends Specification implements GrailsUnitTest {
 }
 
@@ -220,11 +242,11 @@ class NestedMessageSourceSpecForNoOverriding extends Specification implements Gr
     }
 }
 
+@RestoreSystemProperties
 class NoBeanDefinitionOverridingUnitTestSpec extends Specification {
 
     void "a unit test context starts with bean definition overriding disabled (#description)"() {
         given:
-        String previous = System.getProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING)
         System.setProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, 'false')
         GrailsApplicationBuilder builder = new GrailsApplicationBuilder(
                 testClass: specClass,
@@ -245,16 +267,42 @@ class NoBeanDefinitionOverridingUnitTestSpec extends Specification {
             ((Closeable) builder.grailsApplication.mainContext).close()
         }
         Holders.clear()
-        if (previous == null) {
-            System.clearProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING)
-        } else {
-            System.setProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, previous)
-        }
 
         where:
-        description                  | specClass                              | configClasses                                             | expectedMessageSourceClass
-        'empty spec'                 | EmptySpecForNoOverriding               | []                                                        | StaticMessageSource
+        description                  | specClass                              | configClasses                                                  | expectedMessageSourceClass
+        'empty spec'                 | EmptySpecForNoOverriding               | []                                                             | StaticMessageSource
         'nested @Bean messageSource' | NestedMessageSourceSpecForNoOverriding | [NestedMessageSourceSpecForNoOverriding.MessagesConfiguration] | TestMessageSource
+    }
+
+    void "a manually registered messageSource singleton survives harness registration with bean definition overriding disabled"() {
+        given:
+        System.setProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, 'false')
+        TestMessageSource manualSingleton = new TestMessageSource()
+        GrailsApplicationBuilder builder = new GrailsApplicationBuilder() {
+            @Override
+            protected void prepareContext(ConfigurableApplicationContext applicationContext,
+                    ConfigurableBeanFactory beanFactory) {
+                super.prepareContext(applicationContext, beanFactory)
+                beanFactory.registerSingleton('messageSource', manualSingleton)
+            }
+        }
+        builder.testClass = EmptySpecForNoOverriding
+        builder.configurationClasses = [] as Set<Class<?>>
+
+        when:
+        builder.build()
+        ConfigurableApplicationContext context = (ConfigurableApplicationContext) builder.grailsApplication.mainContext
+
+        then:
+        context.active
+        !context.beanFactory.allowBeanDefinitionOverriding
+        context.getBean('messageSource').is(manualSingleton)
+
+        cleanup:
+        if (builder.grailsApplication?.mainContext instanceof Closeable) {
+            ((Closeable) builder.grailsApplication.mainContext).close()
+        }
+        Holders.clear()
     }
 }
 

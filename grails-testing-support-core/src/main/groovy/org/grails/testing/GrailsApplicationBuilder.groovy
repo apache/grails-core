@@ -590,9 +590,10 @@ class GrailsApplicationBuilder {
         // only when absent, so a context can start with bean definition overriding disabled.
         AnnotationConfigUtils.registerAnnotationConfigProcessors(registry)
 
-        // Stand in for framework beans only when the name is not already in use (by the test's
-        // configuration, an @Import, an included plugin, or an auto-configuration), matching Spring
-        // Boot's @ConditionalOnMissingBean defaults without overwriting existing definitions.
+        // Stand in for framework beans only when the bean name is not already occupied in the local
+        // application context (by an existing bean definition, alias, or singleton), avoiding
+        // overwrites regardless of how the test, an @Import, an included plugin, or an
+        // auto-configuration registered it.
         defineBeans(grailsApplication) { ->
             if (!isBeanNameInUse(registry, 'conversionService')) {
                 conversionService(ConversionServiceFactoryBean)
@@ -617,6 +618,9 @@ class GrailsApplicationBuilder {
         }
     }
 
+    // Intentionally checks definitions, aliases, and local singletons rather than delegating to
+    // BeanDefinitionRegistry.isBeanNameInUse, whose hasDependentBean check treats @DependsOn('name')
+    // as occupied even when no bean with that name exists yet.
     private static boolean isBeanNameInUse(BeanDefinitionRegistry registry, String name) {
         if (registry.containsBeanDefinition(name) || registry.isAlias(name)) {
             return true
