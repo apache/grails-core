@@ -116,4 +116,24 @@ class I18nDescriptorFunctionalSpec extends GradleSpecification {
         assertTaskSuccess('generateI18nDescriptor', result)
         descriptorFrom(runner).basenames == 'messages'
     }
+
+    void 'a multi-plugin project where only the second plugin has messages succeeds and records the second plugin'() {
+        given: 'a plugin project declaring alpha and beta in plugins.imports with only beta.properties'
+        GradleRunner runner = setupTestResourceProject('i18n-descriptor-plugin')
+        File imports = new File(runner.projectDir, 'src/main/resources/META-INF/grails/plugins.imports')
+        imports.text = 'alpha\nbeta\n'
+        File i18nDir = new File(runner.projectDir, 'grails-app/i18n')
+        i18nDir.listFiles()?.each { it.delete() }
+        new File(i18nDir, 'beta.properties').text = 'beta.greeting=Hello from beta\n'
+
+        when:
+        BuildResult result = executeTask('processResources')
+
+        then:
+        assertTaskSuccess('generateI18nDescriptor', result)
+        Properties descriptor = descriptorFrom(runner)
+        descriptor.'artifact.type' == 'plugin'
+        descriptor.'artifact.name' == 'beta'
+        descriptor.basenames == 'beta'
+    }
 }

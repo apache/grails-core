@@ -52,6 +52,9 @@ public final class I18nDescriptors {
     /** Location of the descriptor within an application or plugin artifact. */
     public static final String DESCRIPTOR_PATH = "META-INF/grails/i18n.properties";
 
+    /** Per-plugin i18n descriptor file name under {@code META-INF/grails/plugins/<name>/}. */
+    public static final String PLUGIN_DESCRIPTOR_FILE = "i18n.properties";
+
     /** The only descriptor format this release understands. */
     public static final String SUPPORTED_FORMAT_VERSION = "1";
 
@@ -86,6 +89,13 @@ public final class I18nDescriptors {
             while (urls.hasMoreElements()) {
                 URL url = urls.nextElement();
                 descriptors.add(read(url));
+            }
+            for (String pluginName : PluginUtils.scanPluginImports(loader)) {
+                String pluginPath = PluginUtils.PLUGIN_DESCRIPTORS_PREFIX + pluginName + "/" + PLUGIN_DESCRIPTOR_FILE;
+                Enumeration<URL> pluginUrls = loader.getResources(pluginPath);
+                while (pluginUrls.hasMoreElements()) {
+                    descriptors.add(read(pluginUrls.nextElement()));
+                }
             }
         }
         catch (IOException ex) {
