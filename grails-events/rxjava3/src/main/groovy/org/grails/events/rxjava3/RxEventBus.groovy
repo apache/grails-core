@@ -21,6 +21,8 @@ package org.grails.events.rxjava3
 
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 
 import groovy.transform.AutoFinal
 import groovy.transform.CompileStatic
@@ -31,131 +33,176 @@ import io.reactivex.rxjava3.disposables.Disposable
 import io.reactivex.rxjava3.functions.Consumer
 import io.reactivex.rxjava3.schedulers.Schedulers
 import io.reactivex.rxjava3.subjects.PublishSubject
-import io.reactivex.rxjava3.subjects.Subject
 
 import grails.events.Event
+import grails.events.subscriber.Subjects
 import grails.events.subscriber.Subscriber
 import grails.events.subscriber.Subscription
-import grails.events.trigger.EventTrigger
 import org.grails.events.bus.AbstractEventBus
 import org.grails.events.registry.ClosureSubscription
 import org.grails.events.registry.EventSubscriberSubscription
 
 /**
  * An EventBus implementation that uses RxJava
+ *
+ * <p>Every event id has a queue of its own. The events of an id are delivered one at a time, in the order they were
+ * published, on the scheduler of the bus, and each is given to the subscribers of the id one after another, in the
+ * order they subscribed, as the default event bus calls them. An event waits in the queue of its id, which has no
+ * bound, while a subscriber is busy, so no event is dropped, and the events of other ids are delivered meanwhile.
+ * A subscriber that throws stays subscribed, and the subscribers after it still receive the event.
  */
 @Slf4j
 @AutoFinal
 @CompileStatic
-class RxEventBus extends AbstractEventBus {
+class RxEventBus extends AbstractEventBus implements Closeable {
 
-    protected final Map<CharSequence, PublishSubject> subjects = new ConcurrentHashMap<CharSequence, PublishSubject>().withDefault {
-        PublishSubject.create()
-    }
+    private final Map<String, Channel> channels = new ConcurrentHashMap<>()
+    private volatile boolean active = true
 
+    /**
+     * The scheduler the subscribers are called on
+     */
     final Scheduler scheduler
 
+    /**
+     * @param scheduler the scheduler the subscribers are called on, by default {@link Schedulers#io()}, the scheduler
+     * RxJava provides for work that may block
+     */
     RxEventBus(Scheduler scheduler = Schedulers.io()) {
         this.scheduler = scheduler
     }
 
     @Override
+    boolean isActive() {
+        active
+    }
+
+    @Override
+    synchronized void close() {
+        active = false
+        channels.values().each { Channel channel -> channel.delivery.dispose() }
+        subscriptions.values().each { Collection<Subscription> group ->
+            group.each { Subscription subscription -> subscription.cancel() }
+        }
+        subscriptions.clear()
+        channels.clear()
+    }
+
+    @Override
+    synchronized Subjects unsubscribeAll(CharSequence event) {
+        // The registry creates the group of an event on demand, and not atomically: a registration that runs at the
+        // same time could add its subscription to a group that this call then replaces
+        return super.unsubscribeAll(event)
+    }
+
+    @Override
     protected Callable buildNotificationCallable(Event event, Collection<Subscription> eventSubscriptions, Closure reply) {
         return {
-            PublishSubject sub = subjects.get(event.id)
-            if (sub.hasObservers() && !sub.hasComplete()) {
-                if (reply != null) {
-                    sub.onNext(new EventWithReply(event, reply))
-                }
-                else {
-                    sub.onNext(event)
-                }
-            }
+            channels.get(event.id)?.emit(new Notification(event, reply, eventSubscriptions))
         }
     }
 
     @Override
-    protected EventSubscriberSubscription buildSubscriberSubscription(CharSequence eventId, Subscriber subscriber) {
-
-        String eventKey = eventId.toString()
-        Subject subject = subjects.get(eventKey)
-
-        return new RxEventSubscriberSubscription(eventId, subscriptions, subscriber, subject, scheduler)
+    protected synchronized EventSubscriberSubscription buildSubscriberSubscription(CharSequence eventId, Subscriber subscriber) {
+        return new EventSubscriberSubscription(open(eventId), subscriptions, subscriber)
     }
 
     @Override
-    protected ClosureSubscription buildClosureSubscription(CharSequence eventId, Closure subscriber) {
-
-        String eventKey = eventId.toString()
-        Subject subject = subjects.get(eventKey)
-
-        return new RxClosureSubscription(eventId, subscriptions, subscriber, subject, scheduler)
+    protected synchronized ClosureSubscription buildClosureSubscription(CharSequence eventId, Closure subscriber) {
+        return new ClosureSubscription(open(eventId), subscriptions, subscriber)
     }
 
-    private static class RxClosureSubscription extends ClosureSubscription {
-
-        final Disposable subscription
-
-        RxClosureSubscription(CharSequence eventId, Map<CharSequence, Collection<Subscription>> subscriptions, Closure subscriber, Subject subject, Scheduler scheduler) {
-            super(eventId, subscriptions, subscriber)
-            this.subscription = subject.observeOn(scheduler).subscribe({ eventObject ->
-                Event event
-                Closure reply = null
-                if (eventObject instanceof EventWithReply) {
-                    def eventWithReply = (EventWithReply) eventObject
-                    event = eventWithReply.event
-                    reply = eventWithReply.reply
-                }
-                else {
-                    event = (Event) eventObject
-                }
-
-                EventTrigger trigger = buildTrigger(event as Event, reply)
-                trigger.proceed()
-            } as Consumer, { Throwable t ->
-                log.error("Error occurred triggering event listener for event [$eventId]: ${t.message}", t)
-            } as Consumer<Throwable>)
+    /**
+     * Makes sure the event has a channel before a subscription to it is registered.
+     *
+     * @return the id as a String, which the registry and the channels are keyed by, so that an interpolated id and a
+     * plain one name the same event
+     */
+    private String open(CharSequence eventId) {
+        if (!active) {
+            throw new IllegalStateException('Event bus is closed')
         }
+        String key = eventId.toString()
+        channels.computeIfAbsent(key) { String id -> channelOf(id) }
+        return key
+    }
 
-        @Override
-        Subscription cancel() {
-            if (!subscription.disposed) {
-                subscription.dispose()
+    private Channel channelOf(String key) {
+        Channel channel = new Channel()
+        channel.delivery = channel.sink.observeOn(scheduler).subscribe({ Notification signal ->
+            deliver(signal)
+        } as Consumer<Notification>, { Throwable error ->
+            log.error("Delivery stopped for event [$key]", error)
+        } as Consumer<Throwable>)
+        return channel
+    }
+
+    /**
+     * Calls the subscribers of the event one after another, in the order they subscribed. They are read when the
+     * event is delivered, as the default event bus reads them, so one that subscribed while the event waited
+     * receives it and one that was cancelled does not. One that throws does not keep the event from the others.
+     */
+    private static void deliver(Notification signal) {
+        for (Subscription subscriber : signal.subscribers) {
+            try {
+                subscriber.buildTrigger(signal.event, signal.reply).proceed()
+            } catch (Throwable t) {
+                log.error("Error occurred triggering event listener for event [$signal.event.id]: ${t.message}", t)
             }
-            return super.cancel()
-        }
-
-        @Override
-        boolean isCancelled() {
-            return subscription.disposed
         }
     }
 
-    private static class RxEventSubscriberSubscription extends EventSubscriberSubscription {
+    private static class Channel {
+        final PublishSubject<Notification> sink = PublishSubject.create()
+        private final Queue<Notification> pending = new ConcurrentLinkedQueue<>()
+        private final AtomicInteger publishers = new AtomicInteger()
+        private volatile Thread emitter
+        Disposable delivery
 
-        final Disposable subscription
-
-        RxEventSubscriberSubscription(CharSequence eventId, Map<CharSequence, Collection<Subscription>> subscriptions, Subscriber subscriber, Subject subject, Scheduler scheduler) {
-            super(eventId, subscriptions, subscriber)
-            this.subscription = subject.observeOn(scheduler).subscribe({ event ->
-                EventTrigger trigger = buildTrigger(event as Event)
-                trigger.proceed()
-            } as Consumer, { Throwable t ->
-                log.error("Error occurred triggering event listener for event [$eventId]: ${t.message}", t)
-            } as Consumer<Throwable>)
-        }
-
-        @Override
-        Subscription cancel() {
-            if (!subscription.disposed) {
-                subscription.dispose()
+        /**
+         * Emits the signals of concurrent publishers one at a time, as the subject requires, without holding a
+         * lock while the subscribers are called: a publisher that arrives while another emits leaves its signal
+         * for that one. A subscriber called on the emitting thread that publishes again has that event delivered
+         * at once, before the event it is handling reaches the subscribers after it, as the synchronous bus does.
+         */
+        void emit(Notification signal) {
+            Thread current = Thread.currentThread()
+            if (emitter.is(current)) {
+                deliver(signal)
+                return
             }
-            return super.cancel()
+            pending.add(signal)
+            if (publishers.getAndIncrement() != 0) {
+                return
+            }
+            int handled = 1
+            try {
+                while (handled != 0) {
+                    emitter = current
+                    Notification next
+                    while ((next = pending.poll()) != null) {
+                        sink.onNext(next)
+                    }
+                    emitter = null
+                    handled = publishers.addAndGet(-handled)
+                }
+            }
+            catch (Throwable failure) {
+                // Leave the channel usable: the next publisher emits what is still pending
+                emitter = null
+                publishers.set(0)
+                throw failure
+            }
         }
+    }
 
-        @Override
-        boolean isCancelled() {
-            return subscription.disposed
+    private static class Notification extends EventWithReply {
+
+        final Collection<Subscription> subscribers
+
+        Notification(Event event, Closure reply, Collection<Subscription> subscribers) {
+            super(event, reply)
+            this.subscribers = subscribers
         }
     }
 }
