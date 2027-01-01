@@ -103,7 +103,7 @@ In a Spring application context, and so in a Grails application, the datastore w
 
 Each data source has a session factory, and so does each tenant in `DATABASE` multi-tenancy. Their metadata is built one after the other, and their session factories are built at the same time. A connection source added to a running datastore is built before the call that adds it returns.
 
-The builds run on the `bootstrapExecutor` bean of the application context when it has a bean of that name that is a `java.util.concurrent.Executor`, the executor Spring itself uses for beans it initializes in the background. Otherwise each session factory is built on a daemon thread of its own, named `hibernate-bootstrap-` followed by the name of the data source, which ends with the build.
+The builds run on the `bootstrapExecutor` bean of the application context when it has a bean of that name that is a `java.util.concurrent.Executor`, the executor Spring itself uses for beans it initializes in the background. Spring Boot registers its `applicationTaskExecutor` under that name when the application defines no `bootstrapExecutor` of its own, so in an application that has Spring Boot's task executor the builds run on it. Otherwise each session factory is built on a daemon thread of its own, named `hibernate-bootstrap-` followed by the name of the data source, which ends with the build.
 
 Keep the following in mind when enabling the setting:
 
@@ -111,6 +111,7 @@ Keep the following in mind when enabling the setting:
 * Standalone GORM, where a `HibernateDatastore` is created without an application context, has nothing that waits for the build: the constructor returns while the session factory is being built, and the first operation waits for it and throws the failure. Call `afterSingletonsInstantiated()` on the datastore to wait at a point of your choosing.
 * With `DISCRIMINATOR` multi-tenancy the datastore registers a listener with the session factory as it is created, and with `SCHEMA` multi-tenancy it creates the schema of each tenant on the database of the default session factory, so in both modes it waits for each build as it is created and the setting saves nothing.
 * A `hibernate.configClass` that overrides `buildSessionFactory()` without calling the inherited method builds the session factory its own way, and the setting has no effect on it.
+* Code that runs while the session factory is built, such as a Hibernate `Integrator` or `SessionFactoryObserver`, must use the session factory it is given. A call to the session factory of the datastore from the thread that is building it fails with an `IllegalStateException`, since it would wait for itself.
 
 
 TIP: The above table covers the common configuration options. For all configuration refer to properties of the link:../api/org/grails/orm/hibernate/connections/HibernateConnectionSourceSettings.html[HibernateConnectionSourceSettings] class.
