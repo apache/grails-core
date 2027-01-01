@@ -1484,9 +1484,17 @@ public class HibernateQuery extends Query implements QueryArgumentsAware {
                 return true;
             }
             PersistentEntity selected = criteria.getPersistentEntity();
-            PersistentProperty<?> property = projection instanceof Query.IdProjection ? selected.getIdentity() :
-                    projection instanceof Query.PropertyProjection named ?
-                            selected.getPropertyByName(named.getPropertyName()) : null;
+            PersistentProperty<?> property = null;
+            if (projection instanceof Query.IdProjection) {
+                property = selected.getIdentity();
+            }
+            else if (projection instanceof Query.PropertyProjection named) {
+                // a projection can name a property of an association, as 'club.id'
+                for (String name : named.getPropertyName().split("\\.")) {
+                    property = selected == null ? null : selected.getPropertyByName(name);
+                    selected = property instanceof Association<?> association ? association.getAssociatedEntity() : null;
+                }
+            }
             return property != null && property.getType() != String.class;
         }
         return false;

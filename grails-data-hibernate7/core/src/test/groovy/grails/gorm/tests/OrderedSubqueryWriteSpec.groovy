@@ -33,7 +33,8 @@ import spock.lang.Unroll
  */
 class OrderedSubqueryWriteSpec extends Specification {
 
-    @AutoCleanup @Shared HibernateDatastore datastore = new HibernateDatastore(OrderedWriteNode, OrderedWritePair)
+    @AutoCleanup @Shared HibernateDatastore datastore = new HibernateDatastore(OrderedWriteNode, OrderedWritePair,
+            OrderedWriteClub, OrderedWriteMember)
 
     private void seed() {
         ['A', 'M', 'Z'].each {
@@ -85,6 +86,52 @@ class OrderedSubqueryWriteSpec extends Specification {
 
     @Rollback
     @Unroll
+    void "a delete with a null that a query rejects keeps its statement: #shape"() {
+        given:
+        seed()
+
+        expect: 'the statement binds the null and compares the name with the criteria object'
+        nodes().build {
+            or {
+                comparison.rehydrate(delegate, owner, thisObject).call()
+                gt('name', nodes().build { projections { min('name') } })
+            }
+        }.deleteAll() == 0
+
+        where:
+        shape                    | comparison
+        'eq'                     | { eq('name', null) }
+        'gt'                     | { gt('name', null) }
+        'ge'                     | { ge('name', null) }
+        'lt'                     | { lt('name', null) }
+        'le'                     | { le('name', null) }
+        'between without a from' | { between('name', null, 'Z') }
+        'between without a to'   | { between('name', 'A', null) }
+        'a negated eq'           | { not { eq('name', null) } }
+        'inside a subquery'      | { inList('name', nodes().build { eq('name', null) }.property('name')) }
+    }
+
+    @Rollback
+    @Unroll
+    void "a projection of a property of an association is judged by the type of that property: #path"() {
+        given:
+        OrderedWriteClub club = new OrderedWriteClub(name: 'B').save()
+        new OrderedWriteMember(name: 'A', club: club).save()
+        new OrderedWriteMember(name: 'M', club: club).save(flush: true)
+        DetachedCriteria<OrderedWriteMember> other = new DetachedCriteria(OrderedWriteMember).build { eq('name', 'A') }.property(path)
+
+        expect:
+        new DetachedCriteria(OrderedWriteMember).build { gt('name', other) }.list()*.name == listed
+        new DetachedCriteria(OrderedWriteMember).build { gt('name', other) }.deleteAll() == listed.size()
+
+        where:
+        path        | listed
+        'club.name' | ['M']
+        'club.id'   | []
+    }
+
+    @Rollback
+    @Unroll
     void "a delete of instances with a composite identifier keeps its statement: #projection"() {
         given:
         seed()
@@ -106,6 +153,19 @@ class OrderedSubqueryWriteSpec extends Specification {
 class OrderedWriteNode {
 
     String name
+}
+
+@Entity
+class OrderedWriteClub {
+
+    String name
+}
+
+@Entity
+class OrderedWriteMember {
+
+    String name
+    OrderedWriteClub club
 }
 
 @Entity
