@@ -25,7 +25,6 @@ import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.query.Query;
 
 /**
@@ -43,22 +42,18 @@ class PropertyComparisonCriterionHandler implements InternalCriterionHandler<Que
         Expression<?> propertyPath = fromsByProvider.getFullyQualifiedExpression(c.getProperty());
         Expression<?> otherPropertyPath = fromsByProvider.getFullyQualifiedExpression(c.getOtherProperty());
 
-        // a comparison with a property of an enclosing query has always been left out; until #16884 it still is
-        if (propertyPath == null && fromsByProvider.isEnclosingRootAliasPath(c.getProperty()) ||
-                otherPropertyPath == null && fromsByProvider.isEnclosingRootAliasPath(c.getOtherProperty())) {
-            LOG.warn("The comparison {}({}, {}) in a query of [{}] is ignored and the condition is not applied: a property " +
-                    "of an enclosing query cannot be compared yet. See https://github.com/apache/grails-core/issues/16884",
+        // a comparison that cannot be resolved has always been left out, which can widen the query: keep that and say so
+        if (propertyPath == null || otherPropertyPath == null) {
+            String unresolved = propertyPath == null ? c.getProperty() : c.getOtherProperty();
+            LOG.warn("The comparison {}({}, {}) in a query of [{}] is ignored and the condition is not applied, so the query " +
+                    "is not restricted by it and an update or a delete can change more than intended: [{}] {}",
                     c.getClass().getSimpleName(), c.getProperty(), c.getOtherProperty(),
-                    context.getEntity().getJavaClass().getName());
+                    context.getEntity().getJavaClass().getName(), unresolved,
+                    fromsByProvider.isEnclosingRootAliasPath(unresolved) ?
+                            "is a property of an enclosing query, which cannot be compared yet. " +
+                                    "See https://github.com/apache/grails-core/issues/16884" :
+                            "is not a property that the query can resolve. Correct the name or the path, or remove the criterion");
             return null;
-        }
-        if (propertyPath == null) {
-            throw new ConfigurationException("Cannot use property comparison criteria on non-existent property [" + c.getProperty() + "] of class [" +
-                    context.getEntity().getJavaClass().getName() + "]");
-        }
-        if (otherPropertyPath == null) {
-            throw new ConfigurationException("Cannot use property comparison criteria on non-existent property [" + c.getOtherProperty() + "] of class [" +
-                    context.getEntity().getJavaClass().getName() + "]");
         }
 
         if (c instanceof Query.EqualsProperty) {

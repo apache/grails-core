@@ -18,10 +18,10 @@
  */
 package grails.gorm.tests
 
+import grails.gorm.DetachedCriteria
 import grails.gorm.tests.entities.Club
 import grails.gorm.tests.entities.Team
 import grails.gorm.transactions.Rollback
-import org.grails.datastore.mapping.core.exceptions.ConfigurationException
 import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
 import org.grails.orm.hibernate.HibernateDatastore
 import org.springframework.dao.InvalidDataAccessResourceUsageException
@@ -137,16 +137,45 @@ class SubqueryAliasSpec extends Specification {
     }
 
     @Rollback
-    void "a comparison with a property that no query declares is still refused"() {
+    void "a comparison with a property that no query declares is left out with a warning"() {
+        given:
+        Club c = new Club(name: "Manchester United").save()
+        new Team(name: "First Team", club: c).save(flush:true)
+        List found = null
+
         when:
-        Team.where {
-            exists(Club.where {
-                eqProperty('id', 'x.club')
-            }.property('name'))
-        }.list()
+        def output = stderrWhile {
+            found = Team.where {
+                exists(Club.where {
+                    eqProperty('id', 'x.club')
+                }.property('name'))
+            }.list()
+        }
 
         then:
-        thrown(ConfigurationException)
+        found*.name == ["First Team"]
+        output.contains(WARNING)
+        output.contains('[x.club] is not a property that the query can resolve')
+    }
+
+    @Rollback
+    void "a property compared by order with a subquery without a projection is compared as before, with a warning"() {
+        given:
+        Club c = new Club(name: "Manchester United").save()
+        new Team(name: "First Team", club: c).save(flush:true)
+        List below = null
+        List above = null
+
+        when:
+        def output = stderrWhile {
+            below = Team.createCriteria().list { lt('name', new DetachedCriteria(Club)) }
+            above = Team.createCriteria().list { gt('name', new DetachedCriteria(Club)) }
+        }
+
+        then: 'the name is compared with the text of the criteria object, which starts with a lower case letter'
+        below*.name == ["First Team"]
+        above == []
+        output.contains('has no projection')
     }
 
     private static String stderrWhile(Closure work) {

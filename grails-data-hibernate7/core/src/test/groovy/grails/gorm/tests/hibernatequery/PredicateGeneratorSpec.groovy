@@ -989,7 +989,7 @@ class PredicateGeneratorSpec extends HibernateGormDatastoreSpec {
         subCriteria.projections.isEmpty()
     }
 
-    def "property comparison and property name criteria throw ConfigurationException on non-existent property"() {
+    def "property name and subquery criteria throw ConfigurationException on non-existent property"() {
         when:
         predicateGenerator.getPredicates(query, root, [criterion], fromProvider, personEntity)
 
@@ -998,10 +998,19 @@ class PredicateGeneratorSpec extends HibernateGormDatastoreSpec {
 
         where:
         criterion << [
-            new Query.EqualsProperty("nonExistent", "lastName"),
-            new Query.EqualsProperty("firstName", "nonExistent"),
             new Query.IsNull("nonExistent"),
             new Query.EqualsAll("nonExistent", new DetachedCriteria(PredicateGeneratorSpecPerson))
+        ]
+    }
+
+    def "a property comparison with a non-existent property adds no predicate"() {
+        expect:
+        predicateGenerator.getPredicates(query, root, [criterion], fromProvider, personEntity).length == 0
+
+        where:
+        criterion << [
+            new Query.EqualsProperty("nonExistent", "lastName"),
+            new Query.EqualsProperty("firstName", "nonExistent")
         ]
     }
 

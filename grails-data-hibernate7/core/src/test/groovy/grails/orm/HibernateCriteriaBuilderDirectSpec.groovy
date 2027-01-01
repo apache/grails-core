@@ -447,7 +447,7 @@ class HibernateCriteriaBuilderDirectSpec extends HibernateGormDatastoreSpec {
         byCategory == ["C", "D"]
     }
 
-    void "test invalid property paths in property comparison, unary property name, and subquery criteria throw ConfigurationException"() {
+    void "test invalid property paths in unary property name and subquery criteria throw ConfigurationException"() {
         when:
         c.list(criteriaClosure)
 
@@ -457,10 +457,20 @@ class HibernateCriteriaBuilderDirectSpec extends HibernateGormDatastoreSpec {
 
         where:
         expectedProperty     | criteriaClosure
-        "nonExistentLeft"    | { eqProperty("nonExistentLeft", "name") }
-        "nonExistentRight"   | { eqProperty("name", "nonExistentRight") }
         "nonExistentUnary"   | { isNull("nonExistentUnary") }
         "nonExistentSubquery"| { eqAll("nonExistentSubquery", new DetachedCriteria(CriteriaTestEntity).build { projections { property("amount") } }) }
+    }
+
+    void "test a property comparison with an invalid path is left out of the query"() {
+        expect:
+        c.list(criteriaClosure)*.name.sort() == c.list { }*.name.sort()
+
+        where:
+        criteriaClosure << [
+            { eqProperty("nonExistentLeft", "name") },
+            { eqProperty("name", "nonExistentRight") },
+            { not { eqProperty("name", "nonExistentRight") } }
+        ]
     }
 
     void "test eq with ignoreCase param matches the whole value in any case"() {

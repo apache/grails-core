@@ -5871,18 +5871,17 @@ Several criteria in one subquery of `updateAll` or `deleteAll` are now joined wi
 
 A `like`, `ilike` or `rlike` on the result of `length`, `second`, `hour`, `minute`, `day`, `month` or `year`, such as `year(created) ==~ '201%'`, throws a message that says the function returns a number, on Hibernate 7 and in `updateAll` and `deleteAll`. A read on Hibernate 5 is not changed. Compare the result with a number, as in `year(created) >= 2010`, or call `lower`, `upper` or `trim` on a text property to match a pattern.
 
-==== A Comparison with a Property That Cannot Be Resolved Is Refused
+==== A Comparison with a Property That Cannot Be Resolved Is Logged
 
-With Hibernate 7, a comparison of two properties, such as `eqProperty('name', 'nickname')`, `neProperty`, `gtProperty` or `name == nickname` in a where query, was dropped from the query without a message when either property could not be resolved, as a misspelled property or a path through an association the entity does not have, so the criterion restricted nothing and the query returned more rows than the criteria asked for, in a subquery and at the top level. As of Grails 8.0.3 it throws a `ConfigurationException` that names the property and the class: `Cannot use property comparison criteria on non-existent property [nickname] of class [com.example.Item]`. A comparison with a value was refused with its own message before.
+With Hibernate 7, a comparison of two properties, such as `eqProperty('name', 'nickname')`, `neProperty`, `gtProperty` or `name == nickname` in a where query, is left out of the query when either property cannot be resolved, as a misspelled property or a path through an association the entity does not have. The criterion then restricts nothing: the query returns more rows than it names, and an `updateAll` or `deleteAll` can change more than intended. A comparison inside a subquery with a property of the enclosing query through its root alias, as `exists(Club.where { id == t.club }.property('name'))` with `def t = Team`, is left out the same way (issue https://github.com/apache/grails-core/issues/16884[#16884]).
 
-* Search the subqueries of `where` queries and detached criteria for property names and association paths, and correct the ones the exception names: fix the spelling, or name the alias or association that holds the property.
-* A criterion that was dropped and is not needed is removed from the query.
-* No setting keeps the earlier result: a criterion that restricted nothing contradicts the call.
+Results are the same as up to 8.0.2. From 8.0.3 a warning on the `org.grails.orm.hibernate.query.PropertyComparisonCriterionHandler` logger names the comparison, the class and the property that was not resolved.
 
-One form is still left out, as it was up to 8.0.2: a comparison inside a subquery with a property of the enclosing query through its root alias, as `exists(Club.where { id == t.club }.property('name'))` with `def t = Team`. The condition is not applied, so the subquery is not restricted to the club of the team, and a warning is now logged that names the comparison and the class (issue https://github.com/apache/grails-core/issues/16884[#16884]). Restrict the subquery with a value or query through the association instead.
+* Check the log for the warning and correct the name: fix the spelling, or name the alias or association that holds the property.
+* Remove a criterion that is not needed. Fixing one changes the rows that the query returns or writes.
 
 ==== Where Queries on Hibernate 7: Subqueries, null and Empty Lists
 
 * A `null` in an `in` list no longer throws a `ConfigurationException`. It matches no row, and a negated list that holds a `null` matches no row either, as on Hibernate 5. An empty list matches no row.
-* A property can be compared with a scalar subquery by `>`, `>=`, `<` and `<=`, and a subquery keeps the projection it has. Comparing with a subquery that has no projection no longer adds one to it.
+* A property can be compared by `>`, `>=`, `<` and `<=` with a subquery that has a projection, which must select one value, and a subquery keeps the projection it has. Without a projection the property is compared with the criteria object and not with its results, as up to 8.0.2, and a warning is now logged. Comparing with a subquery that has no projection no longer adds one to it.
 * An association compared by `eq` or `ne` with a subquery of the associated class, its subclass or its superclass, without a projection, as `eq('parent', new DetachedCriteria(Node).build { eq('name', 'B') })`, is still compared with the instances. `updateAll` and `deleteAll` now run it too where the comparison is a criterion of their own query, also inside `and`, `or` and `not`; up to 8.0.2 they threw. Where the only such comparison is inside a subquery or an association block, they still throw.

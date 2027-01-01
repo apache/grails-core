@@ -31,6 +31,8 @@ import jakarta.persistence.criteria.Subquery;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 import org.hibernate.query.criteria.JpaSubQuery;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.model.PersistentProperty;
@@ -43,6 +45,8 @@ import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersi
  * Converts the comparison of a property with a value, a list or a subquery.
  */
 class PropertyCriterionHandler implements InternalCriterionHandler<Query.PropertyCriterion> {
+
+    private static final Logger LOG = LoggerFactory.getLogger(PropertyCriterionHandler.class);
 
     @Override
     @SuppressWarnings("unchecked")
@@ -69,7 +73,7 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
         } else if (pc instanceof Query.Like) {
             return criteriaBuilder.like((Expression<String>) propertyPath, (String) context.convertValue(propertyName, pc.getValue(), propertyPath));
         } else if (pc instanceof Query.GreaterThan) {
-            if (pc.getValue() instanceof QueryableCriteria<?> qc) {
+            if (pc.getValue() instanceof QueryableCriteria<?> qc && isProjected(pc, qc)) {
                 return criteriaBuilder.greaterThan((Expression<? extends Comparable>) propertyPath,
                         (Expression) buildSubquery(context, propertyPath, qc, propertyName));
             }
@@ -78,7 +82,7 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
                 criteriaBuilder.greaterThan((Expression<? extends Comparable>) propertyPath, (Comparable) comparable) :
                 criteriaBuilder.greaterThan((Expression<? extends Comparable>) propertyPath, (Expression) context.asExpression(value, propertyPath));
         } else if (pc instanceof Query.GreaterThanEquals) {
-            if (pc.getValue() instanceof QueryableCriteria<?> qc) {
+            if (pc.getValue() instanceof QueryableCriteria<?> qc && isProjected(pc, qc)) {
                 return criteriaBuilder.greaterThanOrEqualTo((Expression<? extends Comparable>) propertyPath,
                         (Expression) buildSubquery(context, propertyPath, qc, propertyName));
             }
@@ -87,7 +91,7 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
                 criteriaBuilder.greaterThanOrEqualTo((Expression<? extends Comparable>) propertyPath, (Comparable) comparable) :
                 criteriaBuilder.greaterThanOrEqualTo((Expression<? extends Comparable>) propertyPath, (Expression) context.asExpression(value, propertyPath));
         } else if (pc instanceof Query.LessThan) {
-            if (pc.getValue() instanceof QueryableCriteria<?> qc) {
+            if (pc.getValue() instanceof QueryableCriteria<?> qc && isProjected(pc, qc)) {
                 return criteriaBuilder.lessThan((Expression<? extends Comparable>) propertyPath,
                         (Expression) buildSubquery(context, propertyPath, qc, propertyName));
             }
@@ -96,7 +100,7 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
                 criteriaBuilder.lessThan((Expression<? extends Comparable>) propertyPath, (Comparable) comparable) :
                 criteriaBuilder.lessThan((Expression<? extends Comparable>) propertyPath, (Expression) context.asExpression(value, propertyPath));
         } else if (pc instanceof Query.LessThanEquals) {
-            if (pc.getValue() instanceof QueryableCriteria<?> qc) {
+            if (pc.getValue() instanceof QueryableCriteria<?> qc && isProjected(pc, qc)) {
                 return criteriaBuilder.lessThanOrEqualTo((Expression<? extends Comparable>) propertyPath,
                         (Expression) buildSubquery(context, propertyPath, qc, propertyName));
             }
@@ -123,6 +127,20 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
         }
 
         throw new UnsupportedOperationException("Unsupported criterion: " + pc.getClass().getName());
+    }
+
+    /**
+     * Whether a subquery that a property is compared with by order says what it selects. One without a projection has
+     * always been compared as the criteria object itself, not as its results, which is kept and logged.
+     */
+    private static boolean isProjected(Query.PropertyCriterion pc, QueryableCriteria<?> criteria) {
+        if (!criteria.getProjections().isEmpty()) {
+            return true;
+        }
+        LOG.warn("The subquery that [{}] is compared with in {} has no projection, so the property is compared with the " +
+                "criteria object and not with its results. Add a projection that selects one value, such as max",
+                pc.getProperty(), pc.getClass().getSimpleName());
+        return false;
     }
 
     private static Predicate handleEquals(CriterionContext context, Query.PropertyCriterion pc, Expression<?> propertyPath) {
