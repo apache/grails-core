@@ -28,6 +28,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import groovy.lang.GroovyClassLoader;
+import org.codehaus.groovy.control.CompilationUnit;
+import org.codehaus.groovy.control.CompilerConfiguration;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -39,7 +41,7 @@ import org.springframework.context.support.GenericApplicationContext;
 
 import grails.plugins.GrailsPlugin;
 import grails.plugins.exceptions.PluginException;
-import org.apache.grails.core.plugins.PluginUtils;
+import grails.util.BuildSettings;
 import org.grails.commons.test.AbstractGrailsMockTests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -58,6 +60,7 @@ public class DefaultGrailsPluginTests extends AbstractGrailsMockTests {
     @TempDir
     Path temp;
 
+    private URLClassLoader versionedLoader;
     private Class<?> versioned;
     private Class<?> versioned2;
     private Class<?> unversioned;
@@ -66,9 +69,10 @@ public class DefaultGrailsPluginTests extends AbstractGrailsMockTests {
 
     @Override
     protected void onSetUp() {
-        GroovyClassLoader versionedLoader = versionedLoader("MyGrailsPlugin", "my", "1.1",
-                "CamelCasedGrailsPlugin", "camelCased", "2.1");
-        versioned = versionedLoader.parseClass("@grails.plugins.metadata.GrailsPluginDescriptor(watchedResources = " +
+        Path myDir = temp.resolve("my");
+        Path camelCasedDir = temp.resolve("camelCased");
+        compileVersioned(getClass().getClassLoader(), myDir, "1.1", "MyGrailsPlugin.groovy",
+                "@grails.plugins.metadata.GrailsPluginDescriptor(watchedResources = " +
                 "['file:./grails-app/taglib/**/*TagLib.groovy', './grails-app/controller/**/*.groovy', 'file:/absolutePath/**/*.gsp'])\n" +
                 "class MyGrailsPlugin extends grails.plugins.Plugin {\n" +
                 "org.springframework.beans.factory.BeanRegistrar beanRegistrar() { " +
@@ -82,8 +86,17 @@ public class DefaultGrailsPluginTests extends AbstractGrailsMockTests {
                 "assert event != null" +
                 "}\n" +
                 "}");
-        camelCased = versionedLoader.parseClass("@grails.plugins.metadata.GrailsPluginDescriptor\n" +
+        compileVersioned(getClass().getClassLoader(), camelCasedDir, "2.1", "CamelCasedGrailsPlugin.groovy",
+                "@grails.plugins.metadata.GrailsPluginDescriptor\n" +
                 "class CamelCasedGrailsPlugin extends grails.plugins.Plugin {}");
+        versionedLoader = loaderOver(myDir, camelCasedDir);
+        try {
+            versioned = versionedLoader.loadClass("MyGrailsPlugin");
+            camelCased = versionedLoader.loadClass("CamelCasedGrailsPlugin");
+        }
+        catch (ClassNotFoundException e) {
+            throw new IllegalStateException(e);
+        }
         versioned2 = gcl.parseClass("@grails.plugins.metadata.GrailsPluginDescriptor\n" +
                 "class MyTwoGrailsPlugin extends grails.plugins.Plugin {\n" +
                 "org.springframework.beans.factory.BeanRegistrar beanRegistrar() { " +
@@ -98,36 +111,60 @@ public class DefaultGrailsPluginTests extends AbstractGrailsMockTests {
                 "class ObservingGrailsPlugin extends grails.plugins.Plugin {}");
     }
 
-    /**
-     * A class loader whose class path holds a descriptor recording the version of each given plugin, as a
-     * plugin jar does, so that a plugin class it compiles takes its version from it.
-     *
-     * @param classNameNameVersion triples of plugin class name, plugin name and version
-     */
-    private GroovyClassLoader versionedLoader(String... classNameNameVersion) {
-        StringBuilder imports = new StringBuilder();
-        try {
-            for (int i = 0; i < classNameNameVersion.length; i += 3) {
-                String className = classNameNameVersion[i];
-                String name = classNameNameVersion[i + 1];
-                imports.append(name).append('\n');
-                Path descriptor = temp.resolve(PluginUtils.getPluginDescriptorPath(name));
-                Files.createDirectories(descriptor.getParent());
-                Files.writeString(descriptor, "{\"schemaVersion\":1,\"name\":\"" + name + "\",\"class\":\"" + className +
-                        "\",\"version\":\"" + classNameNameVersion[i + 2] + "\"}\n");
+    @Override
+    protected void onTearDown() {
+        if (versionedLoader != null) {
+            try {
+                versionedLoader.close();
             }
-            Path importsFile = temp.resolve(PluginUtils.PLUGINS_IMPORTS_PATH);
-            Files.createDirectories(importsFile.getParent());
-            Files.writeString(importsFile, imports);
-            URLClassLoader parent = new URLClassLoader(new URL[]{temp.toUri().toURL()}, getClass().getClassLoader());
-            return new GroovyClassLoader(parent);
+            catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            finally {
+                versionedLoader = null;
+            }
         }
-        catch (MalformedURLException e) {
-            throw new IllegalStateException(e);
+    }
+
+    /**
+     * Compiles a plugin class into {@code root} with {@link BuildSettings#PLUGIN_VERSION} set to
+     * {@code version}, so the compiler writes the plugin's full descriptor beside the compiled class.
+     */
+    private static synchronized void compileVersioned(ClassLoader parent, Path root, String version, String fileName, String source) {
+        String previous = System.getProperty(BuildSettings.PLUGIN_VERSION);
+        System.setProperty(BuildSettings.PLUGIN_VERSION, version);
+        try (GroovyClassLoader compileLoader = new GroovyClassLoader(parent)) {
+            Files.createDirectories(root);
+            CompilerConfiguration configuration = new CompilerConfiguration();
+            configuration.setTargetDirectory(root.toFile());
+            CompilationUnit unit = new CompilationUnit(configuration, null, compileLoader);
+            unit.addSource(fileName, source);
+            unit.compile();
         }
         catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+        finally {
+            if (previous == null) {
+                System.clearProperty(BuildSettings.PLUGIN_VERSION);
+            }
+            else {
+                System.setProperty(BuildSettings.PLUGIN_VERSION, previous);
+            }
+        }
+    }
+
+    private URLClassLoader loaderOver(Path... roots) {
+        URL[] urls = new URL[roots.length];
+        try {
+            for (int i = 0; i < roots.length; i++) {
+                urls[i] = roots[i].toUri().toURL();
+            }
+        }
+        catch (MalformedURLException e) {
+            throw new IllegalStateException(e);
+        }
+        return new URLClassLoader(urls, getClass().getClassLoader());
     }
 
     @Test
