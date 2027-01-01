@@ -1290,9 +1290,13 @@ The traits still do not load the controllers, URL mappings or i18n plugins thems
 generator a spec declares itself, in `doWithSpring`, `beanRegistrar()` or a `@Bean` method a nested `@Configuration`
 class declares or inherits, from a superclass or an interface, under its name or with its name as an alias, is now kept,
 where the traits replaced it with their own; one of a class that configuration class imports is replaced, as in Grails 8.
-In every unit test, web or not, the bean of a `@Bean` method such a class inherits also replaces the stand-in the test's
-context registers under its name, such as the `StaticMessageSource` named `messageSource`, as the bean of one it declares
-does, where Grails 8 replaced it with the stand-in. A locale resolver the test's context has is kept,
+In every unit test, web or not, the harness stand-ins registered by the test's context (such as the
+`StaticMessageSource` named `messageSource`) are now registered only when the bean name is unused in the local
+application context (no existing bean definition, alias, or registered singleton), so any bean registered under
+that name — from a declared or inherited `@Bean` method, a nested or scanned `@Component`, an `@Import`, an
+`ImportBeanDefinitionRegistrar`, or a `BeanRegistrar` — takes precedence over the stand-in, where Grails 8
+replaced it with the stand-in (and unit tests can also start with `spring.main.allow-bean-definition-overriding`
+set to `false`). A locale resolver the test's context has is kept,
 whatever declares it, where the traits replaced it with a session resolver. The URL mappings holder and link
 generator of the URL mappings plugin, which a spec that includes the `controllers` or `urlMappings` plugin loads, are
 still replaced, as in Grails 8, so that links follow the application's `UrlMappings` and absolute links start with
@@ -1909,3 +1913,51 @@ The `org.apache.grails:grails-wrapper` jar is the Grails wrapper, the executable
 ===== Required Actions
 
 None for a project that runs the wrapper through `grailsw`, `grailsw.bat` or `java -jar grails-wrapper.jar`. A build or tool that calls the classes of the wrapper jar runs the wrapper instead.
+
+==== Unit Tests With `@Import` Cannot Declare `@Bean` Methods
+
+Unit tests implementing `GrailsUnitTest` (and the testing traits that extend it, such as `ServiceUnitTest`, `ControllerUnitTest` and `DataTest`) now honor Spring's `@Import` annotation on the test class, its superclasses, its implemented traits and interfaces, and annotations meta-annotated with `@Import` (see xref:testing#unitTestingCommonFunctionality[Common Functionality]).
+
+Because Spring reads an importing test class as a configuration source, a unit test with `@Import` can no longer declare `@Bean` methods on the test class itself, on any superclass it extends, or on any interface or trait it implements. In Grails 8 and Grails 9.0.0-M1, `@Import` on a unit test was ignored and such a test started without error; it now fails at context startup with `IllegalStateException: A test that has @Import cannot declare @Bean methods`. Tests without `@Import` are unaffected.
+
+===== Required Actions
+
+* Search unit tests for `@Import` (or annotations meta-annotated with `@Import`) on test classes, base test classes and testing traits that also declare `@Bean` methods.
+* Move those `@Bean` methods into a static nested `@Configuration` class or into the test's `beans` block, or remove the `@Import` annotation if it is unused:
++
+[source,groovy]
+----
+// Before
+@Import(ExtraConfiguration)
+class ExampleSpec extends Specification implements GrailsUnitTest {
+
+    @Bean
+    String localBean() {
+        'local'
+    }
+}
+
+// After (static nested @Configuration class)
+@Import(ExtraConfiguration)
+class ExampleSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class LocalConfiguration {
+
+        @Bean
+        String localBean() {
+            'local'
+        }
+    }
+}
+
+// Or using the beans block
+@Import(ExtraConfiguration)
+class ExampleSpec extends Specification implements GrailsUnitTest {
+
+    def beans = {
+        bean('localBean', String) { 'local' }
+    }
+}
+----
+

@@ -51,6 +51,16 @@ The block is compiled into a static nested configuration class, `BeansConfigurat
 
 A bean body cannot use the test's own fields or methods: the beans are created before any instance of the test exists. Declare what a bean depends on as a closure parameter instead, as `reportCache` does above. For the same reason the block cannot be `@Shared`, and would gain nothing from it: the beans are created once for the test class.
 
+A service that declares its collaborators as properties, as Grails services do, takes them the way the application gives them, by name, when it is declared with `.autowireByName()`. This is what a `doWithSpring` block's `patientService(PatientService) { patientPermissionService = ref('patientPermissionService') }` becomes, however many references it sets:
+
+[source,groovy]
+----
+def beans = {
+    bean(PatientPermissionService)
+    bean(PatientService).autowireByName()
+}
+----
+
 A bean the block declares replaces a bean of the same name that would give way to an application's: the context's own stand-ins for framework beans, such as `messageSource`, and framework beans declared `@ConditionalOnMissingBean`. It does not replace a framework configuration's unconditional bean, such as `codecLookup`, or a bean an included plugin registers (see <<Spring configuration from plugins>> below), even under the name of one of those stand-ins: the `core` plugin, which is included by default, registers `proxyHandler`. Those win, as they win over an application's `@Bean`. To replace one of them, use `beanRegistrar`, which is applied last.
 
 ==== beanRegistrar
@@ -77,7 +87,7 @@ The registrar is applied at the point an application's is at boot: after the dep
 
 ==== Configuration classes
 
-A test's static nested classes annotated `@Configuration` are registered in its context, as are those of any test it extends — the convention Spring's own test support follows. They are registered ahead of the framework's auto-configurations, as an application's own configuration is, so an auto-configuration guarded by `@ConditionalOnMissingBean` backs off from the beans they declare. The class a `beans` block compiles to is one of them. A `@Bean` method a configuration class inherits, from a superclass or as a default method of an interface, declares its bean as one the class declares itself does, so that bean too replaces a stand-in of the same name, such as `messageSource`.
+A test's static nested classes annotated `@Configuration` are registered in its context, as are those of any test it extends — the convention Spring's own test support follows. They are registered ahead of the framework's auto-configurations, as an application's own configuration is, so an auto-configuration guarded by `@ConditionalOnMissingBean` backs off from the beans they declare. The class a `beans` block compiles to is one of them. Harness stand-ins such as `messageSource` are registered only when the bean name is unused in the local application context (no existing bean definition, alias, or registered singleton), so any bean registered under that name — including a `@Bean` method inherited from a superclass or interface, a nested `@Component`, a `@ComponentScan` component, or a class the configuration imports — takes precedence over the stand-in.
 
 [source,groovy]
 ----
@@ -97,7 +107,7 @@ class ReportServiceSpec extends Specification implements ServiceUnitTest<ReportS
 }
 ----
 
-To register classes other than the nested ones, override `getConfigurationClasses` and return them; the nested classes, the one a `beans` block compiles to included, are then not registered unless the returned set includes them.
+To register classes other than the nested ones, override `getConfigurationClasses` and return them; the nested classes, the one a `beans` block compiles to included, are then not registered unless the returned set includes them (unless the test also uses `@Import` and is annotated with `@Component` or a stereotype such as `@Configuration`, in which case Spring discovers nested configuration classes directly — see <<Importing shared configuration>>).
 
 [source,groovy]
 ----
@@ -106,9 +116,57 @@ Set<Class<?>> getConfigurationClasses() {
 }
 ----
 
+==== Importing shared configuration
+
+Beans that several tests need belong in a configuration class of their own, which each test imports with Spring's `@Import`, as Spring Boot's test support allows. A trait can carry the annotation, so a test takes the beans by implementing it, beside the Grails testing traits:
+
+[source,groovy]
+----
+import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Import
+
+import grails.compiler.beans.GrailsBeans
+
+@GrailsBeans
+@Configuration
+class ReportingBeans {
+    def beans = {
+        bean(SomeHelper)
+        bean('reportCache', ReportCache) { SomeHelper someHelper ->
+        }
+    }
+}
+
+@Import(ReportingBeans)
+trait ReportingTest {
+}
+
+class ReportServiceSpec extends Specification implements ServiceUnitTest<ReportService>, ReportingTest {
+}
+----
+
+`@Import` on a unit test follows Spring's rules for a `@Configuration` class, except that an importing test class (and any class it extends or interface it implements) cannot declare `@Bean` methods — declare them in a nested `@Configuration` class or the `beans` block instead, as Spring Boot's test support requires. `@Import` is honored on the test class, on any class it extends and on any trait either implements (a trait it extends included), and inside an annotation of your own that is annotated with it. The imported class may be a configuration class, an `ImportSelector`, a `BeanRegistrar` or an `ImportBeanDefinitionRegistrar`, which work as they do when a `@Configuration` class imports them. An imported configuration class (or a callback imported both by a class and by one of its traits) is applied once; as in Spring, the same `ImportSelector`, `BeanRegistrar` or `ImportBeanDefinitionRegistrar` imported independently on both a base test class and its subclass runs for each declaring class. Because Spring passes the test class's metadata (or, for ordinary imports declared on a base test class, that base class's metadata) rather than a trait's, annotations whose attributes an imported selector, registrar or `ImportAware` configuration inspects (such as `@EnableAsync`) belong on the test class or base test class rather than on a trait, just as Spring requires them on a `@Configuration` class rather than on an interface it implements.
+
+Ordinary imported configurations are read before the test's own configuration classes (even when a nested configuration class carries `@Order`), so a `@Bean` method of a nested configuration class or the `beans` block wins a name it shares with an imported configuration's `@Bean` method. A `@Configuration` class registered dynamically by an imported `ImportBeanDefinitionRegistrar` or `BeanRegistrar` is discovered by Spring in a subsequent configuration-processing round (after the initial round's configuration classes, as in Spring), and can be overridden with `doWithSpring` or `beanRegistrar` if needed. A `ROLE_APPLICATION` bean definition registered directly by an imported `ImportBeanDefinitionRegistrar` or `BeanRegistrar` follows Spring's override rules and is not replaced by a `@Bean` method of the same name (whereas a `ROLE_SUPPORT` or `ROLE_INFRASTRUCTURE` definition can be replaced) — override it with `doWithSpring` or `beanRegistrar` if needed. Among ordinary imported configurations, Spring's configuration-class order applies: a trait's own `@Import` wins over that of a trait it extends, a class's own over those of its traits, and a base test's `@Import` is read after the subclass's (winning a shared bean name, as in Spring for a `@Configuration` class and its superclass). Like the test's own configuration classes, ordinary imported configurations, `ImportSelector`s, `BeanRegistrar`s and `ImportBeanDefinitionRegistrar`s are registered ahead of the framework's auto-configurations. Harness stand-ins such as `messageSource` are registered only when the bean name is unused in the local application context (no existing bean definition, alias, or registered singleton), so any bean registered under that name — whether via `@Bean`, `@ComponentScan`, a nested `@Component`, an `ImportSelector`, a `DeferredImportSelector`, an `ImportBeanDefinitionRegistrar`, or a `BeanRegistrar` — takes precedence over the stand-in. Ordinary `@Configuration` classes returned by a `DeferredImportSelector` still load last, after the auto-configurations, as in Spring (while an `ImportBeanDefinitionRegistrar` or `BeanRegistrar` returned by a `DeferredImportSelector` is attached by Spring to the importing configuration).
+
+Overriding `getConfigurationClasses` does not change what a test imports: for an ordinary test class it replaces only the nested classes. To register a class in addition to the nested ones, import it rather than override the method.
+
+Because Spring parses an importing test class itself as a configuration source (as in Spring Boot), two limits apply when a test carries `@Import`:
+
+* *Spring configuration annotations on the test class.* Spring processes `@ComponentScan`, `@PropertySource`, and `@ImportResource` declared on any importing test class, just as on a `@Configuration` class. In addition, annotating an importing test class with `@Component` (or a stereotype meta-annotated with it, such as `@Configuration`) lets Spring discover the test's nested `@Configuration` and `@Component` classes directly — even when `getConfigurationClasses` excludes them. Leave `@Component` and `@Configuration` off an importing test class if you rely on `getConfigurationClasses` to control which nested classes are registered.
+* *Compiled `.class` resources required.* Spring reads an importing test class's metadata (including its non-JDK superclasses and implemented interfaces/traits) from compiled `.class` resources on the application context's classpath; dynamically compiled in-memory test classes or interfaces without `.class` resources on the classpath (such as classes parsed with `GroovyClassLoader.parseClass`) are not supported and fail at startup with `IllegalStateException`.
+
 ==== Using more than one
 
-A test may use more than one of these. For a name declared by more than one, the one applied last wins: `beanRegistrar`, then `doWithSpring`, then the `beans` block, then a hand-written nested configuration class.
+A test may use more than one of these. They are applied in this order, and for a name declared by more than one, the one applied last wins:
+
+. a class the test imports (except ordinary `@Configuration` classes returned by a `DeferredImportSelector`, which load last after auto-configurations — whereas an `ImportBeanDefinitionRegistrar` or `BeanRegistrar` it returns is attached to the importing configuration — or a `@Configuration` class registered dynamically by an imported registrar, which Spring discovers in a subsequent round, as in Spring)
+. a hand-written nested configuration class
+. the `beans` block
+. `doWithSpring`
+. `beanRegistrar`
+
+So `beanRegistrar` wins over all the others, and an ordinary imported `@Bean` configuration gives way to all of them (a `ROLE_APPLICATION` bean definition registered directly by an imported `ImportBeanDefinitionRegistrar` or `BeanRegistrar` follows Spring's override rules over `@Bean` methods and is overridden by `doWithSpring` or `beanRegistrar`, whereas a `ROLE_SUPPORT` or `ROLE_INFRASTRUCTURE` definition can be replaced by a `@Bean` method). For configuration classes with equal order, including the default order, a subclass's nested class comes after its base's `beans` block and wins a shared bean name. An explicit `@Order` can change that sequence.
 
 A condition on one of the test's beans, such as `.conditionalOnMissingBean()` in the block or `@ConditionalOnMissingBean` on a nested class's method, is evaluated while the test's configuration is read. It sees what an application's configuration would see at that point: the `doWithSpring` and `beanRegistrar` beans of included plugins, which are registered first, and those of the test's configuration classes read before it. It does not see the beans `doWithSpring` or `beanRegistrar` register, which come afterwards, as an application's own `doWithSpring` and `beanRegistrar` do.
 
@@ -124,6 +182,43 @@ Closure doWithSpring() {{ ->
 ----
 
 NOTE: The syntax available in this closure is the same syntax that may be used in `grails-app/conf/spring/resources.groovy` for defining bean definitions.
+
+===== Moving from doWithSpring
+
+Most `doWithSpring` declarations have a direct counterpart in a `beans` block:
+
+[cols="1,1"]
+|===
+|`doWithSpring` |`beans` block
+
+|`fooService(FooService)`
+|`bean(FooService)`
+
+|`reports(ReportService)`, a name that is not the type's
+|`bean('reports', ReportService)`
+
+|`ledger(Ledger, 'accounts', 12)`, constructor arguments
+|`bean('ledger') { new Ledger('accounts', 12) }`, the type taken from the construction
+
+|`office(Office) { clerk = ref('clerk') }`
+|`bean('office', Office) { @Qualifier('clerk') Clerk clerk -> new Office(clerk: clerk) }`, or `bean(Office).autowireByName()`, which fills `clerk` by name
+
+|`roleHierarchy(RoleHierarchyImpl) { bean -> bean.factoryMethod = 'fromHierarchy'; bean.constructorArgs = ['ROLE_ADMIN > ROLE_USER'] }`
+|`bean(RoleHierarchy) { RoleHierarchyImpl.fromHierarchy('ROLE_ADMIN > ROLE_USER') }`
+
+|`fileStorage(InstanceFactoryBean, [:] as FileStorage, FileStorage)`
+|`bean('fileStorage', FileStorage) { [:] as FileStorage }`
+|===
+
+A bean another bean needs is a typed closure parameter, as `clerk` is above: the parameter's type finds the bean (omit `@Qualifier` when only one bean of that type exists; keep `@Qualifier('clerk')` to select by bean name when multiple `Clerk` beans or a `@Primary` bean exist), as for any `@Bean` method parameter.
+
+Unlike one an `InstanceFactoryBean` supplies, a stub returned by a bean body is a bean like any other: Spring post-processes it, so its `@Autowired` fields are injected.
+
+A test that replaced a bean's `environment` with a `MockEnvironment` sets the values in `doWithConfig` instead (see <<Manipulating Configuration>>), which reaches the Spring `Environment` the bean is given.
+
+A bean builder definition pasted into a test's `beans` block unchanged fails compilation, with a message showing the `beans` DSL declaration to write in its place, rather than registering nothing. This check is best-effort and recognises a definition by its shape: an unqualified call whose first argument is a class, or whose closure calls `ref(...)`. To avoid rejecting unrelated `beans` closures, calls whose name matches a method of compatible arity, a declared `Closure` field or property, or a matching Groovy extension method on the test class hierarchy are left alone; a pasted bean builder definition that shares a name with such a helper on the test (even when the helper's parameter types differ, such as `Report report(int id)` alongside `report(Report)`) is therefore not flagged and registers nothing unless rewritten as `bean(...)`. A `beans` property that is not the DSL at all is left alone; if it still holds calls of that shape, rename it.
+
+A bean body cannot use the test's own fields or methods, as the `beans` section above describes: pass what a stub needs through a closure parameter, or build it in the body.
 
 ==== resources.groovy
 

@@ -22,6 +22,7 @@ import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Import
 import org.springframework.core.env.Environment
 import org.springframework.web.servlet.i18n.FixedLocaleResolver
 import org.springframework.web.servlet.i18n.SessionLocaleResolver
@@ -237,5 +238,27 @@ abstract class SharedStaticLinkGeneratorBeans {
     @Bean
     static LinkGenerator grailsLinkGenerator() {
         new DefaultLinkGenerator('https://static.example')
+    }
+}
+
+@Configuration
+class ImportedLinkGeneratorConfiguration {
+
+    @Bean
+    LinkGenerator grailsLinkGenerator() {
+        new DefaultLinkGenerator('https://imported.example')
+    }
+}
+
+@Import(ImportedLinkGeneratorConfiguration)
+class WebUnitTestImportedLinkGeneratorSpec extends Specification implements ControllerUnitTest<HarnessBeansController> {
+
+    Set<String> getIncludePlugins() {
+        ['controllers'] as Set<String>
+    }
+
+    void 'a link generator from an imported configuration is kept'() {
+        expect:
+        controller.createLink(controller: 'book', action: 'show', id: 1, absolute: true) == 'https://imported.example/book/show/1'
     }
 }

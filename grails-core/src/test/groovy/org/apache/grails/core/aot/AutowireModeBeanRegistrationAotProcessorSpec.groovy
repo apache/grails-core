@@ -22,7 +22,14 @@ import org.springframework.beans.factory.support.AbstractBeanDefinition
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
 import org.springframework.beans.factory.support.RegisteredBean
 import org.springframework.beans.factory.support.RootBeanDefinition
+import org.springframework.context.annotation.AnnotationConfigApplicationContext
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Import
 import spock.lang.Specification
+
+import org.grails.compiler.beans.AutowireByName
+import org.grails.compiler.beans.AutowireByNameRegistrar
 
 /**
  * Covers a bean's autowire mode reaching the code generated for it.
@@ -57,6 +64,30 @@ class AutowireModeBeanRegistrationAotProcessorSpec extends Specification {
     void 'a bean that is not autowired is left alone'() {
         expect: 'contributing to every bean would put a redundant assignment in every definition'
             processor.processAheadOfTime(register('plain', AbstractBeanDefinition.AUTOWIRE_NO)) == null
+    }
+
+    void 'an @AutowireByName @Bean method is deferred to grails-beans-dsl to avoid duplicate AOT contributions'() {
+        given:
+            AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()
+            context.register(MarkedByNameConfiguration)
+            context.refreshForAotProcessing(new org.springframework.aot.hint.RuntimeHints())
+
+        expect:
+            processor.processAheadOfTime(RegisteredBean.of(context.beanFactory, 'markedCollaborating')) == null
+
+        cleanup:
+            context.close()
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @Import(AutowireByNameRegistrar)
+    static class MarkedByNameConfiguration {
+
+        @Bean
+        @AutowireByName
+        Collaborating markedCollaborating() {
+            new Collaborating()
+        }
     }
 
     static class Collaborating {

@@ -464,7 +464,7 @@ With `grails.mime.negotiation.spring: true`, which Grails 10 makes the default, 
 - A test request resolves its format from its content type as a request to the application does: `application/json;charset=UTF-8` is `json`, where Grails 8 gave no format, and `text/xml` is read as `application/xml`. A format the test sets, directly or through `request.json` or `request.xml`, is kept.
 - A URL mappings holder or link generator a spec declares, in `doWithSpring`, `beanRegistrar()` or a `@Bean` method of a nested `@Configuration` class, is kept, where the traits replaced it; one of a class that configuration class imports is replaced, as in Grails 8. The URL mappings plugin's own holder and link generator are still replaced, so that links follow the application's `UrlMappings` and absolute links start with `grails.serverURL`, or `http://localhost:8080` without it, so a spec that includes the `controllers` or `urlMappings` plugin declares its holder in `doWithSpring` or `beanRegistrar()`. A `UrlMappingsUnitTest` replaces the holder for each feature with one for the URL mappings it tests, as in Grails 8.
 - The test's locale resolver is kept, the i18n plugin's included, where the traits replaced it with a session resolver. A spec that changes a request's locale where the application configures a fixed or accept-header resolver sets `grails.i18n.localeResolver` to `session` in `doWithConfig`. `JsonViewUnitTest` keeps them the same way.
-- The bean of a `@Bean` method that a nested `@Configuration` class inherits replaces the stand-in the test's context registers under that name, such as the `StaticMessageSource` named `messageSource`, in every unit test.
+- In every unit test, harness stand-ins registered by the test context (such as the `StaticMessageSource` named `messageSource`) are now registered only when the bean name is unused in the local application context (no existing bean definition, alias, or registered singleton), so any bean registered under that name — from a declared or inherited `@Bean` method, a nested or scanned `@Component`, an `@Import`, an `ImportBeanDefinitionRegistrar`, or a `BeanRegistrar` — takes precedence over the stand-in (and unit tests can also start with `spring.main.allow-bean-definition-overriding` set to `false`).
 - A controller a test creates with `new` responds with the application's renderer registry, including its JSON and markup views.
 - Without `grails-xml` on the test classpath, setting `request.xml` to an object rather than a `String` of XML, or reading `request.XML`, throws an `IllegalStateException` that names the module. `GrailsUnitTest` and `ServiceUnitTest` do not load XML or the web plugins because those modules are on the classpath.
 
@@ -761,6 +761,13 @@ The `org.apache.grails:grails-wrapper` jar is the executable that `grailsw` and 
 
 - Search builds and tools that put the wrapper jar on a classpath or call its classes, and run the wrapper through `grailsw`, `grailsw.bat` or `java -jar grails-wrapper.jar` instead.
 
+## Unit Tests With `@Import` Cannot Declare `@Bean` Methods
+
+Unit tests implementing `GrailsUnitTest` (and the testing traits that extend it, such as `ServiceUnitTest`, `ControllerUnitTest` and `DataTest`) now honor Spring's `@Import` annotation on the test class, its superclasses, its implemented traits and interfaces, and annotations meta-annotated with `@Import`. Because Spring reads an importing test class as a configuration source, a unit test with `@Import` can no longer declare `@Bean` methods on the test class itself, on any superclass it extends, or on any interface or trait it implements. In Grails 8 and Grails 9.0.0-M1, `@Import` on a unit test was ignored and such a test started without error; it now fails at context startup with `IllegalStateException: A test that has @Import cannot declare @Bean methods`. Tests without `@Import` are unaffected.
+
+- Search unit tests for `@Import` (or annotations meta-annotated with `@Import`) on test classes, base test classes and testing traits that also declare `@Bean` methods.
+- Move those `@Bean` methods into a static nested `@Configuration` class or into the test's `beans` block, or remove `@Import` if it is unused.
+
 # After the Upgrade
 
 ## Verification Checklist
@@ -811,6 +818,7 @@ The `org.apache.grails:grails-wrapper` jar is the executable that `grailsw` and 
 - [ ] Domain classes saved through a data source other than the default one are checked for auditor properties, given timestamps and, with Neo4j, events that were expected to be left alone
 - [ ] Code that uses JLine compiles against JLine 4, and no build file declares `org.jline:jline-terminal-jna` or `org.jline:jline-terminal-jansi`
 - [ ] Commands that read an option followed by an empty argument, or quoted arguments with spaces at their ends, expect the Grails 9 values, and no command works around a value cut at its second `=`
+- [ ] No `GrailsUnitTest` carrying `@Import` declares `@Bean` methods directly on the test class, a superclass, an interface or a trait; move them to a static nested `@Configuration` class or a `beans` block
 - [ ] The full test suite passes on Groovy 6
 
 ## Pitfalls to Avoid
