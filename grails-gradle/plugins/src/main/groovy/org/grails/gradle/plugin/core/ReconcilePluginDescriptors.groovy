@@ -144,10 +144,14 @@ class ReconcilePluginDescriptors implements Action<Task> {
             PluginDescriptorWriter.writeDescriptors(kept, List.<File>of(), output)
             for (String name : javaNames) {
                 String prefix = PluginDescriptorWriter.PLUGIN_DESCRIPTORS_PREFIX + name + '/'
-                for (String config : ['plugin.yml', 'plugin.groovy']) {
+                for (String config : PluginDescriptorWriter.PLUGIN_CONFIG_FILES) {
                     File from = new File(stage, prefix + config)
+                    File target = new File(output, prefix + config)
                     if (from.isFile()) {
-                        Files.copy(from.toPath(), new File(output, prefix + config).toPath(), StandardCopyOption.REPLACE_EXISTING)
+                        Files.copy(from.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                    }
+                    else {
+                        Files.deleteIfExists(target.toPath())
                     }
                 }
             }

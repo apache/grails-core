@@ -205,6 +205,43 @@ class ReconcilePluginDescriptorsSpec extends Specification {
         imports.text == 'handWritten\n'
     }
 
+    void 'switching plugin configuration format removes the stale generated copy without cleaning'() {
+        given:
+        compilePluginClass('example.AlphaPlugin', '@grails.plugins.metadata.GrailsPluginDescriptor(name = "alpha")')
+        File configDir = new File(projectDir, 'grails-app/conf')
+        configDir.mkdirs()
+        File yml = new File(configDir, 'plugin.yml')
+        File groovy = new File(configDir, 'plugin.groovy')
+        yml.text = 'alpha: true\n'
+        List<PluginDefinition> definitions = PluginDescriptorWriter.scan(Collections.singleton(classesDir)).definitions(
+                '1.0.0', '10.0.3', PluginDefinition.defaultGrailsVersionRange('10.0.3'))
+
+        when: 'compiled initially with plugin.yml'
+        PluginDescriptorWriter.writeDescriptors(definitions, [yml, groovy], classesDir)
+
+        then:
+        new File(descriptorFile('alpha').parentFile, 'plugin.yml').text == 'alpha: true\n'
+        !new File(descriptorFile('alpha').parentFile, 'plugin.groovy').exists()
+
+        when: 'switched to plugin.groovy in the same output directory'
+        assert yml.delete()
+        groovy.text = 'alpha = true\n'
+        PluginDescriptorWriter.writeDescriptors(definitions, [yml, groovy], classesDir)
+
+        then: 'the stale plugin.yml is removed and only plugin.groovy remains'
+        !new File(descriptorFile('alpha').parentFile, 'plugin.yml').exists()
+        new File(descriptorFile('alpha').parentFile, 'plugin.groovy').text == 'alpha = true\n'
+
+        when: 'switched back passing only the single existing file'
+        assert groovy.delete()
+        yml.text = 'alpha: 2\n'
+        PluginDescriptorWriter.writeDescriptors(definitions, [yml], classesDir)
+
+        then: 'the stale plugin.groovy copy is removed too'
+        new File(descriptorFile('alpha').parentFile, 'plugin.yml').text == 'alpha: 2\n'
+        !new File(descriptorFile('alpha').parentFile, 'plugin.groovy').exists()
+    }
+
     /** Writes the descriptors the way both compilers do, for a plugin compiled against the given Grails version. */
     private void writeAsCompiler(String pluginVersion, String grailsVersion) {
         PluginDescriptorWriter.writeDescriptors(

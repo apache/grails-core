@@ -86,7 +86,28 @@ class CompilerPluginDescriptorsSpec extends Specification {
         new File(pluginDir, PluginDescriptorWriter.PLUGIN_JSON_FILE).isFile()
         new File(pluginDir, 'plugin.yml').text == 'sample:\n  enabled: true\n'
 
+        when: 'the plugin switches from plugin.yml to plugin.groovy in the same output directory without cleaning'
+        assert new File(configDir, 'plugin.yml').delete()
+        new File(configDir, 'plugin.groovy').text = 'sample.enabled = true\n'
+        CompilerPluginDescriptors.reconcile(classesDir, '2.0.0')
+        URLClassLoader loader = PluginClassFixtures.loaderOver(classesDir.toPath())
+
+        then: 'the stale plugin.yml copy is removed and only plugin.groovy remains readable'
+        !new File(pluginDir, 'plugin.yml').exists()
+        new File(pluginDir, 'plugin.groovy').text == 'sample.enabled = true\n'
+        org.apache.grails.core.plugins.PluginUtils.readPluginConfiguration('cfg', loader).filename == 'plugin.groovy'
+
+        when: 'the plugin removes its configuration file completely without cleaning'
+        loader.close()
+        assert new File(configDir, 'plugin.groovy').delete()
+        CompilerPluginDescriptors.reconcile(classesDir, '2.0.0')
+
+        then: 'no stale configuration file remains beside the descriptor'
+        !new File(pluginDir, 'plugin.yml').exists()
+        !new File(pluginDir, 'plugin.groovy').exists()
+
         cleanup:
+        loader?.close()
         if (previousConfigDir == null) {
             System.clearProperty(BuildSettings.PLUGIN_CONFIG_DIR)
         }
