@@ -29,6 +29,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicReference;
 
 import javax.sql.DataSource;
 
@@ -64,18 +65,21 @@ public final class BackgroundSessionFactory implements InvocationHandler {
     private final DataSource dataSource;
     private final SessionFactoryOptions options;
     private final FutureTask<SessionFactory> build;
+    private final AtomicReference<Thread> buildThread;
 
     private BackgroundSessionFactory(
             String dataSourceName,
             Metadata metadata,
             DataSource dataSource,
             SessionFactoryOptions options,
-            FutureTask<SessionFactory> build) {
+            FutureTask<SessionFactory> build,
+            AtomicReference<Thread> buildThread) {
         this.dataSourceName = dataSourceName;
         this.metadata = metadata;
         this.dataSource = dataSource;
         this.options = options;
         this.build = build;
+        this.buildThread = buildThread;
     }
 
     /**
@@ -172,8 +176,15 @@ public final class BackgroundSessionFactory implements InvocationHandler {
      *
      * @return the session factory
      * @throws RuntimeException what the build threw, when it failed
+     * @throws IllegalStateException when called on the thread that is building the session factory, which would
+     *         wait for itself
      */
     public SessionFactory await() {
+        if (buildThread.get() == Thread.currentThread()) {
+            throw new IllegalStateException(
+                    "The Hibernate SessionFactory of data source [" + dataSourceName +
+                            "] was used on the thread that is building it");
+        }
         try {
             return build.get();
         } catch (InterruptedException e) {
@@ -222,13 +233,21 @@ public final class BackgroundSessionFactory implements InvocationHandler {
                     break;
             }
         } else if (method.getParameterCount() == 1 && "equals".equals(method.getName())) {
-            return proxy == args[0];
+            return proxy == args[0] || isBuilt(args[0]);
         }
         try {
             return method.invoke(await(), args);
         } catch (InvocationTargetException e) {
             throw e.getTargetException();
         }
+    }
+
+    /**
+     * Hibernate hands the session factory it built, not the one the datastore holds, to its listeners, and the two
+     * are the same session factory.
+     */
+    private boolean isBuilt(Object other) {
+        return other instanceof SessionFactory && build.isDone() && !failed() && await() == other;
     }
 
     private boolean failed() {
@@ -277,13 +296,16 @@ public final class BackgroundSessionFactory implements InvocationHandler {
         @Override
         public SessionFactory build() {
             SessionFactoryOptions options = defaultBuilder.buildSessionFactoryOptions();
+            AtomicReference<Thread> buildThread = new AtomicReference<>();
             FutureTask<SessionFactory> build = new FutureTask<>(() -> {
                 Thread thread = Thread.currentThread();
                 ClassLoader previous = thread.getContextClassLoader();
                 thread.setContextClassLoader(classLoader);
+                buildThread.set(thread);
                 try {
                     return delegate().build();
                 } finally {
+                    buildThread.set(null);
                     thread.setContextClassLoader(previous);
                 }
             });
@@ -295,7 +317,8 @@ public final class BackgroundSessionFactory implements InvocationHandler {
             return (SessionFactory) Proxy.newProxyInstance(
                     BackgroundSessionFactory.class.getClassLoader(),
                     new Class<?>[] {SessionFactoryImplementor.class, InfrastructureProxy.class},
-                    new BackgroundSessionFactory(dataSourceName, metadata, dataSource, options, build));
+                    new BackgroundSessionFactory(
+                            dataSourceName, metadata, dataSource, options, build, buildThread));
         }
     }
 }

@@ -62,6 +62,7 @@ class BackgroundBootstrapSpec extends Specification {
     void setup() {
         BuildThreads.names.clear()
         BuildThreads.hold = null
+        BuildThreads.duringBuild = null
     }
 
     void cleanup() {
@@ -119,6 +120,40 @@ class BackgroundBootstrapSpec extends Specification {
         then: 'the first use of the session factory waited for it'
         count == 0
         BuildThreads.names == ['hibernate-bootstrap-default']
+    }
+
+    void 'the session factory of the datastore is equal to the one Hibernate built and hands to its listeners'() {
+        given:
+        datastore = new HibernateDatastore(
+                DatastoreUtils.createPropertyResolver(config('events') + ['hibernate.backgroundBootstrap': true]),
+                BackgroundBook)
+
+        when:
+        BackgroundBook book = BackgroundBook.withTransaction { new BackgroundBook(title: 'Christine').save(flush: true) }
+
+        then: 'the events of the entity are triggered'
+        book.inserted
+
+        and: 'the listener that compares the two finds the session factory of the datastore'
+        datastore.sessionFactory == datastore.sessionFactory.unwrap(SessionFactory)
+    }
+
+    void 'a use of the session factory on the thread that builds it fails the build and does not wait for itself'() {
+        given: 'a build that is held, and that uses the session factory of the datastore before it ends'
+        BuildThreads.hold = new CountDownLatch(1)
+        datastore = new HibernateDatastore(
+                DatastoreUtils.createPropertyResolver(config('reentrant') + ['hibernate.backgroundBootstrap': true]),
+                BackgroundBook)
+        SessionFactory sessionFactory = datastore.sessionFactory
+        BuildThreads.duringBuild = { sessionFactory.openSession() }
+
+        when:
+        BuildThreads.hold.countDown()
+        datastore.afterSingletonsInstantiated()
+
+        then:
+        IllegalStateException e = thrown()
+        e.message.contains('on the thread that is building it')
     }
 
     void 'a failure of the build is thrown to the first use of the session factory and to the wait for it'() {
@@ -328,6 +363,7 @@ class BuildThreads implements SessionFactoryObserver {
 
     static final List<String> names = new CopyOnWriteArrayList<>()
     static volatile CountDownLatch hold
+    static volatile Closure duringBuild
 
     @Override
     void sessionFactoryCreated(SessionFactory factory) {
@@ -336,6 +372,7 @@ class BuildThreads implements SessionFactoryObserver {
             throw new IllegalStateException('The build of the session factory was not released')
         }
         names << Thread.currentThread().name
+        duringBuild?.call()
     }
 }
 
@@ -355,6 +392,11 @@ class BackgroundBook implements GormEntity<BackgroundBook> {
     Long id
     Long version
     String title
+    transient boolean inserted
+
+    def beforeInsert() {
+        inserted = true
+    }
 }
 
 @Entity
