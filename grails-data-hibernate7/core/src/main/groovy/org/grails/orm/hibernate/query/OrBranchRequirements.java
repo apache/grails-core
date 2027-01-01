@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
+import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.JoinType;
@@ -95,9 +96,8 @@ class OrBranchRequirements {
     Predicate require(JpaQueryContext context, String path, From<?, ?> joined, PersistentEntity associated, Predicate predicate) {
         if (alternativesDepth > 0 && context.isLeftForAlternatives(path) &&
                 joined instanceof Join<?, ?> join && join.getJoinType() == JoinType.LEFT) {
-            PersistentProperty<?> identity = PredicateGenerator.firstIdentifierProperty(associated);
-            if (identity != null) {
-                Predicate exists = criteriaBuilder.isNotNull(joined.get(identity.getName()));
+            Predicate exists = present(joined, associated);
+            if (exists != null) {
                 if (negationRequirements == null) {
                     return criteriaBuilder.and(exists, predicate);
                 }
@@ -105,6 +105,18 @@ class OrBranchRequirements {
             }
         }
         return predicate;
+    }
+
+    /**
+     * That the join found a row, or {@code null} when the associated entity has no identifier to tell it by. The join of
+     * a collection of basic values, which has no associated entity, is its element.
+     */
+    private Predicate present(From<?, ?> joined, PersistentEntity associated) {
+        if (associated == null) {
+            return criteriaBuilder.isNotNull((Expression<?>) joined);
+        }
+        PersistentProperty<?> identity = PredicateGenerator.firstIdentifierProperty(associated);
+        return identity == null ? null : criteriaBuilder.isNotNull(joined.get(identity.getName()));
     }
 
     /**

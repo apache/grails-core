@@ -46,7 +46,7 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
         if (setting != null) {
             config['grails.gorm.leftJoinAssociationInOr'] = setting
         }
-        datastore = new HibernateDatastore(config, OrClub, OrTeam, OrPlayer, OrTag, OrStadium, OrEmployee, OjTop, OjMid, OjLeaf)
+        datastore = new HibernateDatastore(config, OrClub, OrTeam, OrPlayer, OrTag, OrStadium, OrEmployee, OjTop, OjMid, OjLeaf, EcPerson)
     }
 
     private static void createTeams() {
@@ -771,8 +771,44 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
         where:
         setting << [null, false, true]
     }
-}
 
+    @Unroll
+    void 'a block over a collection of basic values, #name, with the setting #setting'() {
+        given:
+        start(setting)
+        Map<String, List> forms = [
+            'block or name' : [{ or { kinds { eq('elements', EcRole.Phone) }; eq('name', 'k3') } }, ['k1'], ['k1', 'k3']],
+            'block or block' : [{ or { kinds { eq('elements', EcRole.Email) }; kinds { eq('elements', EcRole.Phone) } } }, ['k1', 'k2'], ['k1', 'k2']],
+            'in values or name' : [{ or { kinds { 'in'('elements', [EcRole.Phone]) }; eq('name', 'k3') } }, ['k1'], ['k1', 'k3']],
+            'two restrictions of one element or name' : [{ or { kinds { eq('elements', EcRole.Email); eq('elements', EcRole.Phone) }; eq('name', 'k3') } }, [], ['k3']],
+            'empty in or name' : [{ or { kinds { 'in'('elements', []) }; eq('name', 'k3') } }, [], ['k3']],
+            'eq null or name' : [{ or { kinds { eq('elements', null) }; eq('name', 'k3') } }, [], ['k3']],
+            'and inside or' : [{ or { and { kinds { eq('elements', EcRole.Phone) }; eq('name', 'k1') }; eq('name', 'k3') } }, ['k1'], ['k1', 'k3']],
+            'not in or' : [{ or { not { kinds { eq('elements', EcRole.Email) } }; eq('name', 'k3') } }, ['k1'], ['k1', 'k3']],
+            'not or' : [{ not { or { kinds { eq('elements', EcRole.Phone) }; eq('name', 'k2') } } }, ['k1'], ['k1', 'k3']],
+            'isEmpty or name' : [{ or { isEmpty('kinds'); eq('name', 'k1') } }, ['k1', 'k3'], ['k1', 'k3']],
+            'isNotEmpty or name' : [{ or { isNotEmpty('kinds'); eq('name', 'k3') } }, ['k1', 'k2', 'k3'], ['k1', 'k2', 'k3']],
+            'block or isEmpty' : [{ or { kinds { eq('elements', EcRole.Phone) }; isEmpty('kinds') } }, ['k1'], ['k1', 'k3']],
+        ]
+        def (Closure criteria, List<String> unset, List<String> left) = forms[name]
+
+        expect:
+        EcPerson.withNewSession {
+            EcPerson.withTransaction {
+                new EcPerson(name: 'k1', kinds: [EcRole.Email, EcRole.Phone]).save()
+                new EcPerson(name: 'k2', kinds: [EcRole.Email]).save()
+                new EcPerson(name: 'k3').save(flush: true)
+                datastore.currentSession.clear()
+                assert EcPerson.createCriteria().list(criteria)*.name.unique().sort() == (setting ? left : unset)
+                assert EcPerson.createCriteria().list([max: 10], criteria)*.name.unique().sort() == (setting ? left : unset)
+                true
+            }
+        }
+
+        where:
+        [name, setting] << [['block or name', 'block or block', 'in values or name', 'two restrictions of one element or name', 'empty in or name', 'eq null or name', 'and inside or', 'not in or', 'not or', 'isEmpty or name', 'isNotEmpty or name', 'block or isEmpty'], [null, false, true]].combinations()
+    }
+}
 
 @Entity
 class OrClub {
