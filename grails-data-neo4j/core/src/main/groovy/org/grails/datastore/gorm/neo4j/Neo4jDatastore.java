@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import groovy.lang.Closure;
 
@@ -47,9 +48,11 @@ import org.apache.grails.data.neo4j.core.querytail.QueryTailDriver;
 import org.apache.grails.datastore.core.querytail.QueryTailSettings;
 import org.grails.datastore.gorm.GormEnhancer;
 import org.grails.datastore.gorm.events.AutoTimestampEventListener;
+import org.grails.datastore.gorm.events.AutoTimestampEventListenerFactory;
 import org.grails.datastore.gorm.events.AutoTimestampingDatastore;
 import org.grails.datastore.gorm.events.ConfigurableApplicationEventPublisher;
 import org.grails.datastore.gorm.events.DefaultApplicationEventPublisher;
+import org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory;
 import org.grails.datastore.gorm.events.DomainEventListener;
 import org.grails.datastore.gorm.multitenancy.MultiTenantEventListener;
 import org.grails.datastore.gorm.neo4j.connections.Neo4jConnectionSourceFactory;
@@ -111,6 +114,9 @@ public class Neo4jDatastore extends AbstractDatastore implements Closeable, Stat
     protected final TenantResolver tenantResolver;
     protected final MultiTenancySettings.MultiTenancyMode multiTenancyMode;
     protected final AutoTimestampEventListener autoTimestampEventListener;
+
+    /** Creates the auto timestamp event listener of this datastore and of the datastore of each other connection. */
+    protected final AutoTimestampEventListenerFactory autoTimestampEventListenerFactory;
     protected boolean skipIndexSetup = false;
 
     /**
@@ -120,8 +126,26 @@ public class Neo4jDatastore extends AbstractDatastore implements Closeable, Stat
      * @param eventPublisher The Spring ApplicationContext
      */
     public Neo4jDatastore(ConnectionSources<Driver, Neo4jConnectionSourceSettings> connectionSources, Neo4jMappingContext mappingContext, ConfigurableApplicationEventPublisher eventPublisher) {
+        this(connectionSources, mappingContext, eventPublisher, null);
+    }
+
+    /**
+     * Configures a new {@link Neo4jDatastore} whose auto timestamp event listener, and that of the datastore of each
+     * other connection, the given factory creates
+     *
+     * @param connectionSources The connection sources
+     * @param mappingContext The {@link MappingContext} which contains information about the mapped classes
+     * @param eventPublisher The Spring ApplicationContext
+     * @param autoTimestampEventListenerFactory The factory of the auto timestamp event listeners, or {@code null} for
+     * a {@link DefaultAutoTimestampEventListenerFactory}
+     * @since 10.0
+     */
+    public Neo4jDatastore(ConnectionSources<Driver, Neo4jConnectionSourceSettings> connectionSources, Neo4jMappingContext mappingContext,
+            ConfigurableApplicationEventPublisher eventPublisher, AutoTimestampEventListenerFactory autoTimestampEventListenerFactory) {
         super(mappingContext, connectionSources.getBaseConfiguration(), null);
         this.connectionSources = connectionSources;
+        this.autoTimestampEventListenerFactory = autoTimestampEventListenerFactory != null ?
+                autoTimestampEventListenerFactory : new DefaultAutoTimestampEventListenerFactory();
         ConnectionSource<Driver, Neo4jConnectionSourceSettings> defaultConnectionSource = connectionSources.getDefaultConnectionSource();
         Neo4jConnectionSourceSettings settings = defaultConnectionSource.getSettings();
         MultiTenancySettings multiTenancySettings = settings.getMultiTenancy();
@@ -132,7 +156,9 @@ public class Neo4jDatastore extends AbstractDatastore implements Closeable, Stat
         this.skipIndexSetup = !settings.isBuildIndex();
         this.multiTenancyMode = multiTenancySettings.getMode();
         this.tenantResolver = multiTenancySettings.getTenantResolver();
-        this.autoTimestampEventListener = new AutoTimestampEventListener(this);
+        this.autoTimestampEventListener = Objects.requireNonNull(
+                this.autoTimestampEventListenerFactory.createAutoTimestampEventListener(this),
+                "The AutoTimestampEventListenerFactory of the datastore created no listener");
 
         if (!skipIndexSetup) {
             setupIndexing();
@@ -149,7 +175,7 @@ public class Neo4jDatastore extends AbstractDatastore implements Closeable, Stat
                 if (ConnectionSource.DEFAULT.equals(connectionSource.getName())) {
                     childDatastore = this;
                 } else {
-                    childDatastore = new Neo4jDatastore(singletonConnectionSources, mappingContext, eventPublisher) {
+                    childDatastore = new Neo4jDatastore(singletonConnectionSources, mappingContext, eventPublisher, this.autoTimestampEventListenerFactory) {
                         @Override
                         protected GormEnhancer initialize(Neo4jConnectionSourceSettings settings) {
                             // The parent's enhancer serves this connection's entities, but the sessions of this
@@ -240,6 +266,28 @@ public class Neo4jDatastore extends AbstractDatastore implements Closeable, Stat
      */
     public Neo4jDatastore(PropertyResolver configuration, Neo4jConnectionSourceFactory connectionSourceFactory, ConfigurableApplicationEventPublisher eventPublisher, Class... classes) {
         this(ConnectionSourcesInitializer.create(connectionSourceFactory, configuration), eventPublisher, classes);
+    }
+
+    /**
+     * Configures a new {@link Neo4jDatastore} whose auto timestamp event listener, and that of the datastore of each
+     * other connection, the given factory creates
+     *
+     * @param configuration The configuration for the datastore
+     * @param connectionSourceFactory The {@link Neo4jConnectionSourceFactory} to use to configure Neo4j
+     * @param eventPublisher The Spring ApplicationContext
+     * @param autoTimestampEventListenerFactory The factory of the auto timestamp event listeners, or {@code null} for
+     * a {@link DefaultAutoTimestampEventListenerFactory}
+     * @param classes The persistent classes
+     * @since 10.0
+     */
+    public Neo4jDatastore(PropertyResolver configuration, Neo4jConnectionSourceFactory connectionSourceFactory, ConfigurableApplicationEventPublisher eventPublisher,
+            AutoTimestampEventListenerFactory autoTimestampEventListenerFactory, Class... classes) {
+        this(ConnectionSourcesInitializer.create(connectionSourceFactory, configuration), eventPublisher, autoTimestampEventListenerFactory, classes);
+    }
+
+    private Neo4jDatastore(ConnectionSources<Driver, Neo4jConnectionSourceSettings> connectionSources, ConfigurableApplicationEventPublisher eventPublisher,
+            AutoTimestampEventListenerFactory autoTimestampEventListenerFactory, Class... classes) {
+        this(connectionSources, createMappingContext(connectionSources, classes), eventPublisher, autoTimestampEventListenerFactory);
     }
 
     /**
