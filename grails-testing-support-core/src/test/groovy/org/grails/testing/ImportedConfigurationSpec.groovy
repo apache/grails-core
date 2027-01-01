@@ -2155,7 +2155,7 @@ class BeanNameGeneratorObservingImportConfiguration {
 @Import([CollidingBeanNameImportConfiguration, BeanNameGeneratorObservingImportConfiguration])
 class BeanNameGeneratorNotExposedToImportedConditionsSpec extends Specification implements GrailsUnitTest {
 
-    void "temporary test-class naming is configured on ConfigurationClassPostProcessor and does not trip BeanNameGenerator conditions"() {
+    void "temporary test registration does not expose a BeanNameGenerator to imported conditions"() {
         expect:
         applicationContext.active
         applicationContext.getBean('greeting') == 'hello'
