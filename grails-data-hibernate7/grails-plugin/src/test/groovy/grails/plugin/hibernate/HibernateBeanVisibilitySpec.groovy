@@ -56,11 +56,10 @@ import spock.lang.Unroll
  * {@code SessionFactory}, {@code PlatformTransactionManager}, {@code HibernateDatastore} and {@code DataSource}.
  *
  * <p>The plugin's auto-configuration registers the beans after every plugin's {@code doWithSpring} and
- * {@code beanRegistrar()} and after the application's own configuration classes. Spring Boot sorts it among the other
- * auto-configurations by class name where neither declares an order, so an auto-configuration of a library whose
- * class name sorts after it sees the beans, and one whose class name sorts before it does not, and provides a
- * transaction manager of its own where it provides one when the context has none. A post-processor that runs after
- * the configuration classes are read sees them; the application's configuration classes, the plugins'
+ * {@code beanRegistrar()} and after the application's own configuration classes, and before every other
+ * auto-configuration, whatever its class name, so an auto-configuration of a library sees the beans, and provides no
+ * transaction manager of its own where it provides one only when the context has none. A post-processor that runs
+ * after the configuration classes are read sees them; the application's configuration classes, the plugins'
  * {@code doWithSpring} and {@code beanRegistrar()}, and a {@code PriorityOrdered} post-processor, which runs before
  * the configuration classes are read, do not.</p>
  *
@@ -109,8 +108,8 @@ class HibernateBeanVisibilitySpec extends Specification {
 
         where:
         observer                  | withBooks || seen
-        EARLY_AUTO_CONFIGURATION  | false     || NOTHING
-        EARLY_AUTO_CONFIGURATION  | true      || NOTHING
+        EARLY_AUTO_CONFIGURATION  | false     || DATASTORE
+        EARLY_AUTO_CONFIGURATION  | true      || DATASTORE + DATA_SOURCE
         LATE_AUTO_CONFIGURATION   | false     || DATASTORE
         LATE_AUTO_CONFIGURATION   | true      || DATASTORE + DATA_SOURCE
         APPLICATION_CONFIGURATION | false     || NOTHING
@@ -140,8 +139,8 @@ class HibernateBeanVisibilitySpec extends Specification {
 
         where:
         withBooks || transactionManagers
-        false     || ['transactionManager', EarlyVisibilityAutoConfiguration.TRANSACTION_MANAGER]
-        true      || ['transactionManager', 'transactionManager_books', EarlyVisibilityAutoConfiguration.TRANSACTION_MANAGER]
+        false     || ['transactionManager']
+        true      || ['transactionManager', 'transactionManager_books']
     }
 
     void 'the observing plugins load before and after the Hibernate plugin'() {

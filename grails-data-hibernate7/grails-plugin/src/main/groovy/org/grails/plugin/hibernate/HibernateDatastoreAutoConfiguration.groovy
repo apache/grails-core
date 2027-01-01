@@ -21,7 +21,9 @@ package org.grails.plugin.hibernate
 import groovy.transform.CompileStatic
 
 import org.springframework.boot.autoconfigure.AutoConfiguration
+import org.springframework.boot.autoconfigure.AutoConfigureOrder
 import org.springframework.context.annotation.Import
+import org.springframework.core.Ordered
 
 import grails.plugins.ConditionalOnGrailsPlugin
 
@@ -30,10 +32,13 @@ import grails.plugins.ConditionalOnGrailsPlugin
  * {@link HibernateDatastoreConfiguration}.
  *
  * <p>Spring Boot reads it after the application's own configuration classes, so each bean is registered only when
- * no plugin and no configuration class of the application has registered a bean of its name. It is read before the
- * auto-configurations that decide on a bean of their own by what these beans are: Spring Boot's data source and
- * transaction auto-configurations, the core and domain class auto-configurations of Grails, and the Spring Data
- * auto-configuration of GORM for MongoDB.</p>
+ * no plugin and no configuration class of the application has registered a bean of its name. It is read before
+ * every other auto-configuration, whatever its class name, so that their conditions on these beans see them: it has
+ * the highest order, and it names the auto-configurations that decide on a bean of their own by what these beans
+ * are, Spring Boot's data source and transaction auto-configurations, the core and domain class auto-configurations
+ * of Grails, and the Spring Data auto-configuration of GORM for MongoDB, to be read before them whatever order they
+ * declare. Only an auto-configuration that declares itself to be read before this one, or one of the highest order
+ * whose class name sorts before this one's, is read before it.</p>
  *
  * <p>The {@code dataSource} bean of the default data source is registered by the plugin's {@code beanRegistrar()},
  * through a post-processor that registers it after the configuration classes are read.</p>
@@ -41,6 +46,7 @@ import grails.plugins.ConditionalOnGrailsPlugin
  * @since 10.0
  */
 @CompileStatic
+@AutoConfigureOrder(Ordered.HIGHEST_PRECEDENCE)
 @AutoConfiguration(beforeName = [
         'org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration',
         'org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration',
