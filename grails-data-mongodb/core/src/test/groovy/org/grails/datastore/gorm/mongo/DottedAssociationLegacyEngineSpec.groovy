@@ -41,7 +41,7 @@ class DottedAssociationLegacyEngineSpec extends AutoStartedMongoSpec {
 
     void setupSpec() {
         datastore = new MongoDatastore(['grails.mongodb.url': "mongodb://$mongoHost:$mongoPort/dottedLegacy".toString(),
-                                        'grails.mongodb.engine': 'mapping'], LegacyRoster, LegacyTeam)
+                                        'grails.mongodb.engine': 'mapping'], LegacyRoster, LegacyTeam, LegacyReferrer, LegacyTarget)
     }
 
     void 'an element of a collection with a renamed field is reached under the name of the property'() {
@@ -56,6 +56,30 @@ class DottedAssociationLegacyEngineSpec extends AutoStartedMongoSpec {
         LegacyRoster.withNewSession {
             LegacyRoster.createCriteria().count { eq('teams.0', team.id) }
         } == 1
+    }
+
+    void 'a part of a reference in a renamed collection is reached under the name of the property: #part'() {
+        given:
+        LegacyTarget target
+        LegacyReferrer.withNewSession {
+            LegacyReferrer.DB.drop()
+            target = new LegacyTarget(sourceId: 's', referenceCode: 'r').save(flush: true, failOnError: true)
+            new LegacyReferrer(label: 'East', refs: [target]).save(flush: true, failOnError: true)
+        }
+
+        when:
+        DottedWarnings run = DottedWarnings.during {
+            LegacyReferrer.withNewSession {
+                LegacyReferrer.createCriteria().count { eq(part, part == 'refs.$id' ? target.id : 'legacyTarget') }
+            }
+        }
+
+        then:
+        run.result == 1
+        run.messages == []
+
+        where:
+        part << ['refs.$id', 'refs.$ref']
     }
 }
 
@@ -79,5 +103,30 @@ class LegacyTeam {
 
     static mapping = {
         name field: '0'
+    }
+}
+
+@Entity
+class LegacyReferrer {
+
+    Long id
+    String label
+
+    static hasMany = [refs: LegacyTarget]
+    static mapping = {
+        refs field: 'crew', reference: true
+    }
+}
+
+@Entity
+class LegacyTarget {
+
+    Long id
+    String sourceId
+    String referenceCode
+
+    static mapping = {
+        sourceId field: '$id'
+        referenceCode field: '$ref'
     }
 }

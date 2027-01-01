@@ -19,15 +19,22 @@
 
 package org.grails.datastore.bson.query;
 
+import java.net.URI;
+import java.net.URL;
 import java.time.temporal.Temporal;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collection;
+import java.util.Currency;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
+import java.util.UUID;
 import java.util.regex.Pattern;
 
 import org.codehaus.groovy.runtime.NullObject;
@@ -37,7 +44,11 @@ import org.bson.BsonType;
 import org.bson.Document;
 import org.bson.codecs.EncoderContext;
 import org.bson.codecs.configuration.CodecRegistry;
+import org.bson.types.Binary;
 import org.bson.types.ObjectId;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import org.springframework.dao.InvalidDataAccessResourceUsageException;
 
@@ -99,6 +110,7 @@ public abstract class BsonQuery extends Query {
     private static final String THIS_PREFIX = "this.";
     /** Matches MongoDB's own document nesting limit, so no value the server would accept is refused. */
     private static final int MAX_CRITERION_VALUE_DEPTH = 100;
+    private static final Logger LOG = LoggerFactory.getLogger(BsonQuery.class);
     protected static Map<Class, QueryHandler> queryHandlers = new HashMap<>();
     protected static Map<String, OperatorHandler> operatorHandlers = new HashMap<>();
     protected static Map<Class, ProjectionHandler> groupByProjectionHandlers = new HashMap<>();
@@ -740,15 +752,15 @@ public abstract class BsonQuery extends Query {
     }
 
     /**
-     * A name such as {@code team.name} is a property of the associated entity, which is a join. MongoDB does not join, and
-     * the name is not a field of the document, so a query on it matches nothing, or everything, and says nothing. It fails
-     * as the association block does. A name whose next segment is not a property or the identity of the associated entity,
-     * or that goes through a map or a collection of basic values, is left alone, and so is one that reaches a field the
-     * document stores, as {@link #storesFieldAt} tells.
+     * A name such as {@code team.name} is a property of the associated entity, which is a join. MongoDB does not join, so
+     * the name is read as a field of this document. When no document stores such a field the query matches nothing, or
+     * everything, which is logged. A name whose next segment is not a property or the identity of the associated entity,
+     * or that goes through a map or a collection of basic values, is not checked, and neither is one that reaches a field
+     * the document can store, as {@link #storesFieldAt} tells.
      */
-    private static void rejectPropertyOfAssociation(PersistentEntity entity, String propertyName) {
+    private static void warnPropertyOfAssociation(PersistentEntity entity, String propertyName) {
         int dot = propertyName == null ? -1 : propertyName.indexOf('.');
-        if (dot > 0) {
+        if (dot > 0 && LOG.isWarnEnabled()) {
             String firstSegment = propertyName.substring(0, dot);
             PersistentProperty first = entity.getPropertyByName(firstSegment);
             if (first instanceof Association && !(first instanceof Embedded) && !(first instanceof EmbeddedCollection)) {
@@ -757,36 +769,39 @@ public abstract class BsonQuery extends Query {
                     String rest = propertyName.substring(dot + 1);
                     int next = rest.indexOf('.');
                     String segment = next > 0 ? rest.substring(0, next) : rest;
-                    if (!isStoredField(entity, first, firstSegment, segment) &&
+                    if (!isStoredField(entity, firstSegment, segment) &&
                             (associated.getPropertyByName(segment) != null || associated.isIdentityName(segment))) {
-                        // eq on the association finds the instance only when this document stores the key: a to-one association whose key is in this document
-                        String advice = "Query the associated entity and find this one from it";
-                        if (first instanceof ToOne) {
-                            if (((ToOne) first).isForeignKeyInChild()) {
-                                advice = "The association is stored on the associated entity, not on this one: query that entity and find this one from it";
-                            }
-                            else {
-                                advice = "To restrict a query by the association, query the association itself, as in eq('" + first.getName() + "', value)";
-                            }
-                        }
-                        throw new UnsupportedOperationException("Join queries are not supported by MongoDB: [" + propertyName +
-                            "] is a property of the association [" + first.getName() + "]. " + advice);
+                        LOG.warn("Query of [{}] on [{}], a property of the association [{}]: MongoDB does not join, so the name " +
+                                "is read as a field of this document. If no document stores it, eq matches nothing, ne and " +
+                                "isNull match every document (deleteAll and updateAll then change them all) and a sort has no " +
+                                "effect. {}", entity.getName(), propertyName, firstSegment, adviceFor((Association) first));
                     }
                 }
             }
         }
     }
 
+    private static String adviceFor(Association association) {
+        String name = association.getName();
+        if (association instanceof ToOne ? !((ToOne) association).isForeignKeyInChild() : isStoredInThisDocument(association)) {
+            if (association instanceof ToMany && isStoredAsReference(association)) {
+                return "To restrict by the associated instance, use its identifier, as in eq('" + name + ".$id', id)";
+            }
+            return "To restrict by the associated instance, query the association itself, as in eq('" + name + "', value)";
+        }
+        return "The association is stored on the associated entity, not on this one: query that entity and find this one from it";
+    }
+
     /**
      * A subclass can declare the property that stores the field, and a query of this entity reads the documents of its
      * subclasses too.
      */
-    private static boolean isStoredField(PersistentEntity entity, PersistentProperty association, String field, String segment) {
-        if (storesFieldAt(entity, association, field, segment)) {
+    private static boolean isStoredField(PersistentEntity entity, String field, String segment) {
+        if (storesFieldAt(entity, field, segment)) {
             return true;
         }
         for (PersistentEntity child : entity.getMappingContext().getChildEntities(entity)) {
-            if (storesFieldAt(child, association, field, segment)) {
+            if (storesFieldAt(child, field, segment)) {
                 return true;
             }
         }
@@ -794,29 +809,37 @@ public abstract class BsonQuery extends Query {
     }
 
     /**
-     * Whether what this document stores under {@code field} has a field {@code segment}. An association stored in this
-     * document has an element, such as {@code teams.0}, when it is a collection, and the parts {@code $id}, {@code $ref}
-     * and {@code $db} when it is a reference. A mapping can also store the queried association under another field and give
-     * its name to another property, such as an embedded value. The own field of the queried association never counts for
-     * that: its properties are what is refused.
+     * Whether what this document stores under {@code field} can have a field {@code segment}. An association stored in this
+     * document has an element, such as {@code teams.0}, when it is a collection, the parts {@code $id}, {@code $ref} and
+     * {@code $db} when it is a reference, and otherwise the fields of its identifier when that is a document. Another
+     * property can also be stored under the name of the queried association, such as an embedded value.
      */
-    private static boolean storesFieldAt(PersistentEntity entity, PersistentProperty association, String field, String segment) {
-        boolean index = !segment.isEmpty() && segment.chars().allMatch(Character::isDigit);
+    private static boolean storesFieldAt(PersistentEntity entity, String field, String segment) {
+        boolean index = isIndex(segment);
         for (PersistentProperty property : entity.getPersistentProperties()) {
             boolean storedAsField = field.equals(MappingUtils.getTargetKey(property));
             if (isEntityAssociation(property)) {
                 // the legacy engine stores a collection under the name of the property, whatever field the mapping gives it
-                if (isStoredInThisDocument(property) && (index ?
-                        property instanceof ToMany && (storedAsField || field.equals(property.getName())) :
-                        storedAsField && isReferencePart(segment) && isStoredAsReference(property))) {
-                    return true;
+                if ((storedAsField || property instanceof ToMany && field.equals(property.getName())) &&
+                        isStoredInThisDocument(property)) {
+                    if (index && property instanceof ToMany) {
+                        return true;
+                    }
+                    if (isStoredAsReference(property) ? isReferencePart(segment) : identifierCanHaveFields((Association) property)) {
+                        return true;
+                    }
                 }
             }
-            else if (storedAsField && !property.getName().equals(association.getName()) && canHoldDocument(property)) {
+            else if (storedAsField && canHoldField(property, segment)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static boolean identifierCanHaveFields(Association association) {
+        PersistentProperty identity = association.getAssociatedEntity().getIdentity();
+        return identity != null && canBeDocument(identity.getType());
     }
 
     private static boolean isEntityAssociation(PersistentProperty property) {
@@ -840,18 +863,60 @@ public abstract class BsonQuery extends Query {
         return mapped != null && mapped.isReference();
     }
 
-    private static boolean canHoldDocument(PersistentProperty property) {
-        if (property instanceof Custom) {
-            // the marshaller decides what is stored, whatever the class is
-            return true;
+    private static boolean canHoldField(PersistentProperty property, String segment) {
+        if (property instanceof Embedded) {
+            return declaresField(((Embedded) property).getAssociatedEntity(), segment);
+        }
+        if (property instanceof EmbeddedCollection) {
+            return isIndex(segment) || Map.class.isAssignableFrom(property.getType()) ||
+                    declaresField(((EmbeddedCollection) property).getAssociatedEntity(), segment);
+        }
+        if (property instanceof Basic) {
+            Basic<?> basic = (Basic<?>) property;
+            return isIndex(segment) || Map.class.isAssignableFrom(property.getType()) ||
+                    basic.getCustomTypeMarshaller() != null || canBeDocument(basic.getComponentType());
         }
         if (property instanceof Association) {
-            return property instanceof Embedded || property instanceof EmbeddedCollection || property instanceof Basic;
+            return false;
         }
-        Class<?> type = property.getType();
-        return !(type.isPrimitive() || type.isEnum() || type == Boolean.class || type == Character.class || type == ObjectId.class ||
+        if (property instanceof Custom) {
+            CustomTypeMarshaller marshaller = ((Custom) property).getCustomTypeMarshaller();
+            // a codec writes what its type holds, the marshaller of every enum writes one value, and any other decides itself
+            if (!(marshaller instanceof CodecCustomTypeMarshaller)) {
+                return marshaller.getTargetType() != Enum.class;
+            }
+        }
+        return canBeDocument(property.getType());
+    }
+
+    private static boolean declaresField(PersistentEntity embedded, String segment) {
+        if (embedded == null) {
+            return true;
+        }
+        for (PersistentProperty property : embedded.getPersistentProperties()) {
+            if (segment.equals(MappingUtils.getTargetKey(property))) {
+                return true;
+            }
+        }
+        for (PersistentEntity child : embedded.getMappingContext().getChildEntities(embedded)) {
+            if (declaresField(child, segment)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean canBeDocument(Class<?> type) {
+        return !(type.isPrimitive() || type.isEnum() || type == byte[].class || type == Boolean.class ||
+                type == Character.class || type == ObjectId.class || type == Binary.class || type == UUID.class ||
+                type == Locale.class || type == Currency.class || type == URL.class || type == URI.class ||
                 Number.class.isAssignableFrom(type) || CharSequence.class.isAssignableFrom(type) ||
-                Date.class.isAssignableFrom(type) || Temporal.class.isAssignableFrom(type));
+                Date.class.isAssignableFrom(type) || Temporal.class.isAssignableFrom(type) ||
+                Calendar.class.isAssignableFrom(type) || TimeZone.class.isAssignableFrom(type));
+    }
+
+    private static boolean isIndex(String segment) {
+        return !segment.isEmpty() && segment.chars().allMatch(Character::isDigit);
     }
 
     protected static String getPropertyName(PersistentEntity entity, String propertyName) {
@@ -873,7 +938,7 @@ public abstract class BsonQuery extends Query {
                     }
                 }
             } else {
-                rejectPropertyOfAssociation(entity, propertyName);
+                warnPropertyOfAssociation(entity, propertyName);
             }
         }
 

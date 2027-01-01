@@ -27,8 +27,8 @@ import spock.lang.Unroll
 /**
  * A property of an association written as a dotted name, {@code team.name}, is a join, which MongoDB does not do. It
  * used to be sent to the server as the name of a field of the document, which has no such field, so {@code eq} and
- * {@code inList} returned no row and {@code ne} and {@code isNull} returned every row, with no error. It fails as the
- * association block does, and a name that does reach a field of the document keeps working.
+ * {@code inList} returned no row and {@code ne} and {@code isNull} returned every row, with no error. That result is
+ * kept, as 7.0.x returns it, and a warning says why. A name that does reach a field of the document is not warned about.
  */
 class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
 
@@ -52,28 +52,27 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
     }
 
     @Unroll
-    void 'a #criterion on #property is refused by #entry, and does not match nothing or everything'() {
+    void 'a #criterion on #property through #entry matches what it did and warns'() {
         given:
         seed()
 
         when:
-        Closure criteria = { delegate."$criterion"(property, *arguments) }
-        if (entry == 'a criteria builder') {
-            DottedMember.createCriteria().list(criteria)
-        }
-        else {
-            new DetachedCriteria(DottedMember).build(criteria).list()
+        DottedWarnings run = DottedWarnings.during {
+            Closure criteria = { delegate."$criterion"(property, *arguments) }
+            entry == 'a criteria builder' ? DottedMember.createCriteria().list(criteria) : new DetachedCriteria(DottedMember).build(criteria).list()
         }
 
         then:
-        UnsupportedOperationException error = thrown()
-        error.message.contains(property)
+        run.result*.name.sort() == names
+        run.messages.size() == 1
+        run.messages[0].contains("[$property]")
 
         where:
-        [entry, criterion, property, arguments] << [
+        [entry, criterion, property, arguments, names] << [
             ['a criteria builder', 'a detached criteria'],
-            [['eq', 'team.name', ['red']], ['ne', 'team.name', ['red']], ['inList', 'team.name', [['red']]],
-             ['isNull', 'team.name', []], ['isNotNull', 'team.name', []], ['eq', 'team.id', ['1']], ['ne', 'team.id', ['1']]]
+            [['eq', 'team.name', ['red'], []], ['ne', 'team.name', ['red'], ['Ann', 'Bob', 'Cleo']], ['inList', 'team.name', [['red']], []],
+             ['isNull', 'team.name', [], ['Ann', 'Bob', 'Cleo']], ['isNotNull', 'team.name', [], []], ['eq', 'team.id', ['1'], []],
+             ['ne', 'team.id', ['1'], ['Ann', 'Bob', 'Cleo']]]
         ].combinations().collect { List pair -> [pair[0], *pair[1]] }
     }
 
@@ -104,41 +103,48 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
     }
 
     @Unroll
-    void 'a sort by #sort is refused'() {
+    void 'a sort by an association property through #form lists every instance and warns'() {
         given:
         seed()
 
         when:
-        if (form == 'list') {
-            DottedMember.list(sort: sort)
-        }
-        else {
-            DottedMember.createCriteria().list { order(sort) }
+        DottedWarnings run = DottedWarnings.during {
+            form == 'list' ? DottedMember.list(sort: 'team.name') : DottedMember.createCriteria().list { order('team.name') }
         }
 
         then:
-        UnsupportedOperationException error = thrown()
-        error.message.contains(sort)
+        run.result.size() == 3
+        run.messages.any { it.contains('[team.name]') }
 
         where:
-        form       | sort
-        'list'     | 'team.name'
-        'criteria' | 'team.name'
+        form << ['list', 'criteria']
     }
 
-    void 'the advice names the association itself when this entity stores it'() {
+    @Unroll
+    void 'the advice for #property is a query that finds the instance: #advice'() {
         given:
         seed()
+        DottedTeam red = DottedTeam.findByName('red')
+        DottedMember ann = DottedMember.findByName('Ann')
+        ann.addToRefs(red)
+        ann.save(flush: true, failOnError: true)
+        manager.session.clear()
 
         when:
-        DottedMember.createCriteria().list { eq('team.name', 'red') }
+        DottedWarnings run = DottedWarnings.during { DottedMember.createCriteria().list { eq(property, 'red') } }
 
         then:
-        UnsupportedOperationException error = thrown()
-        error.message.contains("eq('team', value)")
+        run.messages[0].contains(advice)
+        DottedMember.createCriteria().list(suggested.curry(red))*.name.contains('Ann')
+
+        where:
+        property     | advice                  | suggested
+        'team.name'  | "eq('team', value)"     | { t -> eq('team', t) }
+        'teams.name' | "eq('teams', value)"    | { t -> eq('teams', t) }
+        'refs.name'  | "eq('refs.\$id', id)"  | { t -> eq('refs.$id', t.id) }
     }
 
-    void 'the advice does not send a hasOne whose key is stored on the other entity to eq on the association'() {
+    void 'the advice for a hasOne is to query the associated entity'() {
         given:
         DottedFace face = new DottedFace(name: 'f1').save(failOnError: true)
         new DottedNose(name: 'n1', face: face).save(failOnError: true)
@@ -146,33 +152,20 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
         manager.session.clear()
 
         when:
-        DottedFace.createCriteria().list { eq('nose.name', 'n1') }
+        DottedWarnings run = DottedWarnings.during { DottedFace.createCriteria().list { eq('nose.name', 'n1') } }
 
         then:
-        UnsupportedOperationException error = thrown()
-        error.message.contains('nose.name')
-        error.message.contains('stored on the associated entity')
-        !error.message.contains("eq('nose'")
+        run.result == []
+        run.messages[0].contains('stored on the associated entity')
+        !run.messages[0].contains("eq('nose'")
     }
 
-    void 'the advice for a collection does not send the caller to eq on the association'() {
-        given:
-        seed()
-
+    void 'the advice for a bidirectional collection is to query the associated entity'() {
         when:
-        entity.createCriteria().list { eq(property, 'red') }
+        DottedWarnings run = DottedWarnings.during { DottedOwner.createCriteria().list { eq('dogs.name', 'red') } }
 
         then:
-        UnsupportedOperationException error = thrown()
-        error.message.contains(property)
-        error.message.contains('associated entity')
-        !error.message.contains("eq('" + property.substring(0, property.indexOf('.')) + "'")
-
-        where:
-        entity       | property
-        DottedMember | 'refs.name'
-        DottedMember | 'teams.name'
-        DottedOwner  | 'dogs.name'
+        run.messages[0].contains('query that entity')
     }
 
     void 'a name that is not checked behaves as it does on 7.0.x'() {
@@ -212,13 +205,9 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
     }
 
     @Unroll
-    void 'the own field of an association stays refused when another property is stored under its name: #query'() {
-        when:
-        run()
-
-        then:
-        UnsupportedOperationException error = thrown()
-        error.message.contains('teamKey.name')
+    void 'the own field of an association is warned about when another property is stored under its name: #query'() {
+        expect:
+        DottedWarnings.during(run).messages.any { it.contains('[teamKey.name]') }
 
         where:
         query                                | run
@@ -231,11 +220,8 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
 
     @Unroll
     void 'a single value stored under the name of an association has no property to reach: #query'() {
-        when:
-        run()
-
-        then:
-        thrown(UnsupportedOperationException)
+        expect:
+        DottedWarnings.during(run).messages.size() == 1
 
         where:
         query                   | run
@@ -282,25 +268,18 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
     }
 
     @Unroll
-    void 'a property of an association is still refused beside a collection stored under its name: #property'() {
-        when:
-        DottedRoster.createCriteria().count { eq(property, 'red') }
-
-        then:
-        thrown(UnsupportedOperationException)
+    void 'a property of an association is warned about beside a collection stored under its name: #property'() {
+        expect:
+        DottedWarnings.during { DottedRoster.createCriteria().count { eq(property, 'red') } }.messages.size() == 1
 
         where:
         property << ['team.name', 'teamKey.0', 'teamKey.name']
     }
 
     @Unroll
-    void 'a dotted name is refused when nothing stored at that key has such a field: #property of #entity.simpleName'() {
-        when:
-        entity.createCriteria().count { eq(property, 'x') }
-
-        then:
-        UnsupportedOperationException error = thrown()
-        error.message.contains(property)
+    void 'a dotted name is warned about when nothing stored at that key has such a field: #property of #entity.simpleName'() {
+        expect:
+        DottedWarnings.during { entity.createCriteria().count { eq(property, 'x') } }.messages.any { it.contains("[$property]") }
 
         where:
         entity              | property
@@ -315,26 +294,24 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
         DottedBox           | 'lid.$id'
     }
 
-    void 'a detached write on a part of a reference that a scalar association does not store changes nothing'() {
+    void 'a detached write on a part of a reference that a scalar association does not store writes what it did and warns'() {
         given:
         DottedTarget red = new DottedTarget(name: 'red').save(failOnError: true)
         new DottedScalarReferrer(name: 'Ann', ref: red).save(flush: true, failOnError: true)
         manager.session.clear()
 
         when:
-        new DetachedCriteria(DottedScalarReferrer).build { ne('ref.$id', red.id) }.deleteAll()
+        DottedWarnings update = DottedWarnings.during {
+            new DetachedCriteria(DottedScalarReferrer).build { ne('ref.$id', red.id) }.updateAll(name: 'changed')
+        }
+        DottedWarnings delete = DottedWarnings.during {
+            new DetachedCriteria(DottedScalarReferrer).build { ne('ref.$id', red.id) }.deleteAll()
+        }
 
         then:
-        thrown(UnsupportedOperationException)
-
-        when:
-        new DetachedCriteria(DottedScalarReferrer).build { ne('ref.$id', red.id) }.updateAll(name: 'changed')
-
-        then:
-        thrown(UnsupportedOperationException)
-
-        and:
-        DottedScalarReferrer.list()*.name == ['Ann']
+        update.messages && delete.messages
+        update.result == 1
+        delete.result == 1
     }
 
     void 'the parts of the references in a collection are reached'() {
@@ -358,9 +335,23 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
         DottedSwap.createCriteria().count { eq('ref.$id', red.id) } == 1
     }
 
-    void 'an element of a collection is not refused under the name of the property, where the legacy engine stores it'() {
+    void 'an element of a collection is not warned about under the name of the property, where the legacy engine stores it'() {
         expect: 'no match with the default engine, which stores the renamed field, as on 7.0.x'
         DottedMovedRoster.createCriteria().count { eq('teams.0', 'x') } == 0
+    }
+
+    void 'a name that reaches a field of the document does not warn'() {
+        given:
+        seed()
+        DottedTeam red = DottedTeam.findByName('red')
+
+        expect:
+        DottedWarnings.during {
+            DottedMember.createCriteria().list { eq('address.city', 'Paris') }
+            DottedMember.createCriteria().list { eq('ref.$id', red.id) }
+            DottedMember.createCriteria().list { eq('teams.0', red.id) }
+            DottedMember.createCriteria().list { eq('team', red) }
+        }.messages == []
     }
 
     void 'the association block is still refused'() {
