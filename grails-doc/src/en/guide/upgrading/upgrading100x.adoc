@@ -216,7 +216,7 @@ The datastores of GORM for Hibernate, MongoDB and Neo4j are given a factory bean
 
 An application that registers a factory of its own under one of these names has every listener of that datastore created by it, and a `DefaultAutoTimestampEventListenerFactory` with a `timestampProvider` has that provider create the timestamps of every data source. A datastore created without Spring uses a `DefaultAutoTimestampEventListenerFactory`, so code that creates one needs no change.
 
-GORM for Hibernate publishes the `DatastoreInitializedEvent` of its datastore, and of the datastore of each other data source, once every singleton of the application context exists, where it published them while the datastore bean was being created. An application listener bean that needs the datastore bean, and the listener beans above, therefore no longer need the datastore before it exists, and the datastores start in an application that sets `spring.main.allow-circular-references` to `false` (see xref:conf#bean-overriding-and-circular-references[Bean Definition Overriding and Circular References]). Grails still sets the property to `true` by default.
+GORM for Hibernate publishes the `DatastoreInitializedEvent` of its datastore, and of the datastore of each other data source, once every singleton of the application context exists, where it published them while the datastore bean was being created. An application listener bean that needs the datastore bean, and the listener beans above, therefore no longer need the datastore before it exists, and the datastores start with circular references disallowed, which is now the default (see <<upgradingCircularReferencesDefault,section 17>>).
 
 ===== Required Actions
 
@@ -292,9 +292,10 @@ The Spring Security UI plugin declares its strategy beans, such as `uiUserStrate
 
 None for an application that replaces one of these beans: an `@Bean` method or a `beans` block bean now takes the place of the plugin's, where Grails 9 left it out. An application that declared such a bean and relied on the plugin's bean being used instead removes its own declaration.
 
+[[upgradingBeansWithoutCircularReferences]]
 ==== 12. GSP, REST Rendering and Spring Security UI Start Without Circular References
 
-The beans of GSP, of REST rendering and of the Spring Security UI plugin no longer depend on one another in a cycle, so they start in an application that sets `spring.main.allow-circular-references` to `false`, as a Spring Boot application does by default (see xref:conf#bean-overriding-and-circular-references[Bean Definition Overriding and Circular References]). Grails still sets the property to `true` by default. To that end:
+The beans of GSP, of REST rendering and of the Spring Security UI plugin no longer depend on one another in a cycle, so they start with circular references disallowed, which is now the default (see <<upgradingCircularReferencesDefault,section 17>>). To that end:
 
 * The tag libraries are created once every singleton of the application context exists, or when a tag is first looked up if that comes sooner, rather than while the GSP template engine is created. A tag library that cannot be created still stops the application from starting, and a tag library reloaded during development is created again at once.
 * A renderer bean that extends `AbstractLinkingRenderer`, such as a `HalJsonRenderer`, or that is a `JsonRenderer`, looks up the `rendererRegistry` bean the first time its `getRendererRegistry()` is called, unless it was given a registry with `setRendererRegistry`, rather than being given the registry as it is created.
@@ -337,3 +338,55 @@ The REST plugin's publisher now has the same mapping.
 The REST plugin sets the class of its `authenticationEventPublisher` bean from `authenticationEventPublisherBeanClass` when that class implements `grails.plugin.springsecurity.rest.authentication.RestAuthenticationEventPublisher`, because the plugin calls `publishTokenCreation` on the bean to publish the creation of a token.
 A configured class that does not implement that interface is ignored with a warning that names the setting and the class, and the bean stays a `DefaultRestAuthenticationEventPublisher`, so an application that sets such a class starts as it did before.
 The exception mapping above applies to a configured class that extends `DefaultAuthenticationEventPublisher`.
+
+[[upgradingCircularReferencesDefault]]
+==== 17. Circular References Between Beans Are Disallowed by Default
+
+Grails no longer sets `spring.main.allow-circular-references` to `true`: it is `false` unless the application sets it, as in a Spring Boot application (see xref:conf#bean-overriding-and-circular-references[Bean Definition Overriding and Circular References]). The beans of the framework and of the plugins it ships no longer depend on one another in a cycle (see <<upgradingAutoTimestampListenerFactory,section 7>> and <<upgradingBeansWithoutCircularReferences,section 12>>), so an application whose own beans form no cycle starts as before.
+
+Beans that need one another while they are being created, directly or through other beans, such as two services that each have the other injected, can no longer be created: Grails 9 broke such a cycle by giving one of the beans the other before that one was fully created. Spring Boot names the beans of the cycle when the application fails to start:
+
+----
+***************************
+APPLICATION FAILED TO START
+***************************
+
+Description:
+
+The dependencies of some of the beans in the application context form a cycle:
+
+┌─────┐
+|  orderService
+↑     ↓
+|  invoiceService
+└─────┘
+
+
+Action:
+
+Relying upon circular references is discouraged and they are prohibited by default. Update your application to remove the dependency cycle between beans. As a last resort, it may be possible to break the cycle automatically by setting spring.main.allow-circular-references to true.
+----
+
+Services and controllers are created when they are first needed, so a cycle between them can also show up after the application has started, when one of them is first used, as a `BeanCreationException` caused by a `BeanCurrentlyInCreationException`:
+
+----
+Error creating bean with name 'orderService': Error creating bean with name 'invoiceService': Error creating bean with name 'orderService': Requested bean is currently in creation: Is there an unresolvable circular reference or an asynchronous initialization dependency?
+----
+
+The context of a unit test disallows circular references by default as well, so beans that a test registers, for example in `doWithSpring`, and that need one another fail the same way.
+
+===== Required Actions
+
+* An application or plugin whose beans depend on one another in a cycle removes the cycle: one of the beans looks the other up when it first needs it, for example through an `ObjectProvider`, as xref:conf#bean-overriding-and-circular-references[Bean Definition Overriding and Circular References] shows.
+* Where a cycle cannot be removed yet, allow circular references again:
++
+[source,yaml]
+.grails-app/conf/application.yml
+----
+spring:
+    main:
+        allow-circular-references: true
+----
++
+`setAllowCircularReferences(true)` on the `GrailsApp`, or `allowCircularReferences(true)` on a `GrailsAppBuilder`, does the same in code; the property, when it is set, wins. The property, set in `application.yml`, applies to the application's unit tests as well.
+* An application that already sets `spring.main.allow-circular-references` keeps its setting. One that sets it to `false` can remove the setting.
