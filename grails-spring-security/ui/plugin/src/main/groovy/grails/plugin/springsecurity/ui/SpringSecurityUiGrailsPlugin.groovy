@@ -22,9 +22,12 @@ import groovy.util.logging.Slf4j
 
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
+import org.springframework.beans.factory.annotation.Qualifier
+import org.springframework.boot.autoconfigure.AutoConfiguration
+import org.springframework.boot.autoconfigure.condition.SearchStrategy
+import org.springframework.context.annotation.Conditional
 import org.springframework.core.env.Environment
 
-import grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor
 import grails.plugin.springsecurity.SpringSecurityUtils
 import grails.plugin.springsecurity.ui.strategy.DefaultAclStrategy
 import grails.plugin.springsecurity.ui.strategy.DefaultErrorsStrategy
@@ -36,14 +39,26 @@ import grails.plugin.springsecurity.ui.strategy.DefaultRequestmapStrategy
 import grails.plugin.springsecurity.ui.strategy.DefaultRoleStrategy
 import grails.plugin.springsecurity.ui.strategy.DefaultUserStrategy
 import grails.plugin.springsecurity.ui.strategy.MailPluginMailStrategy
+import grails.plugin.springsecurity.ui.strategy.PropertiesStrategy
+import grails.plugins.ConditionalOnGrailsPlugin
 import grails.plugins.Plugin
 
-import static grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor.ref
-
 /**
+ * The plugin declares its beans in its {@code beans} block, which compiles to
+ * {@code SpringSecurityUiAutoConfiguration}. They are registered only while this plugin is loaded and
+ * Spring Security is active, each only when the context has no other bean of its name, so a bean that an
+ * application or another plugin registers under one of these names is the one the application gets. A bean
+ * registered before Spring Boot reads the auto-configuration, by a plugin or by an {@code @Bean} method or
+ * the {@code beans} block of the application, stands, and the plugin registers no second definition;
+ * {@code resources.groovy}, {@code doWithSpring} and {@code beanRegistrar()} of the application register
+ * theirs afterwards and replace the plugin's, which needs bean definition overriding.
+ *
  * @author Burt Beckwith
  */
 @Slf4j
+@AutoConfiguration
+@ConditionalOnGrailsPlugin('springSecurityUi')
+@Conditional(SpringSecurityActiveCondition)
 class SpringSecurityUiGrailsPlugin extends Plugin {
 
     String grailsVersion = '7.0.0-SNAPSHOT > *'
@@ -59,22 +74,68 @@ class SpringSecurityUiGrailsPlugin extends Plugin {
     def loadAfter = ['springSecurityCore', 'springSecurityAcl']
     def profiles = ['web']
 
-    private static final String PLUGIN_NAME = 'springSecurityUi'
-    private static final String BEAN_DEFINITIONS_POST_PROCESSOR = 'springSecurityUiBeanDefinitionsPostProcessor'
+    def beans = {
+        bean('uiAclStrategy', DefaultAclStrategy).conditionalOnMissingBeanName(search: SearchStrategy.CURRENT) {
+            @Qualifier('springSecurityUiService') SpringSecurityUiService springSecurityUiService ->
+            new DefaultAclStrategy(springSecurityUiService: springSecurityUiService)
+        }
+        bean('uiPersistentLoginStrategy', DefaultPersistentLoginStrategy).conditionalOnMissingBeanName(search: SearchStrategy.CURRENT) {
+            @Qualifier('springSecurityUiService') SpringSecurityUiService springSecurityUiService ->
+            new DefaultPersistentLoginStrategy(springSecurityUiService: springSecurityUiService)
+        }
+        bean('uiQueryStrategy', DefaultQueryStrategy).conditionalOnMissingBeanName(search: SearchStrategy.CURRENT) {
+            @Qualifier('springSecurityUiService') SpringSecurityUiService springSecurityUiService ->
+            new DefaultQueryStrategy(springSecurityUiService: springSecurityUiService)
+        }
+        bean('uiRegistrationCodeStrategy', DefaultRegistrationCodeStrategy).conditionalOnMissingBeanName(search: SearchStrategy.CURRENT) {
+            @Qualifier('springSecurityUiService') SpringSecurityUiService springSecurityUiService ->
+            new DefaultRegistrationCodeStrategy(springSecurityUiService: springSecurityUiService)
+        }
+        bean('uiRequestmapStrategy', DefaultRequestmapStrategy).conditionalOnMissingBeanName(search: SearchStrategy.CURRENT) {
+            @Qualifier('springSecurityUiService') SpringSecurityUiService springSecurityUiService ->
+            new DefaultRequestmapStrategy(springSecurityUiService: springSecurityUiService)
+        }
+        bean('uiRoleStrategy', DefaultRoleStrategy).conditionalOnMissingBeanName(search: SearchStrategy.CURRENT) {
+            @Qualifier('springSecurityUiService') SpringSecurityUiService springSecurityUiService ->
+            new DefaultRoleStrategy(springSecurityUiService: springSecurityUiService)
+        }
+        bean('uiUserStrategy', DefaultUserStrategy).conditionalOnMissingBeanName(search: SearchStrategy.CURRENT) {
+            @Qualifier('springSecurityUiService') SpringSecurityUiService springSecurityUiService ->
+            new DefaultUserStrategy(springSecurityUiService: springSecurityUiService)
+        }
 
+        // The service is given these two strategies, which handle errors and properties without the service. Each
+        // is given the beans it needs through its @Autowired properties, as is an application's subclass of either.
+        bean('uiErrorsStrategy', DefaultErrorsStrategy).conditionalOnMissingBeanName(search: SearchStrategy.CURRENT)
+        bean('uiPropertiesStrategy', DefaultPropertiesStrategy).conditionalOnMissingBeanName(search: SearchStrategy.CURRENT)
+
+        // Given the mail plugin's mailService by name, where the mail plugin is installed, and left without one
+        // where it is not
+        bean('uiMailStrategy', MailPluginMailStrategy).conditionalOnMissingBeanName(search: SearchStrategy.CURRENT)
+                .autowireByName()
+
+        bean('springSecurityUiInterceptor', SpringSecurityUiInterceptor).conditionalOnMissingBeanName(search: SearchStrategy.CURRENT) {
+            @Qualifier('uiPropertiesStrategy') PropertiesStrategy uiPropertiesStrategy ->
+            new SpringSecurityUiInterceptor(uiPropertiesStrategy: uiPropertiesStrategy)
+        }
+    }
+
+    /**
+     * Registers no beans: it loads the plugin's default settings into the security configuration, where the
+     * plugin's controllers, tag library and service read them.
+     */
     @Override
     BeanRegistrar beanRegistrar() {
         { BeanRegistry registry, Environment env ->
-            SpringSecurityBeanDefinitionsPostProcessor definitions = buildBeanDefinitions()
-            definitions?.registerWith(registry, BEAN_DEFINITIONS_POST_PROCESSOR)
+            loadSecurityConfig()
         } as BeanRegistrar
     }
 
-    private SpringSecurityBeanDefinitionsPostProcessor buildBeanDefinitions() {
+    private void loadSecurityConfig() {
 
         def conf = SpringSecurityUtils.securityConfig
         if (!conf || !conf.active) {
-            return null
+            return
         }
 
         boolean printStatusMessages = (conf.printStatusMessages instanceof Boolean) ? conf.printStatusMessages : true
@@ -85,37 +146,9 @@ class SpringSecurityUiGrailsPlugin extends Plugin {
 
         SpringSecurityUtils.loadSecondaryConfig 'DefaultUiSecurityConfig'
 
-        def beans = new SpringSecurityBeanDefinitionsPostProcessor(PLUGIN_NAME, SpringSecurityBeanDefinitionsPostProcessor.EXTENSION_ORDER)
-
-        [uiAclStrategy: DefaultAclStrategy,
-         uiPersistentLoginStrategy: DefaultPersistentLoginStrategy,
-         uiQueryStrategy: DefaultQueryStrategy,
-         uiRegistrationCodeStrategy: DefaultRegistrationCodeStrategy,
-         uiRequestmapStrategy: DefaultRequestmapStrategy,
-         uiRoleStrategy: DefaultRoleStrategy,
-         uiUserStrategy: DefaultUserStrategy].each { String beanName, Class strategyClass ->
-            beans.bean(beanName, strategyClass)
-                    .property('springSecurityUiService', ref('springSecurityUiService'))
-        }
-
-        // The service is given these two strategies, which handle errors and properties without the service. Each
-        // is given the beans it needs through its @Autowired properties, as is an application's subclass of either.
-        beans.bean('uiErrorsStrategy', DefaultErrorsStrategy)
-        beans.bean('uiPropertiesStrategy', DefaultPropertiesStrategy)
-
-        // can't explicitly add a dependency for the mailService bean (mailService = ref('mailService'))
-        // since the mail plugin might not be installed
-        beans.bean('uiMailStrategy', MailPluginMailStrategy)
-                .autowireByName()
-
-        beans.bean('springSecurityUiInterceptor', SpringSecurityUiInterceptor)
-                .property('uiPropertiesStrategy', ref('uiPropertiesStrategy'))
-
         if (printStatusMessages) {
             println '... finished configuring Spring Security UI\n'
         }
-
-        beans
     }
 
     void doWithApplicationContext() {

@@ -24,6 +24,7 @@ import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.core.env.Environment
 
 import grails.compiler.beans.GrailsBeans
+import grails.plugins.ConditionalOnGrailsPlugin
 import grails.plugins.Plugin
 
 /**
@@ -48,6 +49,10 @@ class IncludedBeansGrailsPlugin extends Plugin {
         bean('fallbackGreeting', RegisteredGreeting).conditionalOnMissingBean() {
             new RegisteredGreeting(text: 'fallback')
         }
+
+        // Registered only while this plugin is loaded, which the test harness answers with the plugin manager it
+        // registers before the configuration classes are read (IncludedPluginGatedBeansSpec)
+        bean(GatedGreeting).annotate(ConditionalOnGrailsPlugin, value: 'includedBeans')
     }
 
     // Reads the test's doWithConfig, which has to be applied before plugin beans are registered
