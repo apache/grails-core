@@ -27,9 +27,10 @@ import spock.lang.Specification
 import spock.lang.TempDir
 
 /**
- * The test memory report's settings script, gradle/test-memory.settings.gradle, applied to a build whose project has
- * two Test tasks, run by a JUnit Platform engine of the fixture's own: each test class it is given keeps 24 MiB and
- * drops 160 MiB, and KilledCheck has its JVM killed, which then cannot log its exit.
+ * The memory report's settings script, gradle/test-memory.settings.gradle, applied to a build whose project has two
+ * Test tasks, run by a JUnit Platform engine of the fixture's own: each test class it is given keeps 24 MiB and drops
+ * 160 MiB, and KilledCheck has its JVM killed, which then cannot log its exit. The project compiles Groovy in a compiler
+ * daemon with a heap of 256 MiB, and its tests with a forked javac.
  */
 class TestMemorySettingsSpec extends Specification {
 
@@ -53,11 +54,20 @@ class TestMemorySettingsSpec extends Specification {
         ''')
         write('lib/build.gradle', """
             plugins {
-                id 'java'
+                id 'groovy'
             }
 
             dependencies {
+                implementation localGroovy()
                 testImplementation files(${platformJars().collect { "'${it.absolutePath.replace('\\', '/')}'" }.join(', ')})
+            }
+
+            tasks.withType(GroovyCompile).configureEach {
+                groovyOptions.forkOptions.memoryMaximumSize = '256m'
+            }
+
+            tasks.withType(JavaCompile).configureEach {
+                options.fork = true
             }
 
             tasks.withType(Test).configureEach {
@@ -76,6 +86,7 @@ class TestMemorySettingsSpec extends Specification {
                 include 'fixture/KilledCheck.class'
             }
         """)
+        write('lib/src/main/groovy/fixture/Lib.groovy', 'package fixture; class Lib { String name }')
         write('lib/src/test/java/fixture/FirstCheck.java', 'package fixture; public class FirstCheck {}')
         write('lib/src/test/java/fixture/SecondCheck.java', 'package fixture; public class SecondCheck {}')
         write('lib/src/test/java/fixture/KilledCheck.java', 'package fixture; public class KilledCheck {}')
@@ -238,17 +249,89 @@ class TestMemorySettingsSpec extends Specification {
 
     void 'the logs are written when the configuration is reused from the configuration cache'() {
         given:
-        BuildResult first = build('test', '--rerun', '--configuration-cache', '-PtestMemoryReport')
+        List<String> tasks = ['compileGroovy', '--rerun', 'test', '--rerun', '--configuration-cache', '-PtestMemoryReport']
+        BuildResult first = build(*tasks)
         new File(projectDir, 'lib/build/test-memory').deleteDir()
+        new File(projectDir, 'build/compile-memory').deleteDir()
 
         when:
-        BuildResult result = build('test', '--rerun', '--configuration-cache', '-PtestMemoryReport')
+        BuildResult result = build(*tasks)
 
         then:
         first.output.contains('Configuration cache entry stored.')
         result.output.contains('Reusing configuration cache.')
         taskJson('test').task == ':lib:test'
         gcLogs('test').size() == 2
+        compileWindow('groovyc', ':lib:compileGroovy').end >= compileWindow('groovyc', ':lib:compileGroovy').start
+        compilerLogs('groovyc').size() == 1
+    }
+
+    void 'the compiler daemons log their collections, and each compile task when it ran, in the build that ran it'() {
+        when:
+        build('compileGroovy', 'compileTestJava', '-PtestMemoryReport')
+
+        then: 'one log for each daemon, with the time of each line and the heap limit of the daemon'
+        File groovyc = compilerLogs('groovyc').first()
+        groovyc.text.contains('Heap Max Capacity: 256M')
+        groovyc.readLines().find { it.contains('Using ') } =~ /^\[[0-9.]+s\]\[\d+ms\]\[info\]\[gc\s*\] Using /
+        compilerLogs('javac').size() == 1
+
+        and: 'when each compile task ran, in the build that build.json names'
+        Map build = new JsonSlurper().parse(new File(projectDir, 'build/compile-memory/build.json')) as Map
+        build.build == 'root'
+        Map groovy = compileWindow('groovyc', ':lib:compileGroovy')
+        Map java = compileWindow('javac', ':lib:compileTestJava')
+        [groovy, java].every { it.build == build.started && it.start >= build.started && it.end >= it.start }
+    }
+
+    void 'the compiler daemons are the ones the build starts without the switch'() {
+        when: 'with a heap limit of their own, so that no daemon of an earlier build can serve them'
+        write('lib/gradle.properties', "compilerHeap=${heap}m")
+        file('lib/build.gradle').text = file('lib/build.gradle').text.replace("memoryMaximumSize = '256m'", "memoryMaximumSize = compilerHeap")
+        BuildResult on = build('compileGroovy', 'compileTestGroovy', '--info', '-PtestMemoryReport')
+        new File(projectDir, 'lib/build').deleteDir()
+        write('lib/gradle.properties', "compilerHeap=${heap + 1}m")
+        BuildResult off = build('compileGroovy', 'compileTestGroovy', '--info')
+
+        then:
+        daemonsStarted(on, "${heap}m") == daemonsStarted(off, "${heap + 1}m")
+        daemonsStarted(on, "${heap}m") == 1
+
+        and: 'the same heap limit, which the switch leaves alone'
+        compilerLogs('groovyc').first().text.contains("Heap Max Capacity: ${heap}M")
+
+        where:
+        heap = 320
+    }
+
+    void 'a compile that runs out of heap leaves the collections it logged'() {
+        given: 'a class too large for a compiler daemon of 48 MiB'
+        file('lib/build.gradle').text = file('lib/build.gradle').text.replace("memoryMaximumSize = '256m'", "memoryMaximumSize = '48m'")
+        write('lib/src/main/groovy/fixture/Large.groovy',
+                'package fixture\nclass Large {\n' + (1..4000).collect { "    String m${it}(String a) { a + '${it}' + a.reverse() }" }.join('\n') + '\n}')
+
+        when:
+        BuildResult result = runner('compileGroovy', '-PtestMemoryReport').buildAndFail()
+
+        then: 'the parser reports the heap it ran out of as a failed parse'
+        result.task(':lib:compileGroovy').outcome == TaskOutcome.FAILED
+        File log = compilerLogs('groovyc').first()
+        log.text.contains('Heap Max Capacity: 48M')
+        log.readLines().any { it =~ /Pause Full .*->4\dM\(48M\)/ }
+        compileWindow('groovyc', ':lib:compileGroovy').end == null
+    }
+
+    void 'a compile result cached with the switch on serves a build with the switch off'() {
+        given:
+        build('compileGroovy', 'compileTestJava', '--build-cache', '-PtestMemoryReport')
+        new File(projectDir, 'lib/build').deleteDir()
+
+        when:
+        BuildResult result = build('compileGroovy', 'compileTestJava', '--build-cache')
+
+        then:
+        result.task(':lib:compileGroovy').outcome == TaskOutcome.FROM_CACHE
+        result.task(':lib:compileTestJava').outcome == TaskOutcome.FROM_CACHE
     }
 
     void 'a Test task taken from the build cache brings the logs of the run that was cached'() {
@@ -274,6 +357,24 @@ class TestMemorySettingsSpec extends Specification {
                 .withProjectDir(projectDir)
                 .withArguments(arguments.toList() + ['--offline', '--stacktrace'])
                 .withEnvironment(System.getenv().findAll { it.key != 'GRAILS_TEST_MEMORY_REPORT' })
+    }
+
+    private Map compileWindow(String compiler, String task) {
+        new JsonSlurper().parse(new File(projectDir, "build/compile-memory/tasks/${compiler}${task.replace(':', '_')}.json")) as Map
+    }
+
+    private List<File> compilerLogs(String compiler) {
+        (new File(projectDir, 'build/compile-memory').listFiles() ?: [] as File[])
+                .findAll { it.name ==~ /${compiler}-\d+\.log/ }
+    }
+
+    // The compiler daemons a build started, told apart by their heap limit.
+    private static int daemonsStarted(BuildResult result, String heap) {
+        result.output.readLines().count { it.contains('Started Gradle worker daemon') && it.contains("maxHeapSize=${heap}") }
+    }
+
+    private File file(String path) {
+        new File(projectDir, path)
     }
 
     private Map taskJson(String task) {

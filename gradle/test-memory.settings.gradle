@@ -17,30 +17,39 @@
  *  under the License.
  */
 
-// The test memory report: with the testMemoryReport Gradle property or the GRAILS_TEST_MEMORY_REPORT environment
-// variable set (to anything but false), every Test task of this build has each test JVM it starts write a log of its
-// garbage collections to build/test-memory/<task name>/, next to a task.json naming the build and the task.
-// .github/scripts/test-memory-report.sh reads them; see the "Test memory report" section of AGENTS.md. Every build of
-// the repository applies this script from its settings, so that every Test task of every build is covered, also the
-// ones of build-logic, which cannot apply a plugin it builds itself. Without the property nothing is configured.
+// The memory report: with the testMemoryReport Gradle property or the GRAILS_TEST_MEMORY_REPORT environment variable
+// set (to anything but false), the JVMs that run the tests and the compilers of this build log their garbage
+// collections. Each test JVM of a Test task writes its log to build/test-memory/<task name>/, next to a task.json naming
+// the build and the task. The compiler daemons of the build, which Groovy and forked Java compile tasks share, write
+// theirs to build/compile-memory/ of the build, where each compile task writes when it ran. .github/scripts/
+// test-memory-report.sh reads them; see the "Test memory report" section of AGENTS.md. Every build of the repository
+// applies this script from its settings, so that every build is covered, also build-logic, which cannot apply a plugin
+// it builds itself.
 
 import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
 
-def testMemoryReport = providers.gradleProperty('testMemoryReport')
+def memoryReport = providers.gradleProperty('testMemoryReport')
         .orElse(providers.environmentVariable('GRAILS_TEST_MEMORY_REPORT'))
         .map { it != 'false' }
         .getOrElse(false)
-if (testMemoryReport) {
-    // Where this build lies in the repository: root, build-logic, grails-gradle, grails-forge, grails-forge/buildSrc.
-    def repositoryRoot = buildscript.sourceFile.parentFile.parentFile.toPath()
-    def buildPath = repositoryRoot.relativize(settings.rootDir.toPath()).toString().replace('\\', '/') ?: 'root'
-    gradle.lifecycle.beforeProject { Project project ->
+// Where this build lies in the repository: root, build-logic, grails-gradle, grails-forge, grails-forge/buildSrc.
+def repositoryRoot = buildscript.sourceFile.parentFile.parentFile.toPath()
+def buildPath = repositoryRoot.relativize(settings.rootDir.toPath()).toString().replace('\\', '/') ?: 'root'
+def compileLogs = new File(settings.rootDir, 'build/compile-memory')
+gradle.lifecycle.beforeProject { Project project ->
+    def compileBuild = memoryReport ? project.gradle.sharedServices.registerIfAbsent('compileMemory', CompileMemoryBuild) {
+        it.parameters.logs.set(compileLogs)
+        it.parameters.build.set(buildPath)
+    } : null
+    if (memoryReport) {
         project.tasks.withType(Test).configureEach { Test test ->
             def taskPath = test.path
             def logs = project.layout.buildDirectory.dir("test-memory/${test.name}")
             def workingDir = project.provider { test.workingDir }
             test.jvmArgumentProviders.add(new TestMemoryLog(logs, workingDir))
             test.outputs.dir(logs).withPropertyName('testMemoryLogs')
+            // A JVM whose log directory is missing does not start, so the directory is made before the JVMs are.
             test.doFirst { Test task ->
                 def dir = logs.get().asFile
                 dir.deleteDir()
@@ -55,6 +64,17 @@ if (testMemoryReport) {
                 ]) + '\n'
             }
         }
+    }
+    // The compile tasks get the same argument provider and actions with the switch on and off, which only act when it
+    // is on: the arguments of a provider are not part of a task's cache key, but the provider and the actions are, so a
+    // compile result cached with the switch on serves a build with it off, and the other way round.
+    project.tasks.withType(GroovyCompile).configureEach { GroovyCompile task ->
+        task.groovyOptions.forkOptions.jvmArgumentProviders.add(new CompilerMemoryLog(memoryReport, compileLogs, 'groovyc'))
+        CompilerMemoryLog.recordWindow(task, compileBuild, compileLogs, 'groovyc')
+    }
+    project.tasks.withType(JavaCompile).configureEach { JavaCompile task ->
+        task.options.forkOptions.jvmArgumentProviders.add(new CompilerMemoryLog(memoryReport, compileLogs, 'javac'))
+        CompilerMemoryLog.recordWindow(task, compileBuild, compileLogs, 'javac')
     }
 }
 
@@ -80,5 +100,82 @@ class TestMemoryLog implements CommandLineArgumentProvider {
     Iterable<String> asArguments() {
         def path = workingDir.get().toPath().toAbsolutePath().relativize(logs.get().asFile.toPath().toAbsolutePath())
         ["-Xlog:${format}:file=${path.toString().replace('\\', '/')}/gc-%p-%t.log:uptime,level,tags:filecount=0".toString()]
+    }
+}
+
+// The garbage collection log of a compiler daemon, one file for each daemon. Every compile task of the build passes the
+// same argument, so they share their daemons as they do without it, and no daemon is started only for the log. A
+// compiler daemon works in the Gradle user home, on another drive than the build on the Windows runners, so the path
+// is absolute: on Windows the JVM takes the colon after the drive letter as part of the path. Each log line has the
+// time in milliseconds, for the compile tasks that ran at the time.
+class CompilerMemoryLog implements CommandLineArgumentProvider {
+
+    private final boolean enabled
+    private final File logs
+    private final String compiler
+
+    CompilerMemoryLog(boolean enabled, File logs, String compiler) {
+        this.enabled = enabled
+        this.logs = logs
+        this.compiler = compiler
+    }
+
+    @Override
+    Iterable<String> asArguments() {
+        if (!enabled) {
+            return []
+        }
+        def path = logs.absolutePath.replace('\\', '/')
+        ["-Xlog:gc,gc+init,gc+metaspace,gc+exit*:file=${path}/${compiler}-%p.log:uptime,timemillis,level,tags:filecount=0".toString()]
+    }
+
+    // Writes when the task compiled, in milliseconds, to build/compile-memory/tasks/ of the build: its start, and its end
+    // unless it failed, with the start of the build. A daemon whose log directory is missing does not start, and the
+    // build makes the directory when its first compile starts.
+    static void recordWindow(Task task, Provider<CompileMemoryBuild> build, File logs, String compiler) {
+        def taskPath = task.path
+        def window = new File(logs, "tasks/${compiler}${taskPath.replace(':', '_')}.json")
+        if (build != null) {
+            task.usesService(build)
+        }
+        task.doFirst {
+            if (build != null) {
+                def started = build.get().started
+                window.text = JsonOutput.toJson([task: taskPath, compiler: compiler, build: started, start: System.currentTimeMillis()]) + '\n'
+            }
+        }
+        task.doLast {
+            if (build != null && window.exists()) {
+                def recorded = new JsonSlurper().parse(window) as Map
+                window.text = JsonOutput.toJson(recorded + [end: System.currentTimeMillis()]) + '\n'
+            }
+        }
+    }
+}
+
+// The compiles of one build, created when its first compile starts. A Java compiler daemon outlives the build and the
+// next build with the same options reuses it, writing on to the same log, so the report reads each log only from the
+// start of the build that the windows name. The windows of an earlier build and the logs of daemons that have ended are
+// removed; the log of a daemon still running is kept, as it may be reused.
+abstract class CompileMemoryBuild implements BuildService<CompileMemoryBuild.Parameters> {
+
+    interface Parameters extends BuildServiceParameters {
+        Property<File> getLogs()
+        Property<String> getBuild()
+    }
+
+    final long started = System.currentTimeMillis()
+
+    CompileMemoryBuild() {
+        def logs = parameters.logs.get()
+        new File(logs, 'tasks').deleteDir()
+        new File(logs, 'tasks').mkdirs()
+        logs.listFiles()?.each { File log ->
+            def pid = (log.name =~ /^(?:groovyc|javac)-(\d+)\.log$/)
+            if (pid.matches() && !ProcessHandle.of(pid.group(1) as long).present) {
+                log.delete()
+            }
+        }
+        new File(logs, 'build.json').text = JsonOutput.toJson([format: 1, build: parameters.build.get(), started: started]) + '\n'
     }
 }
