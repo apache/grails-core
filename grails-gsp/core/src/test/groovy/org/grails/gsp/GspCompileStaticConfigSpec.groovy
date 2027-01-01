@@ -447,6 +447,22 @@ class GspCompileStaticConfigSpec extends Specification {
         '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}">${this.it}/${it}</g:each>:${it}'                                                                            || [:]                    || 'outer:outer/inner:outer'
         '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}">${[1, 2].collect { n -> "${n}-${it}" }.join(\',\')}</g:each>:${it}'                                         || [:]                    || 'outer:1-inner,2-inner:outer'
         '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}"><% it = \'updated\' %>${it}</g:each>:${it}'                                                                 || [:]                    || 'outer:updated:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}">${(it = 7)}|${it}</g:each>:${it}'                                                                           || [:]                    || 'outer:7|7:outer'
+        '<%@ page model="String it = \'outer\'" %><% int counter = 10 %>${it}:<g:each in="${[\'inner\']}">${(it = counter++)}|${it}|${counter}</g:each>:${it}'                                   || [:]                    || 'outer:10|10|11:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}">${(it = \' hello \').trim()}|${it}</g:each>:${it}'                                                          || [:]                    || 'outer:hello| hello :outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}"><% def x = (it = \'chained\') %>${x}|${it}</g:each>:${it}'                                                  || [:]                    || 'outer:chained|chained:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}">${[1, 2].collect { n -> (it = n) }.join(\',\')}|${it}</g:each>:${it}'                                      || [:]                    || 'outer:1,2|2:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}"><% def b; (it, b) = [5, 6] %>${it},${b}</g:each>:${it}'                                                    || [:]                    || 'outer:5,6:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}"><% def b; (b, it) = [5, 6] %>${b},${it}</g:each>:${it}'                                                    || [:]                    || 'outer:5,6:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}"><% def b; (it, b) = [it, 6] %>${it},${b}</g:each>:${it}'                                                   || [:]                    || 'outer:inner,6:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}"><% (it, it) = [5, 6] %>${it}</g:each>:${it}'                                                                || [:]                    || 'outer:6:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[null, \'kept\']}">${(it ?= \'fallback\')}|${it},</g:each>:${it}'                                                         || [:]                    || 'outer:fallback|fallback,kept|kept,:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[[a: 1]]}"><% it.a = 2 %>${it.a}</g:each>:${it}'                                                                          || [:]                    || 'outer:2:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'outerLoop\']}"><g:each in="${[\'innerLoop\']}">${(it = 7)}|${it}</g:each>:${it}</g:each>:${it}'                        || [:]                    || 'outer:7|7:outerLoop:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'outerLoop\']}"><g:each in="${[\'innerLoop\']}"><% def b; (it, b) = [5, 6] %>${it},${b}</g:each>:${it}</g:each>:${it}'  || [:]                    || 'outer:5,6:outerLoop:outer'
+        '<%@ page model="String it = \'outer\'" %><% int calls = 0; def pair = { -> calls++; [5, 6] } %>${it}:<g:each in="${[\'inner\']}"><% def b; (it, b) = pair() %>${it},${b}|${calls}</g:each>:${it}' || [:]          || 'outer:5,6|1:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}"><% def b; def res = ((it, b) = [5, 6]) %>${res}|${it},${b}</g:each>:${it}'                                  || [:]                    || 'outer:[5, 6]|5,6:outer'
+        '<%@ page model="String it = \'outer\'" %><g:each in="${[\'inner\']}"><% def (it, b) = [5, 6]; out.print("${it},${b}") %></g:each>:${it}'                                               || [:]                    || '5,6:outer'
         '<%@ page model="String it = \'outer\'" %><g:each in="${[\'inner\']}"><% def it = \'local\'; out.print(it) %></g:each>:${it}'                                                            || [:]                    || 'local:outer'
         '<%@ page model="String it = \'outer\'; List<String> items" %><g:each in="${[\'inner\']}">${items.collect { it.toUpperCase() }.join(\',\')}:${items.collect { it -> it.toLowerCase() }.join(\',\')}:${it}</g:each>:${it}' || [items: ['a', 'B']] || 'A,B:a,b:inner:outer'
     }
@@ -464,11 +480,14 @@ class GspCompileStaticConfigSpec extends Specification {
         template.metaInfo.compilationException != null
         template.metaInfo.compilationException.message.contains('is not known here')
         !template.metaInfo.compilationException.message.contains('BUG!')
+        !template.metaInfo.compilationException.message.contains('groovy.lang.Binding')
 
         where:
         source << [
                 '<%@ page model="String it = \'outer\'" %><g:each in="${[1, 2]}">${it + 1}</g:each>',
                 '<%@ page model="String it = \'outer\'" %><g:each in="${[\'a\']}"><% it += \'b\' %>${it}</g:each>',
+                '<%@ page model="String it = \'outer\'" %><g:each in="${[1, 2]}">${it[0]}</g:each>',
+                '<%@ page model="Date it = new Date(0L)" %><g:each in="${[1, 2]}">${it * 2}</g:each>',
         ]
     }
 

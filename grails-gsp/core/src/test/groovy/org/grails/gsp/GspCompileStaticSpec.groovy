@@ -222,6 +222,8 @@ class GspCompileStaticSpec extends Specification {
         '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'x\']}"><g:collect in="${[\'a\', \'b\']}" expr="it.toUpperCase()">${it},</g:collect>:${it}</g:each>:${it}' || [:] || 'outer:A,B,:x:outer'
         '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\' hello \']}">${it.substring(1).trim().toUpperCase()}</g:each>:${it}'         || [:]              || 'outer:HELLO:outer'
         '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}">${it}</g:each>:${it}'                                             || [it: 'override'] || 'override:inner:override'
+        '<%@ page model="String it = \'outer\'" %><% int counter = 10 %>${it}:<g:each in="${[\'inner\']}"><g:wrap>${(it = counter++)}|${it}|${counter}</g:wrap>:${it}</g:each>:${it}' || [:] || 'outer:[10|10|11]:10:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}"><g:wrap><% def b; (it, b) = [5, 6] %>${it},${b}</g:wrap>:${it}</g:each>:${it}'                   || [:] || 'outer:[5,6]:5:outer'
     }
 
     def "should support message tag invocation"() {

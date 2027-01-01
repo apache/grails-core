@@ -30,11 +30,8 @@ import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.PropertyNode
 import org.codehaus.groovy.ast.Variable
-import org.codehaus.groovy.ast.expr.ArgumentListExpression
 import org.codehaus.groovy.ast.expr.BinaryExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
-import org.codehaus.groovy.ast.expr.ConstantExpression
-import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.ListExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
@@ -49,7 +46,6 @@ import org.codehaus.groovy.syntax.Types
 import org.codehaus.groovy.transform.stc.GroovyTypeCheckingExtensionSupport
 import org.codehaus.groovy.transform.stc.StaticTypesMarker
 
-import org.grails.gsp.GroovyPage
 import org.grails.taglib.index.TagLibraryIndex
 
 /**
@@ -140,6 +136,10 @@ class GroovyPageTypeCheckingExtension extends GroovyTypeCheckingExtensionSupport
         }
 
         unresolvedProperty { PropertyExpression pe ->
+            if (isImplicitItVariable(pe)) {
+                currentScope.dynamicProperties << pe
+                return makeDynamic(pe)
+            }
             if (isOperatorReceiver(pe)) {
                 return null
             }
@@ -271,8 +271,14 @@ class GroovyPageTypeCheckingExtension extends GroovyTypeCheckingExtensionSupport
         }
     }
 
-    private static String describe(Expression expression) {
-        expression instanceof VariableExpression ? "[${((VariableExpression) expression).name}]" : 'this value'
+    private String describe(Expression expression) {
+        if (expression instanceof VariableExpression) {
+            return "[${((VariableExpression) expression).name}]"
+        }
+        if (isImplicitItVariable(expression)) {
+            return '[it]'
+        }
+        'this value'
     }
 
     private void reportUndeclaredDynamicVariables(MethodNode methodNode) {
@@ -350,8 +356,9 @@ class GroovyPageTypeCheckingExtension extends GroovyTypeCheckingExtensionSupport
      *
      * <p>When the page declares a model field or property named {@code it}, Groovy resolves
      * {@code it} to that class member before static type checking runs. Inside an implicit iteration
-     * tag body, such references are rewritten to read the current loop element from the page binding
-     * so the loop element shadows the model field while leaving references outside the tag bound to
+     * tag body, such references are rewritten to access the current loop element via the page
+     * binding ({@code this.getBinding().it}) so reads, assignments, and tuple assignments target
+     * the loop element and shadow the model field while leaving references outside the tag bound to
      * the typed model field.</p>
      */
     private Set<String> collectImplicitItVariables(MethodNode methodNode) {
@@ -397,25 +404,11 @@ class GroovyPageTypeCheckingExtension extends GroovyTypeCheckingExtensionSupport
                     visitClosureExpression(closure)
                     return closure
                 }
-                if (rebindModelFieldIt && implicitItDepth > 0 &&
-                        exp instanceof BinaryExpression && !(exp instanceof DeclarationExpression)) {
-                    BinaryExpression binary = (BinaryExpression) exp
-                    if (Types.isAssignment(binary.operation.type) &&
-                            isImplicitItReference(binary.leftExpression, declaringClass)) {
-                        Expression transformedRight = transform(binary.rightExpression)
-                        if (binary.operation.type == Types.ASSIGN) {
-                            return createChangeItCall(transformedRight, binary)
-                        }
-                        reportOperatorOnUnknownType(binary)
-                        binary.setRightExpression(transformedRight)
-                        return binary
-                    }
-                }
                 if (implicitItDepth > 0 && exp instanceof VariableExpression) {
                     VariableExpression ve = (VariableExpression) exp
                     if (isImplicitItReference(ve, declaringClass)) {
                         if (rebindModelFieldIt) {
-                            return createBindingItCall(ve, positions)
+                            return createBindingItProperty(ve, positions)
                         }
                         positions.add(positionOf(ve))
                     }
@@ -461,26 +454,15 @@ class GroovyPageTypeCheckingExtension extends GroovyTypeCheckingExtensionSupport
         false
     }
 
-    private static MethodCallExpression createBindingItCall(VariableExpression ve, Set<String> positions) {
+    private static PropertyExpression createBindingItProperty(VariableExpression ve, Set<String> positions) {
         VariableExpression thisExpr = new VariableExpression('this')
         MethodCallExpression getBindingCall = new MethodCallExpression(
                 thisExpr, 'getBinding', MethodCallExpression.NO_ARGUMENTS)
         getBindingCall.implicitThis = false
-        MethodCallExpression getVariableCall = new MethodCallExpression(
-                getBindingCall, 'getVariable', new ArgumentListExpression(new ConstantExpression('it')))
-        getVariableCall.implicitThis = false
-        getVariableCall.setSourcePosition(ve)
-        positions.add(positionOf(getVariableCall))
-        getVariableCall
-    }
-
-    private static MethodCallExpression createChangeItCall(Expression value, Expression source) {
-        VariableExpression thisExpr = new VariableExpression('this')
-        MethodCallExpression call = new MethodCallExpression(
-                thisExpr, 'changeItVariable', new ArgumentListExpression(value))
-        call.implicitThis = false
-        call.setSourcePosition(source)
-        call
+        PropertyExpression bindingIt = new PropertyExpression(getBindingCall, 'it')
+        bindingIt.setSourcePosition(ve)
+        positions.add(positionOf(bindingIt))
+        bindingIt
     }
 
     private static boolean isImplicitItForLoop(ForStatement forLoop) {
@@ -513,8 +495,10 @@ class GroovyPageTypeCheckingExtension extends GroovyTypeCheckingExtensionSupport
             return 'it' == ((VariableExpression) expression).name &&
                     currentScope.implicitItVariables?.contains(positionOf(expression))
         }
-        expression instanceof MethodCallExpression &&
-                'getVariable' == ((MethodCallExpression) expression).methodAsString &&
+        expression instanceof PropertyExpression &&
+                'it' == ((PropertyExpression) expression).propertyAsString &&
+                ((PropertyExpression) expression).objectExpression instanceof MethodCallExpression &&
+                'getBinding' == ((MethodCallExpression) ((PropertyExpression) expression).objectExpression).methodAsString &&
                 currentScope.implicitItVariables?.contains(positionOf(expression))
     }
 
