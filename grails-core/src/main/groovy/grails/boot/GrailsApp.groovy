@@ -412,7 +412,7 @@ class GrailsApp extends SpringApplication {
                                     try {
                                         refused = recompile(changed, retried, compilerConfig, location)
                                     }
-                                    catch (IOException | RuntimeException e) {
+                                    catch (IOException | RuntimeException | LinkageError e) {
                                         log.error('Development recompilation failed unexpectedly: {}', e.message, e)
                                         refused = (changed + retried).findAll { File file -> file.exists() }
                                     }
@@ -729,6 +729,9 @@ class GrailsApp extends SpringApplication {
 
     /**
      * Compiles Java files together, isolating any that have errors so they do not hold back valid ones.
+     * Each compilation attempt writes to an isolated temporary directory and only successful outputs are
+     * copied into {@code compilerConfig.targetDirectory}, preventing failed attempts from leaking partial
+     * class files.
      *
      * @return the Java files that did not compile, with their formatted diagnostics
      */
@@ -737,9 +740,20 @@ class GrailsApp extends SpringApplication {
         if (!files) {
             return refused
         }
-        JavaCompiler.CompilationResult result = JavaCompiler.compile(compilerConfig, files as File[])
-        if (result.success) {
-            return refused
+        JavaCompiler.CompilationResult result
+        Path attemptDir = Files.createTempDirectory('grails-java-attempt')
+        try {
+            CompilerConfiguration attemptConfig = javaConfig(compilerConfig, attemptDir.toFile(), [compilerConfig.targetDirectory])
+            result = JavaCompiler.compile(attemptConfig, files as File[])
+            if (result.success) {
+                if (compilerConfig.targetDirectory != null) {
+                    copyDirectory(attemptDir, compilerConfig.targetDirectory.toPath())
+                }
+                return refused
+            }
+        }
+        finally {
+            deleteRecursively(attemptDir)
         }
         String fallbackMessage = formatJavaErrors(result.diagnostics)
         if (files.size() == 1) {
