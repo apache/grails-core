@@ -23,6 +23,8 @@ import java.sql.Connection
 import org.hibernate.StatelessSession
 import org.hibernate.Transaction
 import org.hibernate.dialect.H2Dialect
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.support.DefaultTransactionDefinition
 import spock.lang.Specification
 import spock.util.environment.RestoreSystemProperties
 
@@ -365,8 +367,17 @@ class StatelessSessionMultiConnectionSpec extends Specification {
             }
         }
 
-        expect: 'withTransaction and withNewSession on withTenant leave unqualified calls on the ambient tenant'
+        expect: 'withTransaction, withNewTransaction, withSession, and withNewSession on withTenant leave unqualified calls on the ambient tenant'
         StatelessDiscTenantItem.withTenant('t2').withTransaction { StatelessDiscTenantItem.count() } == 2L
+        StatelessDiscTenantItem.withTenant('t2').withTransaction([readOnly: true]) { StatelessDiscTenantItem.count() } == 2L
+        StatelessDiscTenantItem.withTenant('t2').withTransaction(new DefaultTransactionDefinition(TransactionDefinition.PROPAGATION_REQUIRED)) {
+            StatelessDiscTenantItem.count()
+        } == 2L
+        StatelessDiscTenantItem.withTenant('t2').withNewTransaction { StatelessDiscTenantItem.count() } == 2L
+        StatelessDiscTenantItem.withTenant('t2').withNewTransaction([readOnly: true]) { StatelessDiscTenantItem.count() } == 2L
+        StatelessDiscTenantItem.withNewSession {
+            StatelessDiscTenantItem.withTenant('t2').withSession { StatelessDiscTenantItem.count() }
+        } == 2L
         StatelessDiscTenantItem.withTenant('t2').withNewSession { StatelessDiscTenantItem.count() } == 2L
 
         and: 'direct domain operation on withTenant targets t2'
@@ -379,6 +390,103 @@ class StatelessSessionMultiConnectionSpec extends Specification {
             ss.createSelectionQuery('select i.name from StatelessDiscTenantItem i order by i.name', String).list()
         } == ['t2-only']
         StatelessDiscTenantItem.withTransaction { StatelessDiscTenantItem.count() } == 2L
+
+        cleanup:
+        System.clearProperty(SystemPropertyTenantResolver.PROPERTY_NAME)
+        datastore?.close()
+    }
+
+    void 'withTenant in DISCRIMINATOR mode targets requested tenant for save, insert, HQL queries, HQL updates, and withStatelessSession under ambient t1'() {
+        given:
+        String prefix = "h7_ss_disc_hql_${UUID.randomUUID().toString().replace('-', '')}"
+        Map<String, Object> config = [
+                'grails.gorm.multiTenancy.mode'          : MultiTenancySettings.MultiTenancyMode.DISCRIMINATOR,
+                'grails.gorm.multiTenancy.tenantResolver': new SystemPropertyTenantResolver(),
+                'dataSource.url'                         : "jdbc:h2:mem:${prefix};DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000".toString(),
+                'dataSource.dbCreate'                    : 'create-drop',
+                'dataSource.dialect'                     : H2Dialect.name,
+                'hibernate.hbm2ddl.auto'                 : 'create-drop',
+                'hibernate.cache.use_second_level_cache' : false,
+                'hibernate.cache.use_query_cache'        : false
+        ] as Map<String, Object>
+
+        HibernateDatastore datastore = new HibernateDatastore(
+                DatastoreUtils.createPropertyResolver(config),
+                StatelessDiscTenantItem
+        )
+
+        and: 'ambient tenant is t1 with two initial rows (one sharing a name with t2)'
+        System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 't1')
+        StatelessDiscTenantItem.withTransaction {
+            new StatelessDiscTenantItem(name: 't1-only').save(flush: true, failOnError: true)
+            new StatelessDiscTenantItem(name: 'shared-name').save(flush: true, failOnError: true)
+        }
+
+        when: 'saving and inserting via withTenant(t2) under ambient tenant t1'
+        StatelessDiscTenantItem savedInT2 = null
+        StatelessDiscTenantItem insertedInT2 = null
+        StatelessDiscTenantItem.withTransaction {
+            savedInT2 = StatelessDiscTenantItem.withTenant('t2').save(
+                    new StatelessDiscTenantItem(name: 'shared-name'),
+                    [flush: true, failOnError: true]
+            )
+            insertedInT2 = StatelessDiscTenantItem.withTenant('t2').insert(
+                    new StatelessDiscTenantItem(name: 't2-inserted'),
+                    [flush: true, failOnError: true]
+            )
+        }
+
+        then: 'writes persisted under t2 while ambient t1 count did not increase'
+        savedInT2.tenantId == 't2'
+        insertedInT2.tenantId == 't2'
+        StatelessDiscTenantItem.withTransaction { StatelessDiscTenantItem.count() } == 2L
+        StatelessDiscTenantItem.withTransaction { StatelessDiscTenantItem.withTenant('t2').count() } == 2L
+
+        and: 'Hibernate HQL executeQuery, findAll, and find via withTenant(t2) are scoped to t2'
+        StatelessDiscTenantItem.withTransaction {
+            StatelessDiscTenantItem.withTenant('t2').executeQuery(
+                    'select i.name from StatelessDiscTenantItem i order by i.name'
+            )
+        } == ['shared-name', 't2-inserted']
+
+        StatelessDiscTenantItem.withTransaction {
+            StatelessDiscTenantItem.withTenant('t2').findAll(
+                    'from StatelessDiscTenantItem i order by i.name'
+            )*.name
+        } == ['shared-name', 't2-inserted']
+
+        StatelessDiscTenantItem.withTransaction {
+            StatelessDiscTenantItem.withTenant('t2').find(
+                    'from StatelessDiscTenantItem i where i.name = :name',
+                    [name: 't2-inserted']
+            )?.tenantId
+        } == 't2'
+
+        StatelessDiscTenantItem.withTransaction {
+            StatelessDiscTenantItem.withTenant('t2').find(
+                    'from StatelessDiscTenantItem i where i.name = :name',
+                    [name: 't1-only']
+            )
+        } == null
+
+        when: 'executing an HQL update via withTenant(t2) matching a name present in both t1 and t2'
+        Integer updatedCount = StatelessDiscTenantItem.withTransaction {
+            StatelessDiscTenantItem.withTenant('t2').executeUpdate(
+                    'update StatelessDiscTenantItem i set i.name = :newName where i.name = :oldName',
+                    [newName: 't2-renamed', oldName: 'shared-name']
+            )
+        }
+
+        then: 'only the t2 row is updated and t1 remains untouched'
+        updatedCount == 1
+        StatelessDiscTenantItem.withTransaction {
+            StatelessDiscTenantItem.executeQuery(
+                    'select i.name from StatelessDiscTenantItem i order by i.name'
+            )
+        } == ['shared-name', 't1-only']
+        StatelessDiscTenantItem.withTenant('t2').withStatelessSession { StatelessSession ss ->
+            ss.createSelectionQuery('select i.name from StatelessDiscTenantItem i order by i.name', String).list()
+        } == ['t2-inserted', 't2-renamed']
 
         cleanup:
         System.clearProperty(SystemPropertyTenantResolver.PROPERTY_NAME)

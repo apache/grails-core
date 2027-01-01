@@ -410,6 +410,7 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
                 }
             } finally {
                 restoreTransactionState(
+                        previousActiveSynchronization,
                         synchronizationCleared,
                         previousSynchronizations,
                         txMetadataCleared,
@@ -468,6 +469,7 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
     }
 
     private void restoreTransactionState(
+            boolean previousActiveSynchronization,
             boolean synchronizationCleared,
             List<TransactionSynchronization> previousSynchronizations,
             boolean txMetadataCleared,
@@ -478,13 +480,15 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
             boolean sessionHolderUnbound,
             SessionHolder previousSessionHolder,
             List<SuspendedConnectionHolder> suspendedConnectionHolders) {
-        if (synchronizationCleared) {
+        if (synchronizationCleared || !previousActiveSynchronization) {
             if (TransactionSynchronizationManager.isSynchronizationActive()) {
                 TransactionSynchronizationManager.clearSynchronization();
             }
-            TransactionSynchronizationManager.initSynchronization();
-            for (TransactionSynchronization sync : previousSynchronizations) {
-                TransactionSynchronizationManager.registerSynchronization(sync);
+            if (synchronizationCleared) {
+                TransactionSynchronizationManager.initSynchronization();
+                for (TransactionSynchronization sync : previousSynchronizations) {
+                    TransactionSynchronizationManager.registerSynchronization(sync);
+                }
             }
         }
         if (txMetadataCleared) {
@@ -493,14 +497,14 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
             TransactionSynchronizationManager.setCurrentTransactionReadOnly(previousTransactionReadOnly);
             TransactionSynchronizationManager.setCurrentTransactionIsolationLevel(previousTransactionIsolationLevel);
         }
-        if (sessionHolderUnbound && !TransactionSynchronizationManager.hasResource(sessionFactory)) {
+        if (sessionHolderUnbound) {
+            TransactionSynchronizationManager.unbindResourceIfPossible(sessionFactory);
             TransactionSynchronizationManager.bindResource(sessionFactory, previousSessionHolder);
         }
         for (int i = suspendedConnectionHolders.size() - 1; i >= 0; i--) {
             SuspendedConnectionHolder suspended = suspendedConnectionHolders.get(i);
-            if (!TransactionSynchronizationManager.hasResource(suspended.dataSource())) {
-                TransactionSynchronizationManager.bindResource(suspended.dataSource(), suspended.holder());
-            }
+            TransactionSynchronizationManager.unbindResourceIfPossible(suspended.dataSource());
+            TransactionSynchronizationManager.bindResource(suspended.dataSource(), suspended.holder());
         }
     }
 
