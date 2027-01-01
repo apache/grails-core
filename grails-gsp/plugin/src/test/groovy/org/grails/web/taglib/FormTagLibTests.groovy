@@ -399,6 +399,34 @@ class FormTagLibTests extends Specification implements TagLibUnitTest<FormTagLib
                 '<input type="submit" formaction="/con/action?requestDataValueProcessorParamName=paramValue" id="formElementId" value="My Button" />'
     }
 
+    def testFormActionSubmitWithAURLKeepsTheRecordIdAndTheParams() {
+        given:
+        unRegisterRequestDataValueProcessor()
+        webRequest.controllerName = 'order'
+
+        expect:
+        tagLib.formActionSubmit([
+                url: [
+                        controller: 'book',
+                        action: 'delete',
+                        id: 7,
+                        params: [lang: 'en']
+                ],
+                value: 'Delete'
+        ]).toString() ==
+                '<input type="submit" formaction="/book/delete/7?lang=en" value="Delete" />'
+    }
+
+    def testFormActionSubmitWithOnlyAValueUsesTheDefaultActionOfTheCurrentController() {
+        given:
+        unRegisterRequestDataValueProcessor()
+        webRequest.controllerName = 'order'
+
+        expect:
+        tagLib.formActionSubmit([value: 'Delete']).toString() ==
+                '<input type="submit" formaction="/order" value="Delete" />'
+    }
+
     def testActionSubmitImageWithoutAction() {
         given:
         unRegisterRequestDataValueProcessor()

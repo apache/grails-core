@@ -149,7 +149,7 @@ grails.plugin.fields.widgetPrefix = "input-"
 
 === Changes in tags
 
-* The `f:input` tag was deprecated because the name was confusing. Use the new `f:widget` tag instead.
+* The `f:input` tag was deprecated because the name was confusing, and removed in Grails 8. Use the `f:widget` tag instead.
 * The `f:displayWidget` tag was added. It outputs the widget for display purposes, without the wrapper (similar to the `widget` tag).
 
 
