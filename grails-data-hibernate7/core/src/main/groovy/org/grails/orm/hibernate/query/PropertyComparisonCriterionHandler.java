@@ -23,31 +23,24 @@ import jakarta.persistence.criteria.Predicate;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 
-import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.query.Query;
 
 /**
- * Handles criteria comparing two properties against each other.
- *
- * @since 8.0.1
+ * Converts the comparison of two properties.
  */
 class PropertyComparisonCriterionHandler implements InternalCriterionHandler<Query.PropertyComparisonCriterion> {
 
     @Override
     @SuppressWarnings("unchecked")
     public Predicate handle(CriterionContext context, Query.PropertyComparisonCriterion c) {
-        Expression<?> propertyPath = context.resolvePath(c.getProperty());
-        if (propertyPath == null) {
-            String className = context.getEntity() != null ? context.getEntity().getJavaClass().getName() : "unknown";
-            throw new ConfigurationException("Cannot use property comparison criteria on non-existent property [" + c.getProperty() + "] of class [" + className + "]");
-        }
-        Expression<?> otherPropertyPath = context.resolvePath(c.getOtherProperty());
-        if (otherPropertyPath == null) {
-            String className = context.getEntity() != null ? context.getEntity().getJavaClass().getName() : "unknown";
-            throw new ConfigurationException("Cannot use property comparison criteria on non-existent property [" + c.getOtherProperty() + "] of class [" + className + "]");
-        }
-
+        JpaQueryContext fromsByProvider = context.getQueryContext();
         HibernateCriteriaBuilder criteriaBuilder = context.getCriteriaBuilder();
+        Expression<?> propertyPath = fromsByProvider.getFullyQualifiedExpression(c.getProperty());
+        Expression<?> otherPropertyPath = fromsByProvider.getFullyQualifiedExpression(c.getOtherProperty());
+
+        if (propertyPath == null || otherPropertyPath == null) {
+            return null;
+        }
 
         if (c instanceof Query.EqualsProperty) {
             return criteriaBuilder.equal(propertyPath, otherPropertyPath);

@@ -53,7 +53,7 @@ If no records are found with the above criteria, an empty List is returned.
 
 In Hibernate 7, the criteria builder has been completely rewritten to leverage the JPA Criteria API. The `HibernateCriteriaBuilder` implements the GORM criteria DSL and provides seamless integration with Hibernate 7 features.
 
-The DSL supports all standard GORM criteria methods such as `eq`, `ne`, `gt`, `lt`, `ge`, `le`, `between`, `like`, `ilike`, `in`, `isNull`, `isNotNull`, `isEmpty`, `isNotEmpty`, and more. `ne` does not return the rows whose property is `null`, as SQL does; add `isNull` in an `or` to include them, as in `or { ne('qty', 2); isNull('qty') }`.
+The DSL supports all standard GORM criteria methods such as `eq`, `ne`, `gt`, `lt`, `ge`, `le`, `between`, `like`, `ilike`, `in`, `isNull`, `isNotNull`, `isEmpty`, `isNotEmpty`, and more.
 
 [source,groovy]
 ----
@@ -280,7 +280,7 @@ def peopleWithShortFirstNames = c.list {
 
 Inside an association block, such as `pets { ... }`, the condition restricts the association, as the other criteria in the block do, and `{alias}` stands for the table alias of the association instead. This includes an association block inside an `and`, `or` or `not` block.
 
-A <<querying-detachedCriteria,detached criteria>> accepts `sqlRestriction` too.
+A <<detachedCriteria,detached criteria>> accepts `sqlRestriction` too.
 
 ==== SQL Projections
 

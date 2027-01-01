@@ -18,9 +18,11 @@
  */
 package org.grails.orm.hibernate.query;
 
+import jakarta.persistence.criteria.AbstractQuery;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Subquery;
 
+import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 import org.hibernate.query.criteria.JpaSubQuery;
 
 import org.grails.datastore.mapping.query.Query;
@@ -28,21 +30,21 @@ import org.grails.datastore.mapping.query.api.QueryableCriteria;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
 
 /**
- * Handles {@link Query.Exists} subquery criteria.
- *
- * @since 8.0.1
+ * Converts an exists subquery.
  */
 class ExistsCriterionHandler implements InternalCriterionHandler<Query.Exists> {
 
     @Override
-    @SuppressWarnings("unchecked")
     public Predicate handle(CriterionContext context, Query.Exists exists) {
-        QueryableCriteria<?> subqueryCriteria = exists.getSubquery();
+        AbstractQuery<?> criteriaQuery = context.getCriteriaQuery();
+        JpaQueryContext fromsByProvider = context.getQueryContext();
+        HibernateCriteriaBuilder criteriaBuilder = context.getCriteriaBuilder();
+        QueryableCriteria subqueryCriteria = exists.getSubquery();
         GrailsHibernatePersistentEntity subqueryEntity = (GrailsHibernatePersistentEntity) subqueryCriteria.getPersistentEntity();
-        Subquery<?> subquery = context.getCriteriaQuery().subquery(subqueryEntity.getJavaClass());
+        Subquery<?> subquery = criteriaQuery.subquery(subqueryEntity.getJavaClass());
         var creator = context.subqueryCreator(new Query.ProjectionList(), subqueryCriteria);
-        creator.setParentContext(context.getQueryContext());
+        creator.setParentContext(fromsByProvider);
         creator.populateSubquery((JpaSubQuery) subquery);
-        return context.getCriteriaBuilder().exists(subquery);
+        return criteriaBuilder.exists(subquery);
     }
 }

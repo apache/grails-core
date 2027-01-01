@@ -23,11 +23,7 @@ import jakarta.persistence.criteria.Predicate;
 import org.grails.datastore.mapping.query.Query;
 
 /**
- * Internal strategy interface for converting a specific {@link Query.QueryElement}
- * into a JPA {@link Predicate} using the provided {@link CriterionContext}.
- *
- * @param <T> the query element type
- * @since 8.0.1
+ * Converts one kind of {@link Query.QueryElement} into a JPA {@link Predicate}.
  */
 @FunctionalInterface
 interface InternalCriterionHandler<T extends Query.QueryElement> {

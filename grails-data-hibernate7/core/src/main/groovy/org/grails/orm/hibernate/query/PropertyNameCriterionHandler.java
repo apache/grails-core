@@ -23,26 +23,18 @@ import jakarta.persistence.criteria.Predicate;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 
-import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.query.Query;
 
 /**
- * Handles criteria checking nullness or emptiness of a property.
- *
- * @since 8.0.1
+ * Converts a test of a property for null or for being empty.
  */
 class PropertyNameCriterionHandler implements InternalCriterionHandler<Query.PropertyNameCriterion> {
 
     @Override
     public Predicate handle(CriterionContext context, Query.PropertyNameCriterion c) {
-        String propertyName = c.getProperty();
-        Expression<?> propertyPath = context.resolvePath(propertyName);
-        if (propertyPath == null) {
-            String className = context.getEntity() != null ? context.getEntity().getJavaClass().getName() : "unknown";
-            throw new ConfigurationException("Cannot use property criteria on non-existent property [" + propertyName + "] of class [" + className + "]");
-        }
+        JpaQueryContext fromsByProvider = context.getQueryContext();
         HibernateCriteriaBuilder criteriaBuilder = context.getCriteriaBuilder();
-
+        Expression<?> propertyPath = fromsByProvider.getFullyQualifiedExpression(c.getProperty());
         if (((Object) c) instanceof Query.IsNull) {
             return criteriaBuilder.isNull(propertyPath);
         } else if (((Object) c) instanceof Query.IsNotNull) {
@@ -52,7 +44,6 @@ class PropertyNameCriterionHandler implements InternalCriterionHandler<Query.Pro
         } else if (((Object) c) instanceof Query.IsNotEmpty) {
             return criteriaBuilder.isNotEmpty(context.resolveCollectionPath(propertyPath));
         }
-
         throw new UnsupportedOperationException("Unsupported property name criterion: " + c.getClass().getName());
     }
 }

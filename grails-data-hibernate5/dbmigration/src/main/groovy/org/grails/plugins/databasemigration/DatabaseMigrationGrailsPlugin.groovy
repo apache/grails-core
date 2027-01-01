@@ -38,10 +38,6 @@ class DatabaseMigrationGrailsPlugin extends Plugin {
     static final String CONFIG_MAIN_PREFIX = 'grails.plugin.databasemigration'
 
     def grailsVersion = '8.0.0-SNAPSHOT > *'
-    def pluginExcludes = [
-            '**/testapp/**',
-            'grails-app/views/error.gsp'
-    ]
 
     def title = 'Grails Database Migration Plugin' // Headline display name of the plugin
     def author = 'Apache Grails Team'

@@ -36,6 +36,8 @@ class UrlMappings {
         "500"(controller: 'failing', action: 'errorHandler', exception: StackOverflowError)
         "500"(controller: 'failing', action: 'forwardingErrorHandler', exception: ArithmeticException)
         "500"(controller: 'failing', action: 'includingErrorHandler', exception: NoSuchElementException)
+        "500"(controller: 'taskRequest', action: 'errorPage', exception: TaskRequestFailureFilter.TaskRequestFailure)
+        "418"(controller: 'taskRequest', action: 'errorPage')
         "413"(controller: 'upload', action: 'tooLarge')
         "404"(view: '/notFound')
     }
