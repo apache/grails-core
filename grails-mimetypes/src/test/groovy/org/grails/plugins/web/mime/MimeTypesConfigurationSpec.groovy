@@ -40,6 +40,7 @@ import grails.core.GrailsApplication
 import grails.spring.BeanBuilder
 import grails.web.mime.MimeType
 import grails.web.mime.MimeTypeProvider
+import grails.web.mime.MimeTypeResolver
 import org.grails.web.mime.DefaultMimeUtility
 import org.grails.web.mime.GrailsContentNegotiationStrategy
 import org.grails.web.mime.GrailsMimeTypesWebMvcConfigurer
@@ -155,6 +156,24 @@ class MimeTypesConfigurationSpec extends Specification {
         "Spring MVC's handler adapter"    | HandlerAdapterCycleConfiguration
     }
 
+    void 'a MIME type provider that needs the MIME type resolver starts, and its MIME types are known'() {
+        given: 'a provider built with the resolver, as a renderer is built with the GSP page locator, which is given it'
+        def context = new AnnotationConfigWebApplicationContext()
+        context.allowCircularReferences = false
+        context.servletContext = new MockServletContext()
+        context.register(ResolverCycleConfiguration)
+
+        when:
+        context.refresh()
+
+        then:
+        context.getBean('resolverAwareMimeTypeProvider', ResolverAwareMimeTypeProvider).mimeTypeResolver.is(context.getBean(MimeTypeResolver))
+        context.getBean('mimeTypes', MimeType[]).find { it.name == 'application/vnd.acme+json' }
+
+        cleanup:
+        context.close()
+    }
+
     void 'the data formats grails.mime.types declares are registered with Spring MVC, in place of the defaults'() {
         when:
         Map<String, MediaType> mappings = mediaTypeMappings([json: 'application/vnd.acme+json', csv: 'text/csv', html: 'text/html'])
@@ -268,6 +287,38 @@ class MimeTypesConfigurationSpec extends Specification {
                     [] as MimeType[]
                 }
             }
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableWebMvc
+    @Import(MimeTypesConfiguration)
+    static class ResolverCycleConfiguration {
+
+        @Bean
+        GrailsApplication grailsApplication(ApplicationContext applicationContext) {
+            def application = new DefaultGrailsApplication()
+            application.setApplicationContext(applicationContext)
+            application
+        }
+
+        @Bean
+        ResolverAwareMimeTypeProvider resolverAwareMimeTypeProvider(MimeTypeResolver mimeTypeResolver) {
+            new ResolverAwareMimeTypeProvider(mimeTypeResolver)
+        }
+    }
+
+    static class ResolverAwareMimeTypeProvider implements MimeTypeProvider {
+
+        final MimeTypeResolver mimeTypeResolver
+
+        ResolverAwareMimeTypeProvider(MimeTypeResolver mimeTypeResolver) {
+            this.mimeTypeResolver = mimeTypeResolver
+        }
+
+        @Override
+        MimeType[] getMimeTypes() {
+            [new MimeType('application/vnd.acme+json', 'acme')] as MimeType[]
         }
     }
 
