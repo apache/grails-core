@@ -238,6 +238,30 @@ class SubqueryAliasSpec extends Specification {
     }
 
     @Rollback
+    @Unroll
+    void "a number compared with a subquery that selects text is compared as before, with a warning: #comparison"() {
+        given:
+        twoClubs()
+        List found = null
+
+        when:
+        def output = stderrWhile {
+            found = Team.createCriteria().list {
+                delegate."$comparison"('id', new DetachedCriteria(Team).build { eq('name', 'nobody') }.property('name'))
+            }
+        }
+
+        then:
+        found.size() == size
+        output.contains('the database converts one of them')
+
+        where:
+        comparison | size
+        'inList'   | 0
+        'notIn'    | 2
+    }
+
+    @Rollback
     void "a text property compared by order with a subquery that selects no text is compared as before"() {
         given:
         twoClubs()

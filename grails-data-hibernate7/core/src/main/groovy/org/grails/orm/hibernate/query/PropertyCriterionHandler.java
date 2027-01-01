@@ -34,6 +34,8 @@ import org.hibernate.query.criteria.JpaSubQuery;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.springframework.util.ClassUtils;
+
 import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.query.Projections;
@@ -292,14 +294,34 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
     }
 
     /**
-     * The type that a subquery selects, which is not the type of the compared expression when its projection counts,
-     * averages or names a property of another type.
+     * The type that a subquery is given. A query has always given it the type of the compared expression, which is kept,
+     * except where the subquery selects a number and the expression is a number or text, as a count does.
      */
     private static Class<?> selectedType(CriterionContext context, Expression<?> compared, QueryableCriteria<?> criteria,
             Query.ProjectionList projections) {
+        Class<?> expected = compared.getJavaType();
+        Class<?> selected = projectedType(context, expected, criteria, projections);
+        if (selected == expected) {
+            return expected;
+        }
+        if (isNumber(selected) && (isNumber(expected) || expected == String.class)) {
+            return selected;
+        }
+        LOG.warn("A [{}] is compared with a subquery of [{}] that selects a [{}], so the database converts one of them. " +
+                "Select a value of the type that is compared", expected.getSimpleName(),
+                criteria.getPersistentEntity().getName(), selected.getSimpleName());
+        return expected;
+    }
+
+    private static boolean isNumber(Class<?> type) {
+        return Number.class.isAssignableFrom(ClassUtils.resolvePrimitiveIfNecessary(type));
+    }
+
+    private static Class<?> projectedType(CriterionContext context, Class<?> expected, QueryableCriteria<?> criteria,
+            Query.ProjectionList projections) {
         // an association is compared with whatever identifies the instance, which the type of the property stands for
         boolean association = criteria.getPersistentEntity().getMappingContext()
-                .getPersistentEntity(compared.getJavaType().getName()) != null;
+                .getPersistentEntity(expected.getName()) != null;
         if (!association && !projections.isEmpty()) {
             Query.Projection first = projections.getProjectionList().get(0);
             if (first instanceof Query.CountProjection || first instanceof Query.CountDistinctProjection) {
@@ -318,7 +340,7 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
                 }
             }
         }
-        return compared.getJavaType();
+        return expected;
     }
 
     static Predicate handleRLike(CriterionContext context, Expression<String> propertyPath, Query.RLike c) {
