@@ -283,7 +283,8 @@ This option defaults to `false`, so if you have an older domain class that doesn
 grails.plugin.springsecurity.ui.encodePassword = true
 ----
 
-h4. Strategy classes
+[[ui-strategy-classes]]
+=== Strategy classes
 
 The plugin's `SpringSecurityUiService` implements several "`strategy`" interfaces to make it possible to override its functionality in a more fine-grained way.
 
@@ -302,7 +303,13 @@ These are defined by interfaces in the `grails.plugin.springsecurity.ui.strategy
 
 The controllers, taglib, and even the service never call strategy methods directly on the service, only via a strategy interface.
 
-Each interface has a default implementation, e.g. `DefaultAclStrategy`, `DefaultErrorsStrategy`, etc., and these simply delegate to `SpringSecurityUiService` (except for `MailStrategy`, which has `MailPluginMailStrategy` as its default implementation which uses the Mail plugin to send emails). Each of the default implementations is registered as a Spring bean:
+Each interface has a default implementation, e.g. `DefaultAclStrategy`, `DefaultErrorsStrategy`, etc. Most of these simply delegate to `SpringSecurityUiService`. The exceptions are:
+
+* `DefaultErrorsStrategy`, which handles errors itself: it logs the problem, discards the domain class instance and marks the transaction rollback-only.
+* `DefaultPropertiesStrategy`, which handles properties itself: it maps the names the plugin uses for the properties of the user, role and requestmap domain classes, such as `username`, to the names the security configuration sets for them, such as `grails.plugin.springsecurity.userLookup.usernamePropertyName`.
+* `MailPluginMailStrategy`, the default implementation of `MailStrategy`, which uses the Mail plugin to send emails.
+
+`DefaultErrorsStrategy` and `DefaultPropertiesStrategy` log under the `grails.plugin.springsecurity.ui.SpringSecurityUiService` logger. Each of the default implementations is registered as a Spring bean:
 
 * `uiAclStrategy`
 * `uiErrorsStrategy`
@@ -327,6 +334,40 @@ beans = {
 ----
 
 and yours will be used instead.
+
+To change only part of the error or property handling, extend `DefaultErrorsStrategy` or `DefaultPropertiesStrategy` and override the methods to change. A bean of a subclass is given the beans the default implementation needs without any wiring: `messageSource` for `DefaultErrorsStrategy`, and `grailsApplication` and `uiErrorsStrategy` for `DefaultPropertiesStrategy`. For example, to report every exception before it is handled the default way:
+
+[source,groovy]
+.src/main/groovy/com/myapp/MyErrorsStrategy.groovy
+----
+package com.myapp
+
+import org.springframework.transaction.TransactionStatus
+
+import grails.plugin.springsecurity.ui.strategy.DefaultErrorsStrategy
+
+class MyErrorsStrategy extends DefaultErrorsStrategy {
+
+    @Override
+    void handleException(Throwable t, bean, Map properties, source, String operation,
+                         TransactionStatus transactionStatus) {
+        // report the exception here
+        super.handleException(t, bean, properties, source, operation, transactionStatus)
+    }
+}
+----
+
+[source,groovy]
+.grails-app/conf/spring/resources.groovy
+----
+import com.myapp.MyErrorsStrategy
+
+beans = {
+   uiErrorsStrategy(MyErrorsStrategy)
+}
+----
+
+The `ErrorsStrategy` and `PropertiesStrategy` methods of `SpringSecurityUiService`, such as `handleException` and `setProperties`, handle errors and properties the way `DefaultErrorsStrategy` and `DefaultPropertiesStrategy` do, whichever strategy beans are registered, with the class mappings of the `uiPropertiesStrategy` bean. A strategy of your own can therefore hand a call to the `springSecurityUiService` bean to have it handled the default way. The plugin's controllers, tag library and service handle errors and properties through the strategy beans, so overriding these methods in a subclass of `SpringSecurityUiService` does not change how they are handled: override them in a strategy instead.
 
 === Password Verification
 

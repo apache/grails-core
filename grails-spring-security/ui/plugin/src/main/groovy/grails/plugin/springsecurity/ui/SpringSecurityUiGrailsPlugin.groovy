@@ -98,8 +98,8 @@ class SpringSecurityUiGrailsPlugin extends Plugin {
                     .property('springSecurityUiService', ref('springSecurityUiService'))
         }
 
-        // The service is given these two strategies as it is created, so they look the service up when they first
-        // need it rather than being given it as they are created
+        // The service is given these two strategies, which handle errors and properties without the service. Each
+        // is given the beans it needs through its @Autowired properties, as is an application's subclass of either.
         beans.bean('uiErrorsStrategy', DefaultErrorsStrategy)
         beans.bean('uiPropertiesStrategy', DefaultPropertiesStrategy)
 
@@ -147,7 +147,8 @@ class SpringSecurityUiGrailsPlugin extends Plugin {
             log.trace sb.toString()
         }
 
-        // can't use InitializingBean because of circular references with the strategy classes
+        // not an InitializingBean: a strategy an application gives the service may refer to the service, and
+        // might not be ready while the service is created
         applicationContext.springSecurityUiService.initialize()
     }
 }

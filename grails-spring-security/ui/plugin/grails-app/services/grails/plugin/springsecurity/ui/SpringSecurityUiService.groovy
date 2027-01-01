@@ -26,12 +26,13 @@ import org.springframework.context.MessageSource
 import org.springframework.context.i18n.LocaleContextHolder
 import org.springframework.security.core.userdetails.UserCache
 import org.springframework.transaction.TransactionStatus
-import org.springframework.util.ClassUtils
 
 import grails.core.GrailsApplication
 import grails.gorm.transactions.Transactional
 import grails.plugin.springsecurity.SpringSecurityUtils
 import grails.plugin.springsecurity.ui.strategy.AclStrategy
+import grails.plugin.springsecurity.ui.strategy.DefaultErrorsStrategy
+import grails.plugin.springsecurity.ui.strategy.DefaultPropertiesStrategy
 import grails.plugin.springsecurity.ui.strategy.ErrorsStrategy
 import grails.plugin.springsecurity.ui.strategy.MailStrategy
 import grails.plugin.springsecurity.ui.strategy.PersistentLoginStrategy
@@ -41,10 +42,15 @@ import grails.plugin.springsecurity.ui.strategy.RegistrationCodeStrategy
 import grails.plugin.springsecurity.ui.strategy.RequestmapStrategy
 import grails.plugin.springsecurity.ui.strategy.RoleStrategy
 import grails.plugin.springsecurity.ui.strategy.UserStrategy
-import grails.util.GrailsNameUtils
 
 /**
  * Helper methods for UI management.
+ *
+ * <p>The service handles errors and properties through the {@code uiErrorsStrategy} and
+ * {@code uiPropertiesStrategy} beans. Its own {@link ErrorsStrategy} and {@link PropertiesStrategy}
+ * methods give the plugin's default handling, that of {@link DefaultErrorsStrategy} and
+ * {@link DefaultPropertiesStrategy}, whichever beans the application has, so a strategy can hand a call
+ * to the service to have it handled the default way.</p>
  *
  * @author <a href='mailto:burt@burtbeckwith.com'>Burt Beckwith</a>
  */
@@ -75,6 +81,14 @@ class SpringSecurityUiService implements AclStrategy, ErrorsStrategy, Persistent
     MessageSource messageSource
     def springSecurityService
     UserCache userCache
+
+    // The default handling the service's own ErrorsStrategy and PropertiesStrategy methods give, created from
+    // the service's collaborators when first needed and again once the service is initialized. The
+    // ErrorsStrategy methods call no strategy bean, and the PropertiesStrategy methods only the uiErrorsStrategy
+    // bean, with a property they cannot set, so a strategy bean that hands a call to the service, or that is
+    // the service, is not called back.
+    private volatile DefaultErrorsStrategy defaultErrorsStrategy
+    private volatile DefaultPropertiesStrategy defaultPropertiesStrategy
 
     @Transactional
     def saveAclClass(Map properties) {
@@ -483,189 +497,90 @@ class SpringSecurityUiService implements AclStrategy, ErrorsStrategy, Persistent
         }
     }
 
+    /**
+     * The default class mappings, those of {@link DefaultPropertiesStrategy#findClassMappings()}.
+     */
     Map<Class<?>, Map<String, String>> findClassMappings() {
-        def conf = SpringSecurityUtils.securityConfig
-
-        def mappings = [:]
-
-        def userLookup = conf.userLookup
-        mappings[User] = [
-                username: userLookup.usernamePropertyName ?: '',
-                enabled: userLookup.enabledPropertyName ?: '',
-                password: userLookup.passwordPropertyName ?: '',
-                authorities: userLookup.authoritiesPropertyName ?: '',
-                accountExpired: userLookup.accountExpiredPropertyName ?: '',
-                accountLocked: userLookup.accountLockedPropertyName ?: '',
-                passwordExpired: userLookup.passwordExpiredPropertyName ?: ''].asImmutable()
-
-        mappings[Role] = [authority: conf.authority.nameField ?: ''].asImmutable()
-
-        def requestMap = conf.requestMap
-        mappings[Requestmap] = [
-                url: requestMap.urlField ?: '',
-                configAttribute: requestMap.configAttributeField ?: '',
-                httpMethod: requestMap.httpMethodField ?: ''].asImmutable()
-
-        mappings
+        defaultProperties().findClassMappings()
     }
 
+    /**
+     * Gets the property the default way, that of {@link DefaultPropertiesStrategy#getProperty(Object, String)},
+     * with the class mappings of the {@code uiPropertiesStrategy} bean.
+     */
     def getProperty(instance, String paramName) {
-        if (!instance) return
-
-        if (paramName.endsWith('.id')) {
-            paramName = paramName[0..-4]
-        }
-
-        def value = instance
-        String currentPath = ''
-        for (String paramNamePart in paramName.split('\\.')) {
-            currentPath += paramNamePart
-
-            String classPropertyName = GrailsNameUtils.getPropertyName(
-                    unproxy(value.getClass()).name)
-
-            String propertyName = uiPropertiesStrategy.paramNameToPropertyName(
-                    paramNamePart, classPropertyName)
-
-            try {
-                if (instance.metaClass.getMetaProperty(propertyName)?.getter) {
-                    value = value[propertyName]
-                    if (value == null) return
-                } else {
-                    log.error 'Attempted to read non-existent property {} in {}', currentPath as String, instance as String
-                    return
-                }
-            }
-            catch (e) {
-                throw new InvalidValueException(propertyName, paramNamePart, value, e)
-            }
-
-            currentPath += '.'
-        }
-
-        value
+        defaultProperties().getProperty instance, paramName
     }
 
+    /**
+     * Maps the name the default way, that of
+     * {@link DefaultPropertiesStrategy#paramNameToPropertyName(String, String)}, with the class mappings of the
+     * {@code uiPropertiesStrategy} bean.
+     */
     String paramNameToPropertyName(String paramName, String controllerName) {
-        // Properties in the ACL classes and RegistrationCode aren't currently
-        // configurable, and the PersistentLogin class is generated but its
-        // properties also aren't configurable. Since this method is only by
-        // the controllers to be able to hard-code param names and lookup the
-        // actual domain class property name we can short-circuit the logic here.
-        // Additionally there's no need to support nested properties (e.g.
-        // 'aclClass.className' for AclObjectIdentity search) since those are
-        // not used in GSP for classes with configurable properties.
-
-        if (!paramName) {
-            return paramName
-        }
-
-        Class<?> clazz = domainClassesByControllerName[controllerName]
-        String name
-        if (clazz) {
-            String key = paramName
-            if (paramName.endsWith('.id')) {
-                key = paramName[0..-4]
-            }
-            name = classMappings[clazz][key]
-        }
-        name ?: paramName
+        defaultProperties().paramNameToPropertyName paramName, controllerName
     }
 
+    /**
+     * Sets the properties the default way, that of
+     * {@link DefaultPropertiesStrategy#setProperties(Map, Object, TransactionStatus)}, with the class mappings of
+     * the {@code uiPropertiesStrategy} bean; a failure is handled by the {@code uiErrorsStrategy} bean.
+     */
     def setProperties(Map data, instanceOrClass, TransactionStatus transactionStatus) {
-        if (instanceOrClass == null) return
-
-        updateKeys data, instanceOrClass
-
-        def instance
-        try {
-            if (instanceOrClass instanceof Class) {
-                instance = instanceOrClass.newInstance(data)
-            } else {
-                instance = instanceOrClass
-                instance.properties = data
-            }
-        }
-        catch (e) {
-            uiErrorsStrategy.handleException e, instance, data, this, 'setProperties', transactionStatus
-        }
-
-        instance
+        defaultProperties().setProperties data, instanceOrClass, transactionStatus
     }
 
     protected void updateKeys(Map data, instanceOrClass) {
-        Class clazz
-        if (instanceOrClass instanceof Class) {
-            clazz = instanceOrClass
-        } else {
-            clazz = instanceOrClass.getClass()
-        }
-
-        Map<String, String> mappings = classMappings[unproxy(clazz)]
-        if (!mappings) return
-
-        def removed = [:]
-        ([] + data.keySet()).each { String paramName ->
-            String mappedKey = mappings[paramName]
-            if (mappedKey && mappedKey != paramName) {
-                removed[mappedKey] = data.remove(paramName)
-            }
-        }
-        data.putAll removed
+        defaultProperties().updateKeys data, instanceOrClass
     }
 
+    /**
+     * Handles the errors the default way, that of
+     * {@link DefaultErrorsStrategy#handleValidationErrors(Object, Object, String, TransactionStatus)}.
+     */
     void handleValidationErrors(bean, source, String operation, TransactionStatus transactionStatus) {
-        log.warn('Problem in {} at "{}" {} {} : {} {}',
-                source as String,
-                operation as String,
-                isAttached(bean) ? 'updating' : 'creating',
-                bean.getClass().simpleName,
-                bean as String,
-                beanErrors(bean))
-        rollbackAndDiscard bean, transactionStatus
+        defaultErrors().handleValidationErrors bean, source, operation, transactionStatus
     }
 
     String beanErrors(bean) {
-        StringBuilder message = new StringBuilder()
-        def locale = LocaleContextHolder.getLocale()
-        for (fieldErrors in bean.errors) {
-            for (error in fieldErrors.allErrors) {
-                message << '\n\t' << messageSource.getMessage(error, locale)
-            }
-        }
-        message.toString()
+        defaultErrors().beanErrors bean
     }
 
+    /**
+     * Handles the exception the default way, that of
+     * {@link DefaultErrorsStrategy#handleException(Throwable, Object, Map, Object, String, TransactionStatus)}.
+     */
     void handleException(Throwable t, bean, Map properties, source, String operation,
                          TransactionStatus transactionStatus) {
-
-        boolean attached = bean && !(bean instanceof CommandObject) && bean.attached
-
-        def message = new StringBuilder()
-        message << 'Problem in ' << source << ' at "' << operation
-
-        if (bean) {
-            message << '" with bean ' << bean.getClass().simpleName << ': ' << bean
-        }
-
-        log.error message.toString(), t
-
-        if (transactionStatus) {
-            rollbackAndDiscard bean, transactionStatus
-        }
+        defaultErrors().handleException t, bean, properties, source, operation, transactionStatus
     }
 
     protected boolean isAttached(bean) {
-        bean && !(bean instanceof CommandObject) && bean.attached
+        defaultErrors().isAttached bean
     }
 
     protected void rollbackAndDiscard(bean, TransactionStatus transactionStatus) {
+        defaultErrors().rollbackAndDiscard bean, transactionStatus
+    }
 
-        if (bean && !(bean instanceof CommandObject)) {
-            bean.discard()
+    private DefaultErrorsStrategy defaultErrors() {
+        DefaultErrorsStrategy strategy = defaultErrorsStrategy
+        if (strategy == null) {
+            strategy = new DefaultErrorsStrategy(messageSource: messageSource)
+            defaultErrorsStrategy = strategy
         }
+        strategy
+    }
 
-        transactionStatus.setRollbackOnly()
+    private DefaultPropertiesStrategy defaultProperties() {
+        DefaultPropertiesStrategy strategy = defaultPropertiesStrategy
+        if (strategy == null) {
+            // the class mappings of the uiPropertiesStrategy bean, which the service uses itself
+            strategy = new DefaultPropertiesStrategy(grailsApplication: grailsApplication,
+                    uiErrorsStrategy: uiErrorsStrategy ?: defaultErrors(), classMappings: classMappings)
+            defaultPropertiesStrategy = strategy
+        }
+        strategy
     }
 
     String encodePassword(String password) {
@@ -710,24 +625,11 @@ class SpringSecurityUiService implements AclStrategy, ErrorsStrategy, Persistent
     }
 
     protected Class<?> unproxy(Class<?> clazz) {
-        Class<?> current = clazz
-        while (isProxy(current)) {
-            current = current.superclass
-        }
-        current
+        defaultProperties().unproxy clazz
     }
 
     protected boolean isProxy(Class<?> clazz) {
-        if (clazz.superclass == Object) {
-            return false
-        }
-
-        if (ClassUtils.isCglibProxyClass(clazz)) {
-            return true
-        }
-
-        // Javassist
-        clazz.interfaces.any { it.name.contains('org.hibernate.proxy.HibernateProxy') }
+        defaultProperties().isProxy clazz
     }
 
     protected save(Map data, instanceOrClass, String methodName, transactionStatus, Closure callback = null) {
@@ -829,5 +731,8 @@ class SpringSecurityUiService implements AclStrategy, ErrorsStrategy, Persistent
         domainClassesByControllerName = [requestmap: Requestmap, role: Role, user: User]
 
         classMappings = uiPropertiesStrategy.findClassMappings().asImmutable()
+
+        defaultErrorsStrategy = null
+        defaultPropertiesStrategy = null
     }
 }
