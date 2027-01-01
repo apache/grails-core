@@ -66,6 +66,8 @@ Grails 10 is in development. Read the guide of the target version for the change
 
 With Hibernate 7 and Open Session in View enabled, Grails 10 adds the optional `hibernate.osiv.lazy` setting. Its default of `false` keeps eager session opening. Set it to `true` to open a session only when the request first needs that datasource. Check that the application can handle session setup failures on first use and that views can still load associations.
 
+With Hibernate 5 or Hibernate 7, the optional `grails.gorm.hibernate.asyncBootstrap` setting, off by default, maps the domain classes on a thread of their own from when the Hibernate plugin registers its beans and builds each session factory on another thread. Before turning it on, check that no `mapping` or `constraints` block of a domain class, and neither `grails.gorm.default.mapping` nor `grails.gorm.default.constraints`, looks up a bean of the application context: with the setting they run before the beans exist.
+
 Verify these before touching application code:
 
 - The application is on the last Grails 9 release, builds, and passes its tests there.
