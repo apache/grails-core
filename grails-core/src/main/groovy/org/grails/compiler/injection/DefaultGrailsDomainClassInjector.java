@@ -210,7 +210,9 @@ public class DefaultGrailsDomainClassInjector implements GrailsDomainClassInject
             VariableExpression idVariable = new VariableExpression("id");
             ge.addValue(new TernaryExpression(new BooleanExpression(idVariable), idVariable, new ConstantExpression("(unsaved)")));
             Statement s = new ReturnStatement(ge);
-            MethodNode mn = new MethodNode("toString", Modifier.PUBLIC, new ClassNode(String.class), new Parameter[0], new ClassNode[0], s);
+            // A reference to the node the compiler has for String: a node of its own would load the members of String once more
+            // for every domain class whose toString statically compiled code calls a method of String on.
+            MethodNode mn = new MethodNode("toString", Modifier.PUBLIC, ClassHelper.make(String.class).getPlainNodeReference(), new Parameter[0], new ClassNode[0], s);
             classNode.addMethod(mn);
             classesWithInjectedToString.add(classNode);
             AnnotatedNodeUtils.markAsGenerated(classNode, mn);

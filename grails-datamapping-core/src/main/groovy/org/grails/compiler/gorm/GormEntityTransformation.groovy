@@ -702,7 +702,9 @@ class GormEntityTransformation extends AbstractASTTransformation implements Comp
             VariableExpression idVariable = new VariableExpression('id')
             ge.addValue(new TernaryExpression(new BooleanExpression(idVariable), idVariable, new ConstantExpression('(unsaved)')))
             Statement s = new ReturnStatement(ge)
-            MethodNode mn = new MethodNode('toString', Modifier.PUBLIC, new ClassNode(String), new Parameter[0], new ClassNode[0], s)
+            // A reference to the node the compiler has for String: a node of its own would load the members of String once more
+            // for every entity whose toString statically compiled code calls a method of String on.
+            MethodNode mn = new MethodNode('toString', Modifier.PUBLIC, ClassHelper.make(String).getPlainNodeReference(), new Parameter[0], new ClassNode[0], s)
             markAsGenerated(classNode, mn)
             classNode.addMethod(mn)
         }

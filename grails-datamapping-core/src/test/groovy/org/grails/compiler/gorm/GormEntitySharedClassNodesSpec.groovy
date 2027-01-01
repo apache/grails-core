@@ -22,6 +22,7 @@ import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.CodeVisitorSupport
 import org.codehaus.groovy.ast.MethodNode
+import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.CompilerConfiguration
@@ -36,9 +37,10 @@ import org.grails.datastore.mapping.dirty.checking.DirtyCheckable
 
 /**
  * A compilation keeps the trees of all the classes it compiles until it ends, so what the entity transformations give each
- * entity adds up over the entities of a project. The injected id and version, and the dirty checking of an entity, refer to
- * the nodes the compiler has for {@code Long} and {@code DirtyCheckable}. A node of their own for each entity held the
- * members of these types once more for every entity.
+ * entity adds up over the entities of a project. The injected id and version, the injected toString, and the dirty checking
+ * of an entity refer to the nodes the compiler has for {@code Long}, {@code String} and {@code DirtyCheckable}. A node of
+ * their own for each entity held the members of these types once more for every entity: for the toString, once statically
+ * compiled code calls a method of {@code String} on it.
  */
 class GormEntitySharedClassNodesSpec extends Specification {
 
@@ -62,6 +64,12 @@ class GormEntitySharedClassNodesSpec extends Specification {
                 }
             """)
         }
+        unit.addSource('Caller.groovy', """
+            @groovy.transform.CompileStatic
+            class Caller {
+                ${ENTITIES.collect { String entity -> "static int length(${entity} entity) { entity.toString().length() }" }.join('\n')}
+            }
+        """)
         unit.addSource('Tracked.groovy', '''
             @grails.gorm.dirty.checking.DirtyCheck
             class Tracked {
@@ -102,6 +110,20 @@ class GormEntitySharedClassNodesSpec extends Specification {
         longNode.genericsTypes == null
         longNode.properties.empty
         !longNode.fields.any { it.name in ['id', 'version'] }
+    }
+
+    @Unroll
+    void 'the toString added to #entity returns a reference to the node of String'() {
+        when:
+        MethodNode toString = classNode(entity).getDeclaredMethod('toString', Parameter.EMPTY_ARRAY)
+
+        then: 'it refers to the one node the compiler has for String, also where statically compiled code calls a method of String on it'
+        toString != null
+        toString.returnType.redirect().is(ClassHelper.make(String))
+        !toString.returnType.is(ClassHelper.make(String))
+
+        where:
+        entity << ENTITIES
     }
 
     @Unroll

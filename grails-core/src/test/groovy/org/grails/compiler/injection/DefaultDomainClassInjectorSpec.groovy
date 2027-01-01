@@ -22,6 +22,12 @@ import grails.persistence.Entity
 import groovy.transform.CompileStatic
 import groovy.transform.Generated
 import groovy.transform.ToString
+import org.codehaus.groovy.ast.ClassHelper
+import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.Parameter
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.CompilerConfiguration
+import org.codehaus.groovy.control.Phases
 import spock.lang.Specification
 import spock.lang.Unroll
 
@@ -62,6 +68,48 @@ class DefaultDomainClassInjectorSpec extends Specification {
         InjectedIdAndVersion.getMethod('setId', Long)
         InjectedIdAndVersion.getMethod('getVersion').returnType == Long
         InjectedIdAndVersion.getMethod('setVersion', Long)
+    }
+
+    @Unroll
+    void 'the #member added to a domain class refers to the node the compiler has for #type.simpleName'() {
+        given: 'no trait injectors: the ones the test classes of this module register need an instance of their spec'
+        TraitInjectionUtils.@traitInjectors = []
+
+        and: 'a domain class that declares no id, version or toString, and statically compiled code that uses them'
+        CompilationUnit unit = new CompilationUnit(new CompilerConfiguration(), null, new GroovyClassLoader(getClass().classLoader))
+        unit.addSource('SharedNodesBook.groovy', '''
+            @grails.persistence.Entity
+            class SharedNodesBook {
+                String title
+            }
+
+            @groovy.transform.CompileStatic
+            class SharedNodesBookUser {
+                static List<Object> use(SharedNodesBook book) {
+                    [book.toString().length(), book.id + 1, book.version + 1]
+                }
+            }
+        ''')
+
+        when: 'it is compiled'
+        unit.compile(Phases.CLASS_GENERATION)
+        ClassNode domainClass = unit.AST.getClass('SharedNodesBook')
+        ClassNode memberType = member == 'toString' ?
+                domainClass.getDeclaredMethod('toString', Parameter.EMPTY_ARRAY).returnType :
+                domainClass.getProperty(member).type
+
+        then: 'the type of the member is a reference to that node, so the members of the type are not loaded once more for the class'
+        memberType.redirect().is(ClassHelper.make(type))
+        !memberType.is(ClassHelper.make(type))
+
+        cleanup:
+        TraitInjectionUtils.@traitInjectors = null
+
+        where:
+        member     | type
+        'id'       | Long
+        'version'  | Long
+        'toString' | String
     }
 
     void "test default toString"() {
