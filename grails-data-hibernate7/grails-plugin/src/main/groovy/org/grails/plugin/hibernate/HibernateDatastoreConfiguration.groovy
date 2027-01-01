@@ -112,8 +112,7 @@ class HibernateDatastoreConfiguration {
             factory
         }
 
-        bean('hibernateAutoTimestampEventListenerFactory', AutoTimestampEventListenerFactory, DefaultAutoTimestampEventListenerFactory)
-                .conditionalOnMissingBeanName(search: SearchStrategy.CURRENT)
+        bean('hibernateAutoTimestampEventListenerFactory', AutoTimestampEventListenerFactory, DefaultAutoTimestampEventListenerFactory).conditionalOnMissingBeanName(search: SearchStrategy.CURRENT)
 
         bean('hibernateDatastore', HibernateDatastore).primary().conditionalOnMissingBeanName(search: SearchStrategy.CURRENT) {
             @Qualifier(HibernateDatastoreSetup.BEAN_NAME) HibernateDatastoreSetup setup,
@@ -134,8 +133,7 @@ class HibernateDatastoreConfiguration {
         }
 
         // the listener of the default data source, which autoTimestampEventListener, the name it had before, still names
-        bean('hibernateAutoTimestampEventListener', AutoTimestampEventListener).aliases('autoTimestampEventListener')
-                .conditionalOnMissingBean(name: ['hibernateAutoTimestampEventListener', 'autoTimestampEventListener'], search: SearchStrategy.CURRENT) {
+        bean('hibernateAutoTimestampEventListener', AutoTimestampEventListener).aliases('autoTimestampEventListener').conditionalOnMissingBean(name: ['hibernateAutoTimestampEventListener', 'autoTimestampEventListener'], search: SearchStrategy.CURRENT) {
             @Qualifier('hibernateDatastore') HibernateDatastore hibernateDatastore ->
             hibernateDatastore.autoTimestampEventListener
         }
