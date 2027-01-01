@@ -385,10 +385,10 @@ class PluginUtilsSpec extends Specification {
         def compiledInfo = PluginUtils.createPluginInfo(compiledClass)
         def fallbackInfo = PluginUtils.createPluginInfo(uncompiledClass)
 
-        then: 'the compiled plugin reuses its compiled plugin.json including its generated auto-configuration'
+        then: 'the compiled plugin reuses its compiled plugin.json including its generated auto-configuration while keeping descriptorResource null for direct registration'
         compiledInfo.definition.autoConfiguration == 'demo.BeansProbeAutoConfiguration'
         compiledInfo.definition.allAutoConfigurations == ['demo.BeansProbeAutoConfiguration']
-        compiledInfo.descriptorResource != null
+        compiledInfo.descriptorResource == null
 
         and: 'a class without a compiled descriptor falls back to its @GrailsPluginDescriptor annotation'
         fallbackInfo.definition.pluginName == 'fallbackProbe'

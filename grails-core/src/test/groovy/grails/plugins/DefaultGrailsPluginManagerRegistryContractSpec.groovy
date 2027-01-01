@@ -18,13 +18,25 @@
  */
 package grails.plugins
 
+import java.nio.file.Path
+
 import grails.core.DefaultGrailsApplication
 import org.apache.grails.core.plugins.DefaultPluginDiscovery
-import org.apache.grails.core.plugins.PluginUtils
+import org.apache.grails.core.plugins.PluginClassFixtures
 import org.springframework.core.env.StandardEnvironment
 import spock.lang.Specification
+import spock.lang.TempDir
 
 class DefaultGrailsPluginManagerRegistryContractSpec extends Specification {
+
+    @TempDir
+    Path tempDir
+
+    private final List<URLClassLoader> loaders = []
+
+    void cleanup() {
+        loaders.each { it.close() }
+    }
 
     void 'discovery and the loaded registry share one order, whatever order the plugin classes come in'() {
         given:
@@ -89,10 +101,10 @@ class DefaultGrailsPluginManagerRegistryContractSpec extends Specification {
     }
 
     /**
-     * The ordering plugins, parsed by a class loader whose class path holds their descriptors, as a plugin jar
-     * does, so that each has the version its descriptor records.
+     * The ordering plugins, compiled into a root of their own with descriptors written by the compiler,
+     * as a plugin jar does, so that each has the full descriptor and version.
      */
-    private static List<Class<?>> orderingPluginClasses() {
+    private List<Class<?>> orderingPluginClasses() {
         Map<String, String> annotations = [
                 RegistryOrderingTailGrailsPlugin  : "after = ['registryOrderingJoin']",
                 RegistryOrderingJoinGrailsPlugin  : "after = ['registryOrderingLeft', 'registryOrderingRight']",
@@ -101,22 +113,13 @@ class DefaultGrailsPluginManagerRegistryContractSpec extends Specification {
                 RegistryOrderingRootGrailsPlugin  : '',
                 RegistryOrderingBeforeGrailsPlugin: "before = ['registryOrderingRoot']"
         ]
-        File root = File.createTempDir()
-        root.deleteOnExit()
-        File imports = new File(root, PluginUtils.PLUGINS_IMPORTS_PATH)
-        imports.parentFile.mkdirs()
-        annotations.keySet().each { String className ->
-            String name = PluginUtils.normalizePluginName(className[0].toLowerCase() + className[1..-1] - 'GrailsPlugin')
-            imports << "${name}\n"
-            File descriptor = new File(root, PluginUtils.getPluginDescriptorPath(name))
-            descriptor.parentFile.mkdirs()
-            descriptor.text = """{"schemaVersion":1,"name":"${name}","class":"${className}","version":"1.0.0"}\n"""
-        }
-        def classLoader = new GroovyClassLoader(new URLClassLoader([root.toURI().toURL()] as URL[],
-                DefaultGrailsPluginManagerRegistryContractSpec.classLoader))
-        annotations.collect { String className, String attributes ->
-            classLoader.parseClass(
+        Path root = tempDir.resolve("ordering-${loaders.size()}")
+        annotations.each { String className, String attributes ->
+            PluginClassFixtures.compileVersioned(root, '1.0.0', "${className}.groovy",
                     "@grails.plugins.metadata.GrailsPluginDescriptor(${attributes}) class ${className} extends grails.plugins.Plugin { }")
         }
+        URLClassLoader classLoader = PluginClassFixtures.loaderOver(root)
+        loaders << classLoader
+        annotations.keySet().collect { String className -> classLoader.loadClass(className) }
     }
 }
