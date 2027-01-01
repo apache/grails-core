@@ -26,6 +26,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.springframework.beans.BeansException;
+import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
@@ -169,14 +170,31 @@ public class ChainedTransactionManagerPostProcessor implements BeanDefinitionReg
         return isJtaTransactionManager || isChainedTransactionManager;
     }
 
+    /**
+     * Resolves the class of the {@code transactionManager} bean without creating it.
+     *
+     * <p>A definition that names its bean class resolves to that class. One that names none, as the definition of
+     * an {@code @Bean} method or of an instance factory method does, resolves to the type the bean factory predicts
+     * from the factory method, without creating the bean, its factory or a factory bean.</p>
+     *
+     * @param registry the registry being post-processed
+     * @return the class, or {@code null} when there is no {@code transactionManager} definition or its type cannot be
+     * predicted
+     */
     protected Class<?> resolveTransactionManagerClass(BeanDefinitionRegistry registry) {
         if (!registry.containsBeanDefinition(TRANSACTION_MANAGER)) {
             return null;
         }
         BeanDefinition transactionManagerBeanDefinition = registry.getBeanDefinition(TRANSACTION_MANAGER);
-        ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
-        Class<?> transactionManagerBeanClass = ClassUtils.resolveClassName(transactionManagerBeanDefinition.getBeanClassName(), classLoader);
-        return transactionManagerBeanClass;
+        String beanClassName = transactionManagerBeanDefinition.getBeanClassName();
+        if (beanClassName != null) {
+            ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
+            return ClassUtils.resolveClassName(beanClassName, classLoader);
+        }
+        if (registry instanceof BeanFactory beanFactory) {
+            return beanFactory.getType(TRANSACTION_MANAGER, false);
+        }
+        return null;
     }
 
     protected int countChainableTransactionManagerBeans(BeanDefinitionRegistry registry) {
