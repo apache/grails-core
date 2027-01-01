@@ -54,6 +54,7 @@ name,description,default value
 `hibernate.dialect`, The hibernate dialect to use, detected automatically from DataSource
 `hibernate.readOnly`, Whether Hibernate should be read-only, `false`
 `hibernate.configClass`, The configuration class to use, `HibernateMappingContextConfiguration`
+`hibernate.backgroundBootstrap`, Whether the session factory is built on another thread while the application goes on starting (see Building the Session Factory in the Background), `false`
 `hibernate.hbm2ddl.auto`, Whether to create the tables on startup, `none`
 `hibernate.use_second_level_cache`, Whether to use the second level cache, `true`
 `hibernate.cache.queries`, Whether to cache queries (see Caching Queries); this enables the query cache as `hibernate.cache.use_query_cache` does and needs a second level cache region factory, `false`
@@ -82,5 +83,34 @@ hibernate:
 ----
 
 With this setting enabled, `toString()` on an uninitialized proxy returns `entityName:id` (for example `com.example.Author:1`) without initializing it. Once the proxy has been initialized, `toString()` always delegates to the domain class's implementation.
+
+==== Building the Session Factory in the Background
+
+
+Building the Hibernate `SessionFactory` is the largest single step of starting GORM. It has two parts: GORM and Hibernate first build the mapping metadata from the domain classes, and Hibernate then builds the session factory from that metadata, creating the persisters and their SQL and, depending on `dataSource.dbCreate` (`hibernate.hbm2ddl.auto`), creating, updating or validating the schema. Hibernate does each part on a single thread, and the second part is usually the longer one.
+
+With `hibernate.backgroundBootstrap` the second part runs on another thread while the thread that creates the datastore goes on with the rest of the startup:
+
+[source,yaml]
+----
+hibernate:
+    backgroundBootstrap: true
+----
+
+The mapping metadata is still built on the thread that creates the datastore, so the mapping of every domain class is complete when the datastore is created, exactly as without the setting. The `SessionFactory` the datastore hands out waits for the build the first time one of its methods is called, and throws what the build threw if it failed. The setting is off by default.
+
+In a Spring application context, and so in a Grails application, the datastore waits for its session factories once the context has created its singleton beans. The application therefore does not start with a session factory that failed to build: the failure stops the startup, with the exception Hibernate threw. The schema is also in place before the context is refreshed, so before `BootStrap` classes, `ContextRefreshedEvent` listeners and the database migration plugin's `updateOnStart` run. The time saved is the time the context spends creating other beans while the session factory is built. A bean that calls the session factory as it is created, for example one that queries the database in its constructor or in an `afterPropertiesSet` or `@PostConstruct` method, waits for the build at that point and shortens the overlap.
+
+Each data source has a session factory, and so does each tenant in `DATABASE` multi-tenancy. Their metadata is built one after the other, and their session factories are built at the same time. A connection source added to a running datastore is built before the call that adds it returns.
+
+The builds run on the `bootstrapExecutor` bean of the application context when it has a bean of that name that is a `java.util.concurrent.Executor`, the executor Spring itself uses for beans it initializes in the background. Otherwise each session factory is built on a daemon thread of its own, named `hibernate-bootstrap-` followed by the name of the data source, which ends with the build.
+
+Keep the following in mind when enabling the setting:
+
+* The schema management of `dataSource.dbCreate` runs on the background thread, at the same time as the beans created after the datastore. A bean that changes the schema as it is created, such as a `SpringLiquibase` bean, is no longer ordered before or after it; let only one of the two manage the schema.
+* Standalone GORM, where a `HibernateDatastore` is created without an application context, has nothing that waits for the build: the constructor returns while the session factory is being built, and the first operation waits for it and throws the failure. Call `afterSingletonsInstantiated()` on the datastore to wait at a point of your choosing.
+* With `DISCRIMINATOR` multi-tenancy the datastore registers a listener with the session factory as it is created, and with `SCHEMA` multi-tenancy it creates the schema of each tenant on the database of the default session factory, so in both modes it waits for each build as it is created and the setting saves nothing.
+* A `hibernate.configClass` that overrides `buildSessionFactory()` without calling the inherited method builds the session factory its own way, and the setting has no effect on it.
+
 
 TIP: The above table covers the common configuration options. For all configuration refer to properties of the link:../api/org/grails/orm/hibernate/connections/HibernateConnectionSourceSettings.html[HibernateConnectionSourceSettings] class.
