@@ -22,12 +22,19 @@ package grails.plugin.springsecurity.rest
 import net.spy.memcached.DefaultHashAlgorithm
 import net.spy.memcached.spring.MemcachedClientFactoryBean
 
+import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.BeanRegistry
+import org.springframework.core.env.Environment
+
 import grails.plugin.springsecurity.SecurityFilterPosition
+import grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor
 import grails.plugin.springsecurity.SpringSecurityUtils
 import grails.plugin.springsecurity.rest.token.generation.SecureRandomTokenGenerator
 import grails.plugin.springsecurity.rest.token.storage.memcached.CustomSerializingTranscoder
 import grails.plugin.springsecurity.rest.token.storage.memcached.MemcachedTokenStorageService
 import grails.plugins.Plugin
+
+import static grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor.ref
 
 class SpringSecurityRestMemcachedGrailsPlugin extends Plugin {
 
@@ -55,48 +62,62 @@ class SpringSecurityRestMemcachedGrailsPlugin extends Plugin {
     def issueManagement = [system: 'GitHub', url: 'https://github.com/apache/grails-core/issues']
     def scm = [url: 'https://github.com/apache/grails-spring-security-rest']
 
-    Closure doWithSpring() {
-        { ->
-            def conf = SpringSecurityUtils.securityConfig
-            if (!conf || !conf.active || !conf.rest.active) {
-                return
-            }
+    private static final String PLUGIN_NAME = 'springSecurityRestMemcached'
+    private static final String BEAN_DEFINITIONS_POST_PROCESSOR = 'springSecurityRestMemcachedBeanDefinitionsPostProcessor'
 
-            boolean printStatusMessages = (conf.printStatusMessages instanceof Boolean) ? conf.printStatusMessages : true
+    /**
+     * Registers the beans ahead of the REST plugin's, so the {@code tokenStorageService} and {@code tokenGenerator} of
+     * this plugin are the only definitions of those names.
+     */
+    @Override
+    BeanRegistrar beanRegistrar() {
+        { BeanRegistry registry, Environment env ->
+            SpringSecurityBeanDefinitionsPostProcessor definitions = buildBeanDefinitions()
+            definitions?.registerWith(registry, BEAN_DEFINITIONS_POST_PROCESSOR)
+        } as BeanRegistrar
+    }
 
-            if (printStatusMessages) {
-                println '\t... with Memcached support'
-            }
-
-            SpringSecurityUtils.loadSecondaryConfig 'DefaultRestMemcachedSecurityConfig'
-            conf = SpringSecurityUtils.securityConfig
-
-            Properties systemProperties = System.properties
-            systemProperties.put('net.spy.log.LoggerImpl', 'net.spy.memcached.compat.log.SLF4JLogger')
-            System.setProperties(systemProperties)
-
-            SpringSecurityUtils.registerFilter 'restLogoutFilter', SecurityFilterPosition.LOGOUT_FILTER.order - 1
-
-            memcachedClient(MemcachedClientFactoryBean) {
-                servers = conf.rest.token.storage.memcached.hosts
-                protocol = 'BINARY'
-                transcoder = new CustomSerializingTranscoder()
-                opTimeout = 1000
-                timeoutExceptionThreshold = 1998
-                hashAlg = DefaultHashAlgorithm.KETAMA_HASH
-                locatorType = 'CONSISTENT'
-                failureMode = 'Redistribute'
-                useNagleAlgorithm = false
-            }
-
-            tokenStorageService(MemcachedTokenStorageService) {
-                memcachedClient = ref('memcachedClient')
-                expiration = conf.rest.token.storage.memcached.expiration
-            }
-
-            tokenGenerator(SecureRandomTokenGenerator)
-
+    private SpringSecurityBeanDefinitionsPostProcessor buildBeanDefinitions() {
+        def conf = SpringSecurityUtils.securityConfig
+        if (!conf || !conf.active || !conf.rest.active) {
+            return null
         }
+
+        boolean printStatusMessages = (conf.printStatusMessages instanceof Boolean) ? conf.printStatusMessages : true
+
+        if (printStatusMessages) {
+            println '\t... with Memcached support'
+        }
+
+        SpringSecurityUtils.loadSecondaryConfig 'DefaultRestMemcachedSecurityConfig'
+        conf = SpringSecurityUtils.securityConfig
+
+        Properties systemProperties = System.properties
+        systemProperties.put('net.spy.log.LoggerImpl', 'net.spy.memcached.compat.log.SLF4JLogger')
+        System.setProperties(systemProperties)
+
+        SpringSecurityUtils.registerFilter 'restLogoutFilter', SecurityFilterPosition.LOGOUT_FILTER.order - 1
+
+        def beans = new SpringSecurityBeanDefinitionsPostProcessor(PLUGIN_NAME, SpringSecurityBeanDefinitionsPostProcessor.EXTENSION_ORDER)
+
+        beans.bean('memcachedClient', MemcachedClientFactoryBean)
+                .property('servers', conf.rest.token.storage.memcached.hosts)
+                .property('protocol', 'BINARY')
+                .property('transcoder', new CustomSerializingTranscoder())
+                .property('opTimeout', 1000)
+                .property('timeoutExceptionThreshold', 1998)
+                .property('hashAlg', DefaultHashAlgorithm.KETAMA_HASH)
+                .property('locatorType', 'CONSISTENT')
+                .property('failureMode', 'Redistribute')
+                .property('useNagleAlgorithm', false)
+
+        beans.bean('tokenStorageService', MemcachedTokenStorageService)
+                .property('memcachedClient', ref('memcachedClient'))
+                .property('expiration', conf.rest.token.storage.memcached.expiration)
+
+        beans.bean('tokenGenerator', SecureRandomTokenGenerator)
+
+        beans
     }
 
     void doWithApplicationContext() {
