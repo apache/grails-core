@@ -19,14 +19,50 @@
 package org.grails.compiler.injection
 
 import grails.persistence.Entity
+import groovy.transform.CompileStatic
 import groovy.transform.Generated
 import groovy.transform.ToString
 import spock.lang.Specification
+import spock.lang.Unroll
 
 /**
  * @author James Kleeh
  */
 class DefaultDomainClassInjectorSpec extends Specification {
+
+    @Unroll
+    void 'statically compiled #statements gives #expected for the injected id and version as for a declared Long id and version'() {
+        when: 'the statements are run on a domain class that declares no id and version and on one that declares them as Long'
+        Object injected = IdAndVersionChart.results(new InjectedIdAndVersion(id: 5000000000L, version: 3000000000L))[statements]
+        Object declared = IdAndVersionChart.results(new DeclaredIdAndVersion(id: 5000000000L, version: 3000000000L))[statements]
+
+        then: 'both give the value and the type of the declared Long id and version'
+        declared == expected
+        declared.getClass() == expected.getClass()
+        injected == expected
+        injected.getClass() == expected.getClass()
+
+        where: 'the injected id and version gave an int cut from the value for the first five rows, and chose pick(Number) for the sixth'
+        statements                              | expected
+        'def result = book.id + 1; result'      | 5000000001L
+        'def result = 1 + book.id; result'      | 5000000001L
+        'def result = book.id * 2; result'      | 10000000000L
+        'def result = book.version + 1; result' | 3000000001L
+        'def result = book.version * 2; result' | 6000000000L
+        'pick(book.id + 1)'                     | 'pick(Long)'
+        'book.id + 1'                           | 5000000001L
+        'def result = book.id + 1L; result'     | 5000000001L
+        'book.id > 4000000000L'                 | true
+        'pick(book.id)'                         | 'pick(Long)'
+    }
+
+    void 'the injected id and version are declared as Long'() {
+        expect:
+        InjectedIdAndVersion.getMethod('getId').returnType == Long
+        InjectedIdAndVersion.getMethod('setId', Long)
+        InjectedIdAndVersion.getMethod('getVersion').returnType == Long
+        InjectedIdAndVersion.getMethod('setVersion', Long)
+    }
 
     void "test default toString"() {
         when:
@@ -59,5 +95,69 @@ class DefaultDomainClassInjectorSpec extends Specification {
     @Entity
     @ToString(includes = ["id"])
     class TestWithGroovy {
+    }
+
+    @Entity
+    static class InjectedIdAndVersion {
+        String name
+    }
+
+    @Entity
+    static class DeclaredIdAndVersion {
+        Long id
+        Long version
+        String name
+    }
+
+    @CompileStatic
+    static class IdAndVersionChart {
+
+        static String pick(Long value) { 'pick(Long)' }
+
+        static String pick(Number value) { 'pick(Number)' }
+
+        static String pick(Object value) { 'pick(Object)' }
+
+        static Map<String, Object> results(InjectedIdAndVersion book) {
+            def idPlusOne = book.id + 1
+            def onePlusId = 1 + book.id
+            def idTimesTwo = book.id * 2
+            def versionPlusOne = book.version + 1
+            def versionTimesTwo = book.version * 2
+            def idPlusOneLong = book.id + 1L
+            [
+                    'def result = book.id + 1; result'     : idPlusOne,
+                    'def result = 1 + book.id; result'     : onePlusId,
+                    'def result = book.id * 2; result'     : idTimesTwo,
+                    'def result = book.version + 1; result': versionPlusOne,
+                    'def result = book.version * 2; result': versionTimesTwo,
+                    'pick(book.id + 1)'                    : pick(book.id + 1),
+                    'book.id + 1'                          : book.id + 1,
+                    'def result = book.id + 1L; result'    : idPlusOneLong,
+                    'book.id > 4000000000L'                : book.id > 4000000000L,
+                    'pick(book.id)'                        : pick(book.id),
+            ] as Map<String, Object>
+        }
+
+        static Map<String, Object> results(DeclaredIdAndVersion book) {
+            def idPlusOne = book.id + 1
+            def onePlusId = 1 + book.id
+            def idTimesTwo = book.id * 2
+            def versionPlusOne = book.version + 1
+            def versionTimesTwo = book.version * 2
+            def idPlusOneLong = book.id + 1L
+            [
+                    'def result = book.id + 1; result'     : idPlusOne,
+                    'def result = 1 + book.id; result'     : onePlusId,
+                    'def result = book.id * 2; result'     : idTimesTwo,
+                    'def result = book.version + 1; result': versionPlusOne,
+                    'def result = book.version * 2; result': versionTimesTwo,
+                    'pick(book.id + 1)'                    : pick(book.id + 1),
+                    'book.id + 1'                          : book.id + 1,
+                    'def result = book.id + 1L; result'    : idPlusOneLong,
+                    'book.id > 4000000000L'                : book.id > 4000000000L,
+                    'pick(book.id)'                        : pick(book.id),
+            ] as Map<String, Object>
+        }
     }
 }
