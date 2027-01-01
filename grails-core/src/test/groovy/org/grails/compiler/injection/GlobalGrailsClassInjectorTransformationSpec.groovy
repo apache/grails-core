@@ -1124,6 +1124,8 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
                     @spock.lang.Shared
                     Closure sharedClosureLookup = { Class type -> type.name }
                     private Closure privateClosureLookup = { Class type -> type.name }
+                    static def staticDefClosureLookup = { Class type -> type.name }
+                    static Object staticObjectClosureLookup = { Class type -> type.name }
                     def beans = { ${body} }
                     void register(Object... values) { }
                     void configure(Closure body) { }
@@ -1153,6 +1155,8 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
                     "typedClosureLookup(String)",
                     "sharedClosureLookup(String)",
                     "privateClosureLookup(String)",
+                    "staticDefClosureLookup(String)",
+                    "staticObjectClosureLookup(String)",
                     "inheritedClosureLookup(String)",
                     "getterClosureLookup(String)",
                     "Mock(Runnable)",
