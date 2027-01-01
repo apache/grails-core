@@ -260,6 +260,7 @@ class ServiceTransformation extends AbstractTraitApplyingGormASTTransformation i
                 def domainConnection = resolveDomainDatasource(targetDomainClass)
                 if (domainConnection != null
                         && ConnectionSource.DEFAULT != domainConnection
+                        && ConnectionSource.OLD_DEFAULT != domainConnection
                         && ConnectionSource.ALL != domainConnection) {
                     applyDomainConnectionToService(classNode, impl, domainConnection)
                 } else {

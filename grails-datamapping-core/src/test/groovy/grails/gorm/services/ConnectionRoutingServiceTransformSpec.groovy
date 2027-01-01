@@ -737,4 +737,33 @@ class OverrideTxItem {
         thrown(IllegalStateException)
     }
 
+    void 'test a service gets no connection from a domain mapped with datasource DEFAULT'() {
+        when: 'a service names no connection and its domain names the default data source'
+        final service = new GroovyClassLoader().parseClass('''
+import grails.gorm.annotation.Entity
+import grails.gorm.services.Service
+
+@Service(NamedDefaultItem)
+abstract class NamedDefaultItemService {
+
+    abstract NamedDefaultItem save(NamedDefaultItem item)
+}
+
+@Entity
+class NamedDefaultItem {
+
+    String name
+
+    static mapping = {
+        datasource 'DEFAULT'
+    }
+}
+''')
+
+        and: 'the generated implementation is loaded'
+        final impl = service.classLoader.loadClass('$NamedDefaultItemServiceImplementation')
+
+        then: 'it uses the default data source'
+        !impl.getAnnotation(Transactional)?.connection()
+    }
 }

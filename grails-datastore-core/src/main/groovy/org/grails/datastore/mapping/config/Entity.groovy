@@ -81,11 +81,20 @@ class Entity<P extends Property> {
         return this
     }
 
+    List<String> datasources = [ ConnectionSource.DEFAULT ]
+
     /**
-     * Get the datasource names that this domain class works with.
+     * Get the datasource names that this domain class works with. A mapping can name the default
+     * datasource as {@code 'DEFAULT'}, which is returned as {@link ConnectionSource#DEFAULT}.
+     *
      * @return the datasource names
      */
-    List<String> datasources = [ ConnectionSource.DEFAULT ]
+    List<String> getDatasources() {
+        if (!datasources?.contains(ConnectionSource.OLD_DEFAULT)) {
+            return datasources
+        }
+        return datasources.collect { it == ConnectionSource.OLD_DEFAULT ? ConnectionSource.DEFAULT : it }.unique()
+    }
 
     /**
      * Sets the datastore to use
