@@ -26,6 +26,8 @@ import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.expression.StandardBeanExpressionResolver
 import org.springframework.context.support.GenericApplicationContext
 
+import grails.plugins.GrailsPlugin
+import grails.plugins.GrailsPluginManager
 import org.grails.datastore.mapping.core.Datastore
 import org.grails.datastore.mapping.services.Service
 
@@ -191,6 +193,34 @@ class DatastoreBeanDefinitionsSpec extends Specification {
 
         then:
         context.getBean('registeredTransactionManager').is(context.getBean(RegisteredDatastore).transactionManager)
+    }
+
+    @Unroll
+    void 'a datastore is secondary to GORM for Hibernate when the plugins loaded are #plugins: #expected'() {
+        given:
+        GrailsPluginManager pluginManager = Stub(GrailsPluginManager) {
+            getAllPlugins() >> (plugins.collect { String name -> Stub(GrailsPlugin) { getName() >> name } } as GrailsPlugin[])
+        }
+        context.beanFactory.registerSingleton(GrailsPluginManager.BEAN_NAME, pluginManager)
+
+        expect:
+        DatastoreBeanDefinitions.isSecondaryToHibernate(pluginManager) == expected
+        DatastoreBeanDefinitions.isSecondaryToHibernate(context) == expected
+        DatastoreBeanDefinitions.isSecondaryToHibernate(context.beanFactory) == expected
+
+        where:
+        plugins                  || expected
+        []                       || false
+        ['mongodb']              || false
+        ['hibernate', 'mongodb'] || true
+        ['hibernate5', 'neo4j']  || true
+        ['hibernateSearch']      || false
+    }
+
+    void 'a datastore is not secondary in a context without a plugin manager'() {
+        expect:
+        !DatastoreBeanDefinitions.isSecondaryToHibernate(context)
+        !DatastoreBeanDefinitions.isSecondaryToHibernate((GrailsPluginManager) null)
     }
 
     private ClassLoader servicesClassLoader(List<Class> services) {

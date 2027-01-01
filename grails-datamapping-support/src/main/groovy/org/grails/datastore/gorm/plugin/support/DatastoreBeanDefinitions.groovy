@@ -35,6 +35,8 @@ import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.core.ResolvableType
 
+import grails.plugins.GrailsPlugin
+import grails.plugins.GrailsPluginManager
 import org.grails.datastore.gorm.bootstrap.support.InstanceFactoryBean
 import org.grails.datastore.mapping.config.DatastoreServiceMethodInvokingFactoryBean
 import org.grails.datastore.mapping.reflect.NameUtils
@@ -58,6 +60,9 @@ import org.grails.datastore.mapping.services.SoftServiceLoader
 final class DatastoreBeanDefinitions {
 
     private static final Log LOG = LogFactory.getLog(DatastoreBeanDefinitions)
+
+    /** The names of the plugins of GORM for Hibernate. */
+    private static final String HIBERNATE_PLUGIN_NAME = /hibernate\d*/
 
     private DatastoreBeanDefinitions() {
     }
@@ -114,6 +119,31 @@ final class DatastoreBeanDefinitions {
             LOG.debug("Keeping the bean [${alias}] the context already has, rather than having it name [${name}]")
         }
         false
+    }
+
+    /**
+     * Whether a datastore is secondary to GORM for Hibernate: the plugin manager of the registry, registered before the
+     * configuration classes are read, has loaded a Hibernate plugin. A secondary datastore names its data services
+     * after itself and leaves {@code grailsDomainClassMappingContext} to GORM for Hibernate.
+     *
+     * @param registry the registry, whose singleton the plugin manager is
+     * @return whether a Hibernate plugin is loaded
+     */
+    static boolean isSecondaryToHibernate(BeanDefinitionRegistry registry) {
+        Object singletons = registry instanceof ConfigurableApplicationContext ? ((ConfigurableApplicationContext) registry).beanFactory : registry
+        Object pluginManager = singletons instanceof SingletonBeanRegistry ?
+                ((SingletonBeanRegistry) singletons).getSingleton(GrailsPluginManager.BEAN_NAME) : null
+        isSecondaryToHibernate(pluginManager instanceof GrailsPluginManager ? (GrailsPluginManager) pluginManager : null)
+    }
+
+    /**
+     * Whether a datastore is secondary to GORM for Hibernate: the plugin manager has loaded a Hibernate plugin.
+     *
+     * @param pluginManager the plugin manager, or {@code null} for none
+     * @return whether a Hibernate plugin is loaded
+     */
+    static boolean isSecondaryToHibernate(GrailsPluginManager pluginManager) {
+        pluginManager != null && pluginManager.allPlugins.any { GrailsPlugin plugin -> plugin.name ==~ HIBERNATE_PLUGIN_NAME }
     }
 
     /**

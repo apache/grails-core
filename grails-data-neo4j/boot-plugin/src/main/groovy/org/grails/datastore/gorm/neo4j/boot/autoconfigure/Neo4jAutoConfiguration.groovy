@@ -49,6 +49,9 @@ import java.beans.Introspector
  * <p>Spring Boot finds it in {@code META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports},
  * so an application with this module on its classpath gets a {@link Neo4jDatastore} without importing anything.</p>
  *
+ * <p>It backs off when the context already has a {@link Neo4jDatastore}, such as the one the GORM for Neo4j plugin
+ * registers in a Grails application, whose auto-configuration is read before this one.</p>
+ *
  * <p>The datastore is given the {@code neo4jAutoTimestampEventListenerFactory} bean, which creates the auto-timestamp
  * listener of each of its connections: the application's bean of that name, or a
  * {@link DefaultAutoTimestampEventListenerFactory} when it declares none.</p>
@@ -57,7 +60,7 @@ import java.beans.Introspector
  * @since 1.0
  */
 @CompileStatic
-@AutoConfiguration(before = DispatcherServletAutoConfiguration)
+@AutoConfiguration(before = DispatcherServletAutoConfiguration, afterName = 'org.grails.datastore.gorm.neo4j.Neo4jDatastoreAutoConfiguration')
 @ConditionalOnMissingBean(Neo4jDatastore)
 class Neo4jAutoConfiguration implements BeanFactoryAware, ResourceLoaderAware, ApplicationContextAware {
 

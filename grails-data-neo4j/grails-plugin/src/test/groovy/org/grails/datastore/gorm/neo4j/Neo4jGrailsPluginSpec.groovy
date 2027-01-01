@@ -18,200 +18,310 @@
  */
 package org.grails.datastore.gorm.neo4j
 
-import grails.config.Config
-import grails.core.DefaultGrailsApplication
-import grails.core.GrailsApplication
-import grails.core.GrailsClass
+import java.lang.reflect.Field
+
+import org.neo4j.driver.Driver
+
+import org.springframework.beans.factory.annotation.Qualifier
+import org.springframework.context.ApplicationListener
+import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.context.annotation.Bean
+import org.springframework.transaction.PlatformTransactionManager
+
+import grails.boot.config.GrailsAutoConfiguration
 import grails.gorm.annotation.Entity
-import grails.plugins.GrailsPlugin
 import grails.plugins.GrailsPluginManager
-import org.grails.config.PropertySourcesConfig
+import grails.plugins.Plugin
 import org.grails.datastore.gorm.events.AutoTimestampEventListener
 import org.grails.datastore.gorm.events.AutoTimestampEventListenerFactory
 import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher
 import org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory
-import org.grails.datastore.gorm.neo4j.config.Settings
+import org.grails.datastore.gorm.neo4j.connections.Neo4jConnectionSourceFactory
+import org.grails.datastore.gorm.services.DefaultTransactionService
+import org.grails.datastore.gorm.support.DatastorePersistenceContextInterceptor
 import org.grails.datastore.mapping.core.Datastore
-import org.springframework.beans.factory.BeanRegistrar
-import org.springframework.beans.factory.config.AutowireCapableBeanFactory
-import org.springframework.beans.factory.config.RuntimeBeanReference
-import org.springframework.beans.factory.support.AbstractBeanDefinition
-import org.springframework.beans.factory.support.BeanRegistryAdapter
-import org.springframework.beans.factory.support.RootBeanDefinition
-import org.springframework.context.support.GenericApplicationContext
-import org.springframework.transaction.PlatformTransactionManager
-import spock.lang.AutoCleanup
+import org.grails.datastore.mapping.core.connections.AbstractConnectionSourceFactory
+import org.grails.datastore.mapping.engine.event.DatastoreInitializedEvent
+import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingContext
+import org.grails.datastore.mapping.multitenancy.TenantResolver
+import org.grails.datastore.mapping.multitenancy.resolvers.NoTenantResolver
+import org.grails.datastore.mapping.web.support.OpenSessionInViewInterceptor
+
 import spock.lang.Specification
+import spock.lang.Unroll
 
 /**
- * Drives {@link Neo4jGrailsPlugin#beanRegistrar()} through the adapter Spring applies a
- * {@link BeanRegistrar} with, against a context that does not allow a bean to be defined twice, so a
- * name the plugin registered twice, or over a bean registered before it, fails the registration.
+ * Starts applications with the Neo4j plugin the way a Grails application starts, through the plugin lifecycle and with
+ * the plugin's auto-configuration imported as Spring Boot imports it, in contexts that do not allow a bean to be
+ * defined twice, so a name registered twice fails them.
  */
 class Neo4jGrailsPluginSpec extends Specification {
 
-    GrailsApplication grailsApplication = Stub(GrailsApplication) {
-        getConfig() >> Stub(Config)
-        getArtefacts(_) >> ([] as GrailsClass[])
-        getClassLoader() >> getClass().classLoader
+    ConfigurableApplicationContext context
+
+    void cleanup() {
+        Neo4jPluginContexts.close(context)
     }
 
-    @AutoCleanup
-    GenericApplicationContext applicationContext = new GenericApplicationContext()
-
-    Neo4jGrailsPlugin plugin = new Neo4jGrailsPlugin(
-            grailsApplication: grailsApplication,
-            applicationContext: applicationContext
-    )
-
-    void setup() {
-        applicationContext.allowBeanDefinitionOverriding = false
-    }
-
-    void "beanRegistrar registers the Neo4j datastore beans once"() {
+    void "exposes the expected Grails plugin descriptor metadata"() {
         given:
-        withPlugins()
+        Neo4jGrailsPlugin plugin = new Neo4jGrailsPlugin()
 
-        when:
-        register()
-
-        then:
-        ['neo4jDatastore', 'neo4jMappingContext', 'neo4jTransactionManager', 'neo4jDriver', 'neo4jConnectionSourceFactory',
-         'neo4jAutoTimestampEventListener', 'neo4jAutoTimestampEventListenerFactory', 'neo4jPersistenceInterceptor', 'neo4jPersistenceContextInterceptorAggregator',
-         'grailsDatastoreEventPublisher'].every { applicationContext.containsBeanDefinition(it) }
-        applicationContext.getBeanDefinition('neo4jDatastore').beanClassName == Neo4jDatastore.name
-        applicationContext.getBeanDefinition('grailsDatastoreEventPublisher').beanClassName == ConfigurableApplicationContextEventPublisher.name
-
-        and: 'the datastore is given the factory of its auto-timestamp listeners'
-        applicationContext.getBeanDefinition('neo4jDatastore').constructorArgumentValues.genericArgumentValues*.value
-                .any { it instanceof RuntimeBeanReference && it.beanName == 'neo4jAutoTimestampEventListenerFactory' }
-        applicationContext.getBeanDefinition('neo4jAutoTimestampEventListenerFactory').beanClassName == DefaultAutoTimestampEventListenerFactory.name
-        applicationContext.getBeanDefinition('neo4jAutoTimestampEventListener').factoryBeanName == 'neo4jDatastore'
-
-        and: 'the factory-method beans keep their factory method'
-        applicationContext.getBeanDefinition('neo4jTransactionManager').factoryBeanName == 'neo4jDatastore'
-        applicationContext.getBeanDefinition('neo4jTransactionManager').factoryMethodName == 'getTransactionManager'
-        applicationContext.getBeanDefinition('neo4jDriver').factoryMethodName == 'getBoltDriver'
-
-        and: 'the connection source factory keeps its autowiring'
-        ((AbstractBeanDefinition) applicationContext.getBeanDefinition('neo4jConnectionSourceFactory')).autowireMode ==
-                AutowireCapableBeanFactory.AUTOWIRE_BY_NAME
-
-        and: 'the default names are aliases of the Neo4j beans'
-        applicationContext.getAliases('neo4jMappingContext') as List == ['grailsDomainClassMappingContext']
-        applicationContext.getAliases('neo4jTransactionManager') as List == ['transactionManager']
+        expect:
+        plugin.title == 'Neo4j GORM'
+        plugin.loadAfter == ['domainClass', 'hibernate', 'services', 'converters']
+        plugin.observe == ['services', 'domainClass']
     }
 
-    void "with GORM for Hibernate the beans it registered first are kept and none of them is aliased"() {
-        given: 'the beans GORM for Hibernate, which loads first, registers under the names they share'
-        withPlugins('hibernate')
-        def hibernateBeans = ['transactionManager', 'grailsDatastoreEventPublisher', 'grailsDomainClassMappingContext']
-        Map<String, RootBeanDefinition> registered = hibernateBeans.collectEntries { [(it): new RootBeanDefinition(Object)] }
-        registered.each { String name, RootBeanDefinition definition -> applicationContext.registerBeanDefinition(name, definition) }
-
+    void "the plugin registers the Neo4j beans once, and they start an embedded Neo4j datastore"() {
         when:
-        register()
+        context = Neo4jPluginContexts.start([Neo4jGrailsPlugin], Neo4jPluginSpecApplication, Neo4jPluginContexts.embeddedSettings(), false)
+        Neo4jDatastore datastore = context.getBean('neo4jDatastore', Neo4jDatastore)
 
-        then: 'each name is still the bean registered first'
-        hibernateBeans.every { applicationContext.getBeanDefinition(it).is(registered[it]) }
-        hibernateBeans.every { !applicationContext.isAlias(it) }
+        then: 'the Neo4j beans are the datastore\'s'
+        context.getBean('neo4jMappingContext').is(datastore.mappingContext)
+        context.getBean('neo4jTransactionManager').is(datastore.transactionManager)
+        context.getBean('neo4jAutoTimestampEventListener').is(datastore.autoTimestampEventListener)
+        context.getBean('neo4jDriver', Driver).is(datastore.boltDriver)
+        context.getBean('neo4jConnectionSourceFactory', Neo4jConnectionSourceFactory).is(datastore.connectionSources.factory)
+        context.getBean('neo4jPersistenceInterceptor', DatastorePersistenceContextInterceptor).datastore.is(datastore)
+        context.getBean('neo4jAutoTimestampEventListenerFactory') instanceof DefaultAutoTimestampEventListenerFactory
+        context.getBean('grailsDatastoreEventPublisher').is(datastore.applicationEventPublisher)
+        context.getBean('grailsDatastoreEventPublisher') instanceof ConfigurableApplicationContextEventPublisher
 
-        and: 'the Neo4j beans are registered all the same'
-        applicationContext.containsBeanDefinition('neo4jDatastore')
-        applicationContext.getAliases('neo4jTransactionManager').length == 0
-        applicationContext.getAliases('neo4jMappingContext').length == 0
-    }
+        and: 'with no other datastore, the default names are aliases of its beans'
+        context.getAliases('neo4jTransactionManager') as List == ['transactionManager']
+        context.getAliases('neo4jMappingContext') as List == ['grailsDomainClassMappingContext']
+        context.getBean(PlatformTransactionManager).is(datastore.transactionManager)
 
-    void "a #beanName bean registered before the plugin's, as a doWithSpring bean is, is kept"() {
-        given:
-        withPlugins()
-        def provided = new RootBeanDefinition(Object)
-        applicationContext.registerBeanDefinition(beanName, provided)
+        and: 'each data service is a bean, under its own name'
+        context.getBean('defaultTransactionService').is(datastore.getService(DefaultTransactionService))
 
-        when:
-        register()
+        and: 'outside a web application it opens no session for each request'
+        !context.containsBean('neo4jOpenSessionInViewInterceptor')
 
-        then:
-        applicationContext.getBeanDefinition(beanName).is(provided)
-        !applicationContext.isAlias(beanName)
-
-        where:
-        beanName << ['neo4jDatastore', 'neo4jTransactionManager', 'grailsDatastoreEventPublisher', 'grailsDomainClassMappingContext']
-    }
-
-    void "a transactionManager alias another datastore registered first is kept, with overriding #overridingState"() {
-        given: 'GORM for MongoDB, without GORM for Hibernate, registered first and aliased its transaction manager'
-        applicationContext.allowBeanDefinitionOverriding = overriding
-        withPlugins()
-        applicationContext.registerBeanDefinition('mongoTransactionManager', new RootBeanDefinition(Object))
-        applicationContext.registerAlias('mongoTransactionManager', 'transactionManager')
-
-        when:
-        register()
-
-        then: 'the alias still names the first datastore\'s transaction manager'
-        applicationContext.getAliases('mongoTransactionManager') as List == ['transactionManager']
-        applicationContext.getAliases('neo4jTransactionManager').length == 0
-
-        and: 'the Neo4j transaction manager is registered all the same'
-        applicationContext.getBeanDefinition('neo4jTransactionManager').factoryBeanName == 'neo4jDatastore'
-
-        where:
-        overriding << [true, false]
-        overridingState = overriding ? 'allowed' : 'not allowed'
-    }
-
-    void "the beans the plugin registers start an embedded Neo4j datastore"() {
-        given: 'an application with a domain class and an embedded database'
-        def application = new DefaultGrailsApplication([Neo4jPluginSpecBook] as Class[], getClass().classLoader)
-        application.initialise()
-        application.config = new PropertySourcesConfig([(Settings.SETTING_NEO4J_TYPE): Settings.DATABASE_TYPE_EMBEDDED] as Map<String, Object>)
-        plugin.grailsApplication = application
-        withPlugins()
-
-        when:
-        register()
-        applicationContext.refresh()
-
-        then:
-        applicationContext.getBean('grailsDomainClassMappingContext').is(applicationContext.getBean(Neo4jMappingContext))
-        applicationContext.getBean('transactionManager', PlatformTransactionManager).is(applicationContext.getBean(Neo4jDatastore).transactionManager)
+        and: 'the datastore maps the domain class'
         Neo4jPluginSpecBook.withNewSession { Neo4jPluginSpecBook.count() } == 0
     }
 
-    void "a factory registered before the plugin creates the listener of the datastore, which starts without circular references"() {
-        given: 'an application with a domain class and an embedded database, whose context does not allow circular references'
-        applicationContext.allowCircularReferences = false
-        def application = new DefaultGrailsApplication([Neo4jPluginSpecBook] as Class[], getClass().classLoader)
-        application.initialise()
-        application.config = new PropertySourcesConfig([(Settings.SETTING_NEO4J_TYPE): Settings.DATABASE_TYPE_EMBEDDED] as Map<String, Object>)
-        plugin.grailsApplication = application
-        withPlugins()
-
-        and: 'the factory of the application, registered as a doWithSpring bean is'
-        applicationContext.registerBeanDefinition('neo4jAutoTimestampEventListenerFactory', new RootBeanDefinition(RecordingNeo4jListenerFactory))
-
+    void "in a web application the open-session-in-view interceptor opens the datastore's sessions"() {
         when:
-        register()
-        applicationContext.refresh()
-        Neo4jDatastore datastore = applicationContext.getBean(Neo4jDatastore)
+        context = Neo4jPluginContexts.start([Neo4jGrailsPlugin], Neo4jPluginSpecApplication, Neo4jPluginContexts.embeddedSettings(), false, true)
 
         then:
-        applicationContext.getBean('neo4jAutoTimestampEventListenerFactory', RecordingNeo4jListenerFactory).datastores == [datastore]
-        applicationContext.getBean('neo4jAutoTimestampEventListener').is(datastore.autoTimestampEventListener)
-        Neo4jPluginSpecBook.autoTimestampEventListener.is(datastore.autoTimestampEventListener)
+        context.getBean('neo4jOpenSessionInViewInterceptor', OpenSessionInViewInterceptor).datastore.is(context.getBean(Neo4jDatastore))
     }
 
-    private void withPlugins(String... names) {
-        plugin.pluginManager = Stub(GrailsPluginManager) {
-            getAllPlugins() >> (names.collect { String name -> Stub(GrailsPlugin) { getName() >> name } } as GrailsPlugin[])
+    void "the plugin adds its type converters to the mapping context once the context has started"() {
+        when:
+        context = Neo4jPluginContexts.start([Neo4jGrailsPlugin], Neo4jPluginSpecApplication, Neo4jPluginContexts.embeddedSettings(), false)
+
+        then:
+        context.getBean(Neo4jMappingContext).conversionService.canConvert(Long, java.time.LocalDate)
+    }
+
+    void "the connection source factory is given the beans named after its properties"() {
+        when:
+        context = Neo4jPluginContexts.start([Neo4jGrailsPlugin], Neo4jPluginSpecTenantResolverApplication, Neo4jPluginContexts.embeddedSettings(), false)
+
+        then:
+        tenantResolverOf(context.getBean(Neo4jConnectionSourceFactory)).is(context.getBean('tenantResolver'))
+    }
+
+    void "with a Hibernate plugin loaded, the datastore is secondary: its data services are named after it and grailsDomainClassMappingContext is not its"() {
+        when:
+        context = Neo4jPluginContexts.start([org.grails.datastore.gorm.neo4j.standin.HibernateGrailsPlugin, Neo4jGrailsPlugin],
+                Neo4jPluginSpecApplication, Neo4jPluginContexts.embeddedSettings(), false)
+        Neo4jDatastore datastore = context.getBean(Neo4jDatastore)
+
+        then:
+        context.getBean(GrailsPluginManager.BEAN_NAME, GrailsPluginManager).allPlugins*.name == ['hibernate', 'neo4j']
+        context.getBean('neo4jDefaultTransactionService').is(datastore.getService(DefaultTransactionService))
+        !context.containsBean('defaultTransactionService')
+        !context.containsBean('grailsDomainClassMappingContext')
+        context.getAliases('neo4jMappingContext').length == 0
+    }
+
+    @Unroll
+    void "a #beanName bean that the doWithSpring of another plugin registers is kept"() {
+        when:
+        context = Neo4jPluginContexts.start([Neo4jPluginSpecProvidingGrailsPlugin, Neo4jGrailsPlugin], Neo4jPluginSpecApplication,
+                Neo4jPluginContexts.embeddedSettings() + [(Neo4jPluginSpecProvidingGrailsPlugin.NAME_PROPERTY): beanName], false)
+
+        then: 'the name is the provided bean, and no alias'
+        context.getBean(beanName).class == type
+        !context.isAlias(beanName)
+
+        and: 'the Neo4j beans are there all the same'
+        context.getBean(Neo4jDatastore).mappingContext.getPersistentEntity(Neo4jPluginSpecBook.name) != null
+
+        where:
+        beanName                          | type
+        'grailsDatastoreEventPublisher'   | ConfigurableApplicationContextEventPublisher
+        'transactionManager'              | Neo4jPluginSpecTransactionManager
+        'grailsDomainClassMappingContext' | Neo4jPluginSpecObject
+    }
+
+    @Unroll
+    void "the beans the plugin registers, and a listener bean that needs the datastore registered by #route, start without circular references"() {
+        when:
+        context = Neo4jPluginContexts.start(plugins, application, Neo4jPluginContexts.embeddedSettings() +
+                [(Neo4jPluginSpecProvidingGrailsPlugin.NAME_PROPERTY): 'initializedEventRecorder'], false, false, false)
+        Neo4jDatastore datastore = context.getBean(Neo4jDatastore)
+
+        then: 'the listener bean heard the datastore initialized'
+        context.getBean(Neo4jPluginSpecEventRecorder).datastore.is(datastore)
+        context.getBean('neo4jAutoTimestampEventListener').is(datastore.autoTimestampEventListener)
+
+        where:
+        route                                  | plugins                                                    | application
+        'the doWithSpring of a plugin'         | [Neo4jPluginSpecProvidingGrailsPlugin, Neo4jGrailsPlugin] | Neo4jPluginSpecApplication
+        'an @Bean method of the application'   | [Neo4jGrailsPlugin]                                        | Neo4jPluginSpecRecorderApplication
+    }
+
+    @Unroll
+    void "a factory registered by #route creates the listener of the datastore, which starts without circular references"() {
+        when:
+        context = Neo4jPluginContexts.start(plugins, application, Neo4jPluginContexts.embeddedSettings() +
+                [(Neo4jPluginSpecProvidingGrailsPlugin.NAME_PROPERTY): 'neo4jAutoTimestampEventListenerFactory'], overriding, false, false)
+        Neo4jDatastore datastore = context.getBean(Neo4jDatastore)
+
+        then:
+        context.getBean('neo4jAutoTimestampEventListenerFactory', RecordingNeo4jListenerFactory).datastores == [datastore]
+        context.getBean('neo4jAutoTimestampEventListener').is(datastore.autoTimestampEventListener)
+        Neo4jPluginSpecBook.autoTimestampEventListener.is(datastore.autoTimestampEventListener)
+
+        where:
+        route                                  | plugins                                                    | application                           | overriding
+        'the doWithSpring of a plugin'         | [Neo4jPluginSpecProvidingGrailsPlugin, Neo4jGrailsPlugin] | Neo4jPluginSpecApplication            | false
+        'an @Bean method of the application'   | [Neo4jGrailsPlugin]                                        | Neo4jPluginSpecFactoryApplication     | false
+        'the doWithSpring of the application'  | [Neo4jGrailsPlugin]                                        | Neo4jPluginSpecDoWithSpringApplication | true
+    }
+
+    /** The tenant resolver the connection source factory was given, which it keeps in a field of its own. */
+    private static Object tenantResolverOf(Neo4jConnectionSourceFactory factory) {
+        Field field = AbstractConnectionSourceFactory.getDeclaredField('tenantResolver')
+        field.accessible = true
+        field.get(factory)
+    }
+}
+
+class Neo4jPluginSpecApplication extends GrailsAutoConfiguration {
+
+    @Override
+    Collection<Class> classes() {
+        [Neo4jPluginSpecBook]
+    }
+}
+
+class Neo4jPluginSpecTenantResolverApplication extends Neo4jPluginSpecApplication {
+
+    @Bean
+    TenantResolver tenantResolver() {
+        new NoTenantResolver()
+    }
+}
+
+class Neo4jPluginSpecRecorderApplication extends Neo4jPluginSpecApplication {
+
+    @Bean
+    Neo4jPluginSpecEventRecorder initializedEventRecorder(@Qualifier('neo4jDatastore') Neo4jDatastore neo4jDatastore) {
+        new Neo4jPluginSpecEventRecorder(neo4jDatastore)
+    }
+}
+
+class Neo4jPluginSpecFactoryApplication extends Neo4jPluginSpecApplication {
+
+    @Bean
+    AutoTimestampEventListenerFactory neo4jAutoTimestampEventListenerFactory() {
+        new RecordingNeo4jListenerFactory()
+    }
+}
+
+/** Registers, from its doWithSpring, as {@code grails-app/conf/spring/resources.groovy} does, the factory of the listeners. */
+class Neo4jPluginSpecDoWithSpringApplication extends Neo4jPluginSpecApplication {
+
+    @Override
+    Closure doWithSpring() {
+        { ->
+            neo4jAutoTimestampEventListenerFactory(RecordingNeo4jListenerFactory)
         }
     }
+}
 
-    private void register() {
-        BeanRegistrar registrar = plugin.beanRegistrar()
-        new BeanRegistryAdapter(applicationContext, applicationContext.beanFactory, applicationContext.environment, registrar.getClass())
-                .register(registrar)
+/** Registers, from its doWithSpring, a bean under the name the configuration gives. */
+class Neo4jPluginSpecProvidingGrailsPlugin extends Plugin {
+
+    static final String NAME_PROPERTY = 'providing.name'
+
+    def version = '1.0'
+    def loadBefore = ['neo4j']
+
+    @Override
+    Closure doWithSpring() {
+        String name = config.getProperty(NAME_PROPERTY)
+        return { ->
+            switch (name) {
+                case 'grailsDatastoreEventPublisher':
+                    grailsDatastoreEventPublisher(ConfigurableApplicationContextEventPublisher)
+                    break
+                case 'transactionManager':
+                    transactionManager(Neo4jPluginSpecTransactionManager)
+                    break
+                case 'grailsDomainClassMappingContext':
+                    grailsDomainClassMappingContext(Neo4jPluginSpecObject)
+                    break
+                case 'initializedEventRecorder':
+                    initializedEventRecorder(Neo4jPluginSpecEventRecorder, ref('neo4jDatastore'))
+                    break
+                case 'neo4jAutoTimestampEventListenerFactory':
+                    neo4jAutoTimestampEventListenerFactory(RecordingNeo4jListenerFactory)
+                    break
+            }
+        }
+    }
+}
+
+class Neo4jPluginSpecObject extends KeyValueMappingContext {
+
+    Neo4jPluginSpecObject() {
+        super('neo4jPluginSpec')
+    }
+}
+
+class Neo4jPluginSpecTransactionManager extends org.springframework.transaction.support.AbstractPlatformTransactionManager {
+
+    @Override
+    protected Object doGetTransaction() {
+        new Object()
+    }
+
+    @Override
+    protected void doBegin(Object transaction, org.springframework.transaction.TransactionDefinition definition) {
+    }
+
+    @Override
+    protected void doCommit(org.springframework.transaction.support.DefaultTransactionStatus status) {
+    }
+
+    @Override
+    protected void doRollback(org.springframework.transaction.support.DefaultTransactionStatus status) {
+    }
+}
+
+/** Hears the datastore initialized, and needs the Neo4j datastore to be created. */
+class Neo4jPluginSpecEventRecorder implements ApplicationListener<DatastoreInitializedEvent> {
+
+    final Neo4jDatastore datastore
+    final List<Object> sources = []
+
+    Neo4jPluginSpecEventRecorder(Neo4jDatastore datastore) {
+        this.datastore = datastore
+    }
+
+    @Override
+    void onApplicationEvent(DatastoreInitializedEvent event) {
+        sources << event.source
     }
 }
 
