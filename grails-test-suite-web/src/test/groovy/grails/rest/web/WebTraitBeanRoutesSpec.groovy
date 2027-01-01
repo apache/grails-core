@@ -175,6 +175,15 @@ class WebTraitBeanRoutesSpec extends Specification {
         mode = overriding ? 'allowed' : 'disabled'
     }
 
+    void "a domain class the test mocks in each feature is mapped and validated anew in each, with bean definition overriding #mode"() {
+        expect:
+        runs(DomainInEachFeatureRouteSpec, overriding, 2)
+
+        where:
+        overriding << [true, false]
+        mode = overriding ? 'allowed' : 'disabled'
+    }
+
     void "the transactionManager that the test's #route registers is kept by DataTest, with bean definition overriding #mode"() {
         expect:
         runs(spec, overriding)
@@ -535,6 +544,38 @@ class ServiceReplaceDeclaredRouteSpec extends Specification implements ServiceUn
     }
 }
 
+class DomainInEachFeatureRouteSpec extends Specification implements DataTest {
+
+    @Shared
+    Object firstValidator
+
+    void setup() {
+        mockDomain(TraitRouteAuthor)
+    }
+
+    void 'the domain class is mocked for the first feature'() {
+        when:
+        new TraitRouteAuthor(name: 'first').save(flush: true)
+
+        then:
+        ((DefaultListableBeanFactory) applicationContext.beanFactory).allowBeanDefinitionOverriding ==
+                Boolean.parseBoolean(System.getProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, 'true'))
+        TraitRouteAuthor.count() == 1
+        !new TraitRouteAuthor(name: 'too long').validate()
+
+        cleanup:
+        firstValidator = applicationContext.getBean("${TraitRouteAuthor.name}Validator")
+    }
+
+    void 'and again for the second, with a new validator'() {
+        expect:
+        !applicationContext.getBean("${TraitRouteAuthor.name}Validator").is(firstValidator)
+        TraitRouteAuthor.count() == 0
+        !new TraitRouteAuthor(name: 'too long').validate()
+        new TraitRouteAuthor(name: 'second').save(flush: true)
+    }
+}
+
 /** The assertions of a route of DataTest, which hold with bean definition overriding allowed and disabled. */
 abstract class DataTraitRouteSpec extends Specification implements DataTest {
 
@@ -630,6 +671,15 @@ class TraitRouteController {
 @Entity
 class TraitRouteBook {
     String title
+}
+
+@Entity
+class TraitRouteAuthor {
+    String name
+
+    static constraints = {
+        name maxSize: 6
+    }
 }
 
 class TraitRouteUrlMappings {
