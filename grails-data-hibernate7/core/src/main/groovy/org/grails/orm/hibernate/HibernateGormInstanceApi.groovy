@@ -375,7 +375,7 @@ class HibernateGormInstanceApi<D> extends GormInstanceApi<D> {
                 // a second PersistentCollection for the same role+key ("two representations").
                 // Just use the entity as-is; dirty-checking + cascade will handle children.
                 merged = target
-                markUntrackedManagedEntityDirty(target)
+                initializeDirtyCheckingFromLoadedState(session, target)
             } else {
                 reconcileCollections(session, target)
                 merged = (D) session.merge(target)
@@ -636,17 +636,56 @@ class HibernateGormInstanceApi<D> extends GormInstanceApi<D> {
         GrailsHibernateUtil.setObjectToReadWrite(target, sessionFactory)
     }
 
-    private void markUntrackedManagedEntityDirty(Object target) {
+    private void initializeDirtyCheckingFromLoadedState(Session session, Object target) {
         if (!Hibernate.isInitialized(target)) {
             return
         }
         Object unwrapped = Hibernate.unproxy(target)
-        if (unwrapped instanceof DirtyCheckable) {
-            PersistentEntity entity = datastore.mappingContext.getPersistentEntity(unwrapped.getClass().name) ?: persistentEntity
-            if (entity.reflector.getDirtyCheckingState(unwrapped) == null) {
-                DirtyCheckable dirtyCheckable = (DirtyCheckable) unwrapped
-                dirtyCheckable.trackChanges()
-                dirtyCheckable.markDirty()
+        if (!(unwrapped instanceof DirtyCheckable)) {
+            return
+        }
+        PersistentEntity entity = datastore.mappingContext.getPersistentEntity(unwrapped.getClass().name) ?: persistentEntity
+        if (entity.reflector.getDirtyCheckingState(unwrapped) != null) {
+            return
+        }
+
+        DirtyCheckable dirtyCheckable = (DirtyCheckable) unwrapped
+        SessionImplementor sessionImpl = (SessionImplementor) session
+        EntityEntry entry = sessionImpl.persistenceContextInternal.getEntry(unwrapped)
+        Object[] loadedState = entry?.loadedState
+        if (entry != null && loadedState != null) {
+            EntityPersister persister = entry.persister
+            Object[] currentValues = persister.getValues(unwrapped)
+            int[] dirtyIndices = persister.findDirty(currentValues, loadedState, unwrapped, sessionImpl)
+            Map<String, Object> changedProperties = new LinkedHashMap<>()
+            if (dirtyIndices != null) {
+                String[] propertyNames = persister.getPropertyNames()
+                for (int index : dirtyIndices) {
+                    changedProperties.put(propertyNames[index], loadedState[index])
+                }
+            }
+            dirtyCheckable.trackChanges(changedProperties)
+        } else {
+            dirtyCheckable.trackChanges()
+            dirtyCheckable.markDirty()
+        }
+        activateEmbeddedDirtyChecking(entity, unwrapped)
+    }
+
+    private static void activateEmbeddedDirtyChecking(PersistentEntity entity, Object instance) {
+        for (Embedded<?> association : entity.embedded) {
+            if (DirtyCheckable.isAssignableFrom(association.type)) {
+                Object embedded = association.reader.read(instance)
+                if (embedded instanceof DirtyCheckable) {
+                    DirtyCheckable embeddedCheck = (DirtyCheckable) embedded
+                    if (embeddedCheck.listDirtyPropertyNames().isEmpty()) {
+                        embeddedCheck.trackChanges()
+                    }
+                    PersistentEntity embeddedEntity = association.associatedEntity
+                    if (embeddedEntity != null) {
+                        activateEmbeddedDirtyChecking(embeddedEntity, embedded)
+                    }
+                }
             }
         }
     }

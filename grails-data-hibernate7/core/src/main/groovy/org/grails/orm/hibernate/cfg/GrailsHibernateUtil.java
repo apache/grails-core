@@ -19,6 +19,8 @@
 package org.grails.orm.hibernate.cfg;
 
 import java.lang.annotation.Annotation;
+import java.util.ArrayList;
+import java.util.List;
 
 import groovy.lang.Closure;
 import groovy.lang.GroovyObject;
@@ -30,17 +32,26 @@ import org.hibernate.Hibernate;
 import org.hibernate.Session;
 import org.hibernate.SessionFactory;
 import org.hibernate.engine.spi.EntityEntry;
+import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.engine.spi.SessionImplementor;
 import org.hibernate.engine.spi.Status;
 import org.hibernate.internal.util.StringHelper;
+import org.hibernate.persister.entity.EntityPersister;
 import org.hibernate.proxy.HibernateProxy;
+import org.hibernate.query.QueryFlushMode;
+import org.hibernate.type.CollectionType;
+import org.hibernate.type.ComponentType;
+import org.hibernate.type.EntityType;
+import org.hibernate.type.Type;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import grails.gorm.annotation.Entity;
+import org.grails.datastore.gorm.GormEnhancer;
 import org.grails.datastore.gorm.GormEntity;
+import org.grails.datastore.mapping.dirty.checking.DirtyCheckable;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.config.GormProperties;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
@@ -148,22 +159,172 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
             return;
         }
 
-        SessionImplementor sessionImpl = (SessionImplementor) session;
-        EntityEntry ee = sessionImpl.getPersistenceContext().getEntry(target);
+        Object actualTarget = target;
+        if (target instanceof HibernateProxy proxy) {
+            actualTarget = proxy.getHibernateLazyInitializer().getImplementation();
+        }
 
-        if (ee == null || ee.getStatus() != Status.READ_ONLY) {
+        SessionImplementor sessionImpl = (SessionImplementor) session;
+        EntityEntry ee = sessionImpl.getPersistenceContextInternal().getEntry(actualTarget);
+
+        if (ee == null) {
             return;
         }
 
-        Object actualTarget = target;
-        if (target instanceof HibernateProxy) {
-            actualTarget =
-                    ((HibernateProxy) target).getHibernateLazyInitializer().getImplementation();
+        boolean wasReadOnly = ee.getStatus() == Status.READ_ONLY;
+        boolean untrackedManaged = ee.getStatus() == Status.MANAGED && isUntrackedDirtyCheckable(actualTarget);
+        if (!wasReadOnly && !untrackedManaged) {
+            return;
         }
 
-        session.setReadOnly(actualTarget, false);
-        session.setHibernateFlushMode(FlushMode.AUTO);
-        incrementVersion(target);
+        EntityPersister persister = ee.getPersister();
+        Object id = ee.getId();
+        Object[] dbSnapshot = null;
+        if (id != null && persister.isMutable()) {
+            dbSnapshot = persister.getDatabaseSnapshot(id, sessionImpl);
+        }
+
+        if (wasReadOnly) {
+            session.setReadOnly(actualTarget, false);
+            session.setHibernateFlushMode(FlushMode.AUTO);
+        }
+
+        Object[] loadedState = ee.getLoadedState();
+        if (dbSnapshot != null && loadedState != null && dbSnapshot.length == loadedState.length) {
+            restoreLoadedStateFromDatabaseSnapshot(
+                    persister, actualTarget, dbSnapshot, loadedState, sessionImpl);
+        } else if (wasReadOnly) {
+            incrementVersion(actualTarget);
+        }
+    }
+
+    private static boolean isUntrackedDirtyCheckable(Object entity) {
+        if (!(entity instanceof DirtyCheckable)) {
+            return false;
+        }
+        try {
+            PersistentEntity persistentEntity = GormEnhancer.findEntity(Hibernate.getClass(entity));
+            if (persistentEntity == null) {
+                return false;
+            }
+            return persistentEntity.getReflector().getDirtyCheckingState(entity) == null;
+        } catch (IllegalStateException e) {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug(e.getMessage(), e);
+            }
+            return false;
+        }
+    }
+
+    private static void restoreLoadedStateFromDatabaseSnapshot(
+            EntityPersister persister,
+            Object entity,
+            Object[] dbSnapshot,
+            Object[] loadedState,
+            SessionImplementor sessionImpl) {
+        Object[] currentValues = persister.getValues(entity);
+        Type[] propertyTypes = persister.getPropertyTypes();
+        SessionFactoryImplementor factory = sessionImpl.getFactory();
+
+        int[] modifiedIndices = persister.findModified(dbSnapshot, currentValues, entity, sessionImpl);
+        if (modifiedIndices != null) {
+            for (int index : modifiedIndices) {
+                Type type = propertyTypes[index];
+                if (type instanceof CollectionType || type instanceof ComponentType) {
+                    continue;
+                }
+                loadedState[index] = resolveSnapshotValue(type, dbSnapshot[index], factory, sessionImpl);
+            }
+        }
+
+        // DatabaseSnapshotExecutor skips embeddable sub-fetches in Hibernate 7, so load
+        // ComponentType attributes via a NO_FLUSH projection query and compare them directly.
+        List<Integer> componentIndices = null;
+        for (int i = 0; i < propertyTypes.length; i++) {
+            if (propertyTypes[i] instanceof ComponentType) {
+                if (componentIndices == null) {
+                    componentIndices = new ArrayList<>(2);
+                }
+                componentIndices.add(i);
+            }
+        }
+        if (componentIndices != null) {
+            restoreComponentLoadedState(
+                    persister, entity, currentValues, loadedState, propertyTypes, componentIndices, factory, sessionImpl);
+        }
+    }
+
+    private static void restoreComponentLoadedState(
+            EntityPersister persister,
+            Object entity,
+            Object[] currentValues,
+            Object[] loadedState,
+            Type[] propertyTypes,
+            List<Integer> componentIndices,
+            SessionFactoryImplementor factory,
+            SessionImplementor sessionImpl) {
+        String[] propertyNames = persister.getPropertyNames();
+        StringBuilder hql = new StringBuilder("select ");
+        for (int i = 0; i < componentIndices.size(); i++) {
+            if (i > 0) {
+                hql.append(", ");
+            }
+            hql.append("e.").append(propertyNames[componentIndices.get(i)]);
+        }
+        hql.append(" from ").append(persister.getEntityName()).append(" e where e = :entity");
+
+        if (componentIndices.size() == 1) {
+            List<Object> results = sessionImpl.createSelectionQuery(hql.toString(), Object.class)
+                    .setParameter("entity", entity)
+                    .setQueryFlushMode(QueryFlushMode.NO_FLUSH)
+                    .getResultList();
+            if (!results.isEmpty()) {
+                int index = componentIndices.get(0);
+                Object dbValue = results.get(0);
+                Type type = propertyTypes[index];
+                if (type.isDirty(dbValue, currentValues[index], sessionImpl)) {
+                    loadedState[index] = dbValue != null ? type.deepCopy(dbValue, factory) : null;
+                }
+            }
+        } else {
+            List<Object[]> results = sessionImpl.createSelectionQuery(hql.toString(), Object[].class)
+                    .setParameter("entity", entity)
+                    .setQueryFlushMode(QueryFlushMode.NO_FLUSH)
+                    .getResultList();
+            if (!results.isEmpty()) {
+                Object[] row = results.get(0);
+                for (int i = 0; i < componentIndices.size(); i++) {
+                    int index = componentIndices.get(i);
+                    Object dbValue = row[i];
+                    Type type = propertyTypes[index];
+                    if (type.isDirty(dbValue, currentValues[index], sessionImpl)) {
+                        loadedState[index] = dbValue != null ? type.deepCopy(dbValue, factory) : null;
+                    }
+                }
+            }
+        }
+    }
+
+    private static Object resolveSnapshotValue(
+            Type type,
+            Object dbValue,
+            SessionFactoryImplementor factory,
+            SessionImplementor sessionImpl) {
+        if (dbValue == null) {
+            return null;
+        }
+        if (type instanceof EntityType entityType) {
+            if (entityType.isReferenceToPrimaryKey()) {
+                return sessionImpl.internalLoad(
+                        entityType.getAssociatedEntityName(), dbValue, false, true);
+            }
+            return entityType.loadByUniqueKey(
+                    entityType.getAssociatedEntityName(),
+                    entityType.getRHSUniqueKeyPropertyName(),
+                    dbValue,
+                    sessionImpl);
+        }
+        return type.deepCopy(dbValue, factory);
     }
 
     /**

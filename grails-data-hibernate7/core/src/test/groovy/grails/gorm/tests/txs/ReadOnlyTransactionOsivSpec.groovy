@@ -18,17 +18,21 @@
  */
 package grails.gorm.tests.txs
 
+import java.sql.Connection
 import javax.sql.DataSource
 import org.hibernate.FlushMode
 import org.hibernate.HibernateException
 import org.hibernate.Session
 import org.hibernate.SessionFactory
+import org.hibernate.Transaction
 import org.hibernate.cfg.AvailableSettings
 import org.hibernate.stat.Statistics
+import org.springframework.jdbc.datasource.ConnectionHolder
 import org.springframework.transaction.CannotCreateTransactionException
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.support.DefaultTransactionDefinition
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
 import spock.lang.AutoCleanup
 import spock.lang.Shared
@@ -42,6 +46,8 @@ import grails.gorm.transactions.Transactional
 import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.orm.hibernate.GrailsHibernateTransactionManager
 import org.grails.orm.hibernate.HibernateDatastore
+import org.grails.orm.hibernate.support.hibernate7.HibernateTransactionManager
+import org.grails.orm.hibernate.support.hibernate7.SessionFactoryUtils
 import org.grails.orm.hibernate.support.hibernate7.SessionHolder
 
 /**
@@ -54,13 +60,15 @@ class ReadOnlyTransactionOsivSpec extends Specification {
 
     @Shared
     @AutoCleanup
-    HibernateDatastore datastore = new HibernateDatastore(OsivReadOnlyItem)
+    HibernateDatastore datastore = new HibernateDatastore(OsivReadOnlyItem, OsivDynamicItem, OsivDynamicCategory)
 
     @Shared
     OsivReadOnlyItemService service = new OsivReadOnlyItemService(datastore)
 
     void setup() {
         OsivReadOnlyItem.withNewTransaction {
+            OsivDynamicItem.executeUpdate('delete from OsivDynamicItem')
+            OsivDynamicCategory.executeUpdate('delete from OsivDynamicCategory')
             OsivReadOnlyItem.executeUpdate('delete from OsivReadOnlyItem')
             (1..7).each { int idx ->
                 new OsivReadOnlyItem(
@@ -425,6 +433,355 @@ class ReadOnlyTransactionOsivSpec extends Specification {
         observed.txStillActive == false
     }
 
+    void "failure in doBegin after Hibernate transaction begins rolls back transaction, preserves pre-existing ConnectionHolder, and restores OSIV session"() {
+        given:
+        Long itemId = OsivReadOnlyItem.withNewTransaction { OsivReadOnlyItem.findByName('item-1').id }
+        DefaultTransactionDefinition readOnlyDef = new DefaultTransactionDefinition()
+        readOnlyDef.setReadOnly(true)
+        DataSource txDataSource = ((HibernateTransactionManager) datastore.transactionManager).getDataSource()
+        assert txDataSource != null
+        Connection rawConn = txDataSource.getConnection()
+        ConnectionHolder preExistingHolder = new ConnectionHolder(rawConn)
+        preExistingHolder.setSynchronizedWithTransaction(true)
+        Session osivSession = datastore.sessionFactory.openSession()
+        osivSession.setHibernateFlushMode(FlushMode.COMMIT)
+        osivSession.setDefaultReadOnly(false)
+        FailingSetTransactionSessionHolder failingHolder = new FailingSetTransactionSessionHolder(osivSession)
+        TransactionSynchronizationManager.bindResource(datastore.sessionFactory, failingHolder)
+        TransactionSynchronizationManager.bindResource(txDataSource, preExistingHolder)
+
+        when: "doBegin throws from SessionHolder.setTransaction after hibTxStarted is true and before connectionHolderBound is true"
+        Throwable caught = null
+        boolean txActiveAfterFailure
+        boolean holderHasTxAfterFailure
+        boolean preExistingPreserved
+        boolean restoredDefaultReadOnly
+        FlushMode restoredFlushMode
+        try {
+            try {
+                try {
+                    new TransactionTemplate(datastore.transactionManager, readOnlyDef).execute {
+                        OsivReadOnlyItem.get(itemId)
+                    }
+                } catch (Throwable expected) {
+                    caught = expected
+                }
+                txActiveAfterFailure = osivSession.getTransaction().isActive()
+                holderHasTxAfterFailure = (failingHolder.getTransaction() != null)
+                preExistingPreserved = TransactionSynchronizationManager.getResource(txDataSource).is(preExistingHolder)
+                restoredDefaultReadOnly = osivSession.isDefaultReadOnly()
+                restoredFlushMode = osivSession.getHibernateFlushMode()
+            } finally {
+                if (TransactionSynchronizationManager.hasResource(txDataSource)) {
+                    TransactionSynchronizationManager.unbindResource(txDataSource)
+                }
+            }
+
+            // A subsequent writable transaction on the same OSIV session must succeed cleanly
+            service.updateItemName(itemId, 'recovered-after-post-begin-conflict')
+        } finally {
+            if (TransactionSynchronizationManager.hasResource(datastore.sessionFactory)) {
+                TransactionSynchronizationManager.unbindResource(datastore.sessionFactory)
+            }
+            SessionFactoryUtils.closeSession(osivSession)
+            if (!rawConn.isClosed()) {
+                rawConn.close()
+            }
+        }
+
+        then:
+        caught instanceof CannotCreateTransactionException
+        caught.cause instanceof HibernateException
+        caught.cause.message == 'simulated setTransaction failure after tx begin'
+        failingHolder.txWasActiveBeforeThrow == true
+        txActiveAfterFailure == false
+        holderHasTxAfterFailure == false
+        preExistingPreserved == true
+        restoredDefaultReadOnly == false
+        restoredFlushMode == FlushMode.COMMIT
+        OsivReadOnlyItem.withNewTransaction { OsivReadOnlyItem.get(itemId).name } == 'recovered-after-post-begin-conflict'
+    }
+
+    void "failure in doBegin after Hibernate transaction begins and owned ConnectionHolder is bound rolls back, unbinds owned ConnectionHolder, and recovers OSIV session"() {
+        given:
+        Long itemId = OsivReadOnlyItem.withNewTransaction { OsivReadOnlyItem.findByName('item-1').id }
+        DefaultTransactionDefinition readOnlyDef = new DefaultTransactionDefinition()
+        readOnlyDef.setReadOnly(true)
+        DataSource txDataSource = ((HibernateTransactionManager) datastore.transactionManager).getDataSource()
+        assert txDataSource != null
+        Session osivSession = datastore.sessionFactory.openSession()
+        osivSession.setHibernateFlushMode(FlushMode.COMMIT)
+        osivSession.setDefaultReadOnly(false)
+        FailingSynchronizationSessionHolder failingHolder = new FailingSynchronizationSessionHolder(osivSession, txDataSource)
+        TransactionSynchronizationManager.bindResource(datastore.sessionFactory, failingHolder)
+
+        when: "doBegin throws after hibTxStarted and connectionHolderBound are both true"
+        Throwable caught = null
+        boolean txActiveAfterFailure
+        boolean holderHasTxAfterFailure
+        boolean dataSourceUnboundAfterFailure
+        boolean restoredDefaultReadOnly
+        FlushMode restoredFlushMode
+        try {
+            try {
+                new TransactionTemplate(datastore.transactionManager, readOnlyDef).execute {
+                    OsivReadOnlyItem.get(itemId)
+                }
+            } catch (Throwable expected) {
+                caught = expected
+            }
+            txActiveAfterFailure = osivSession.getTransaction().isActive()
+            holderHasTxAfterFailure = (failingHolder.getTransaction() != null)
+            dataSourceUnboundAfterFailure = (TransactionSynchronizationManager.getResource(txDataSource) == null)
+            restoredDefaultReadOnly = osivSession.isDefaultReadOnly()
+            restoredFlushMode = osivSession.getHibernateFlushMode()
+
+            // A subsequent writable transaction on the same OSIV session must succeed cleanly
+            service.updateItemName(itemId, 'recovered-after-owned-holder-cleanup')
+        } finally {
+            if (TransactionSynchronizationManager.hasResource(datastore.sessionFactory)) {
+                TransactionSynchronizationManager.unbindResource(datastore.sessionFactory)
+            }
+            SessionFactoryUtils.closeSession(osivSession)
+        }
+
+        then:
+        caught instanceof CannotCreateTransactionException
+        caught.cause instanceof HibernateException
+        caught.cause.message == 'simulated post-bind synchronization failure'
+        failingHolder.txWasActiveBeforeThrow == true
+        failingHolder.conHolderWasBoundBeforeThrow == true
+        txActiveAfterFailure == false
+        holderHasTxAfterFailure == false
+        dataSourceUnboundAfterFailure == true
+        restoredDefaultReadOnly == false
+        restoredFlushMode == FlushMode.COMMIT
+        OsivReadOnlyItem.withNewTransaction { OsivReadOnlyItem.get(itemId).name } == 'recovered-after-owned-holder-cleanup'
+    }
+
+    void "dynamicUpdate entity loaded read-only under OSIV preserves pre-promotion changes across save(flush: false) and subsequent setters"() {
+        given:
+        Map ids = OsivDynamicItem.withNewTransaction {
+            OsivDynamicCategory cat1 = new OsivDynamicCategory(label: 'cat-1').save(failOnError: true, flush: true)
+            OsivDynamicCategory cat2 = new OsivDynamicCategory(label: 'cat-2').save(failOnError: true, flush: true)
+            OsivDynamicItem item1 = new OsivDynamicItem(
+                    title: 'orig-title-1',
+                    author: 'orig-author-1',
+                    detail: new OsivReadOnlyDetail(summary: 'orig-summary-1'),
+                    category: cat1
+            ).save(failOnError: true, flush: true)
+            OsivDynamicItem item2 = new OsivDynamicItem(
+                    title: 'orig-title-2',
+                    author: 'orig-author-2',
+                    detail: new OsivReadOnlyDetail(summary: 'orig-summary-2'),
+                    category: cat1
+            ).save(failOnError: true, flush: true)
+            OsivDynamicItem item3 = new OsivDynamicItem(
+                    title: 'orig-title-3',
+                    author: 'orig-author-3',
+                    detail: new OsivReadOnlyDetail(summary: 'orig-summary-3'),
+                    category: cat1
+            ).save(failOnError: true, flush: true)
+            OsivDynamicItem item4 = new OsivDynamicItem(
+                    title: 'orig-title-4',
+                    author: 'orig-author-4',
+                    detail: new OsivReadOnlyDetail(summary: 'orig-summary-4'),
+                    category: cat1
+            ).save(failOnError: true, flush: true)
+            OsivDynamicItem item5 = new OsivDynamicItem(
+                    title: 'orig-title-5',
+                    author: 'orig-author-5',
+                    detail: new OsivReadOnlyDetail(summary: 'orig-summary-5'),
+                    category: cat1
+            ).save(failOnError: true, flush: true)
+            [cat1: cat1.id, cat2: cat2.id, item1: item1.id, item2: item2.id, item3: item3.id, item4: item4.id, item5: item5.id]
+        }
+        Statistics stats = datastore.sessionFactory.statistics
+        stats.statisticsEnabled = true
+        stats.clear()
+
+        when: "1) change title -> save(flush: false) -> change author -> commit"
+        List<String> dirtyNamesAfterSecondSetter = withOsivSession {
+            OsivDynamicItem item = service.readDynamicItemById(ids.item1)
+            service.mutateTitleSaveDeferredThenMutateAuthor(item, 'new-title-1', 'new-author-1')
+        }
+
+        and: "2) change embedded detail -> save(flush: false) -> change author -> commit"
+        withOsivSession {
+            OsivDynamicItem item = service.readDynamicItemById(ids.item2)
+            service.mutateDetailSaveDeferredThenMutateAuthor(item, 'new-summary-2', 'new-author-2')
+        }
+
+        and: "3) change title -> save(flush: false) -> change embedded detail -> commit"
+        withOsivSession {
+            OsivDynamicItem item = service.readDynamicItemById(ids.item3)
+            service.mutateTitleSaveDeferredThenMutateDetail(item, 'new-title-3', 'new-summary-3')
+        }
+
+        and: "4) change ManyToOne category -> save(flush: false) -> change author -> commit on read-only loaded item"
+        withOsivSession {
+            OsivDynamicItem item = service.readDynamicItemById(ids.item4)
+            service.mutateCategorySaveDeferredThenMutateAuthor(item, ids.cat2 as Long, 'new-author-4')
+        }
+
+        and: "5) unchanged read-only loaded dynamicUpdate item saved with save(flush: true) emits zero UPDATEs"
+        Map unchangedResult = withOsivSession {
+            OsivDynamicItem item = service.readDynamicItemById(ids.item5)
+            long initialVersion = item.version
+            stats.clear()
+            service.saveDynamicItemUnchanged(item)
+            [
+                    initialVersion: initialVersion,
+                    unchangedUpdates: stats.entityUpdateCount,
+                    versionAfterUnchanged: item.version
+            ]
+        }
+
+        then:
+        dirtyNamesAfterSecondSetter.containsAll(['title', 'author'])
+        unchangedResult.unchangedUpdates == 0L
+        unchangedResult.versionAfterUnchanged == unchangedResult.initialVersion
+
+        and: "fresh-session reload confirms all pre-promotion and post-save changes persisted"
+        OsivDynamicItem.withNewTransaction {
+            OsivDynamicItem r1 = OsivDynamicItem.get(ids.item1)
+            OsivDynamicItem r2 = OsivDynamicItem.get(ids.item2)
+            OsivDynamicItem r3 = OsivDynamicItem.get(ids.item3)
+            OsivDynamicItem r4 = OsivDynamicItem.get(ids.item4)
+            OsivDynamicItem r5 = OsivDynamicItem.get(ids.item5)
+            r1.title == 'new-title-1' &&
+                    r1.author == 'new-author-1' &&
+                    r2.detail.summary == 'new-summary-2' &&
+                    r2.author == 'new-author-2' &&
+                    r3.title == 'new-title-3' &&
+                    r3.detail.summary == 'new-summary-3' &&
+                    r4.category.id == ids.cat2 &&
+                    r4.author == 'new-author-4' &&
+                    r5.title == 'orig-title-5' &&
+                    r5.version == unchangedResult.initialVersion
+        }
+
+        cleanup:
+        stats.statisticsEnabled = false
+    }
+
+    void "hibernate.hibernateDirtyChecking true with version false persists explicit save and deferred save(flush: false) after OSIV read-only load"() {
+        given:
+        HibernateDatastore nativeDatastore = new HibernateDatastore(
+                DatastoreUtils.createPropertyResolver([
+                        'dataSource.url': 'jdbc:h2:mem:osivNativeDirtyCheckingTest;DB_CLOSE_DELAY=-1',
+                        'dataSource.dbCreate': 'create-drop',
+                        'hibernate.hibernateDirtyChecking': 'true'
+                ]),
+                OsivNativeVersionlessItem,
+                OsivNativeCategory
+        )
+        DefaultTransactionDefinition readOnlyDef = new DefaultTransactionDefinition()
+        readOnlyDef.setReadOnly(true)
+        DefaultTransactionDefinition writeDef = new DefaultTransactionDefinition()
+        writeDef.setReadOnly(false)
+        Statistics nativeStats = nativeDatastore.sessionFactory.statistics
+        nativeStats.statisticsEnabled = true
+
+        Map ids = new TransactionTemplate(nativeDatastore.transactionManager, writeDef).execute {
+            OsivNativeCategory cat1 = new OsivNativeCategory(label: 'native-cat-1').save(failOnError: true, flush: true)
+            OsivNativeCategory cat2 = new OsivNativeCategory(label: 'native-cat-2').save(failOnError: true, flush: true)
+            OsivNativeVersionlessItem i1 = new OsivNativeVersionlessItem(
+                    name: 'native-1',
+                    author: 'author-1',
+                    detail: new OsivReadOnlyDetail(summary: 'native-summary-1'),
+                    category: cat1
+            ).save(failOnError: true, flush: true)
+            OsivNativeVersionlessItem i2 = new OsivNativeVersionlessItem(
+                    name: 'native-2',
+                    author: 'author-2',
+                    detail: new OsivReadOnlyDetail(summary: 'native-summary-2'),
+                    category: cat1
+            ).save(failOnError: true, flush: true)
+            OsivNativeVersionlessItem i3 = new OsivNativeVersionlessItem(
+                    name: 'native-3',
+                    author: 'author-3',
+                    detail: new OsivReadOnlyDetail(summary: 'native-summary-3'),
+                    category: cat1
+            ).save(failOnError: true, flush: true)
+            [cat1: cat1.id, cat2: cat2.id, i1: i1.id, i2: i2.id, i3: i3.id]
+        }
+
+        when: "1) versionless entity loaded read-only under OSIV, mutated, and saved with save(validate: false, flush: true)"
+        long validateFalseUpdates = nativeDatastore.withNewSession { Session osivSession ->
+            osivSession.setHibernateFlushMode(FlushMode.COMMIT)
+            osivSession.setDefaultReadOnly(false)
+            OsivNativeVersionlessItem item = new TransactionTemplate(nativeDatastore.transactionManager, readOnlyDef).execute {
+                OsivNativeVersionlessItem loaded = OsivNativeVersionlessItem.get(ids.i1)
+                assert osivSession.isReadOnly(loaded)
+                loaded
+            }
+            nativeStats.clear()
+            new TransactionTemplate(nativeDatastore.transactionManager, writeDef).execute {
+                item.name = 'native-1-updated'
+                item.detail.summary = 'native-summary-1-updated'
+                item.category = OsivNativeCategory.get(ids.cat2)
+                item.save(validate: false, flush: true)
+            }
+            nativeStats.entityUpdateCount
+        }
+
+        and: "2) versionless + dynamicUpdate entity loaded read-only under OSIV, mutated, save(flush: false), then another field mutated before commit"
+        long deferredUpdates = nativeDatastore.withNewSession { Session osivSession ->
+            osivSession.setHibernateFlushMode(FlushMode.COMMIT)
+            osivSession.setDefaultReadOnly(false)
+            OsivNativeVersionlessItem item = new TransactionTemplate(nativeDatastore.transactionManager, readOnlyDef).execute {
+                OsivNativeVersionlessItem loaded = OsivNativeVersionlessItem.get(ids.i2)
+                assert osivSession.isReadOnly(loaded)
+                loaded
+            }
+            nativeStats.clear()
+            new TransactionTemplate(nativeDatastore.transactionManager, writeDef).execute {
+                item.name = 'native-2-updated'
+                item.save(validate: false, flush: false)
+                item.author = 'author-2-updated'
+            }
+            nativeStats.entityUpdateCount
+        }
+
+        and: "3) unchanged versionless entity loaded read-only under OSIV and saved with save(validate: false, flush: true) emits zero UPDATEs"
+        long unchangedUpdates = nativeDatastore.withNewSession { Session osivSession ->
+            osivSession.setHibernateFlushMode(FlushMode.COMMIT)
+            osivSession.setDefaultReadOnly(false)
+            OsivNativeVersionlessItem item = new TransactionTemplate(nativeDatastore.transactionManager, readOnlyDef).execute {
+                OsivNativeVersionlessItem.get(ids.i3)
+            }
+            nativeStats.clear()
+            new TransactionTemplate(nativeDatastore.transactionManager, writeDef).execute {
+                item.save(validate: false, flush: true)
+            }
+            nativeStats.entityUpdateCount
+        }
+
+        then:
+        validateFalseUpdates == 1L
+        deferredUpdates == 1L
+        unchangedUpdates == 0L
+
+        and: "fresh-session reload confirms all versionless updates persisted"
+        new TransactionTemplate(nativeDatastore.transactionManager, writeDef).execute {
+            OsivNativeVersionlessItem r1 = OsivNativeVersionlessItem.get(ids.i1)
+            OsivNativeVersionlessItem r2 = OsivNativeVersionlessItem.get(ids.i2)
+            OsivNativeVersionlessItem r3 = OsivNativeVersionlessItem.get(ids.i3)
+            r1.name == 'native-1-updated' &&
+                    r1.detail.summary == 'native-summary-1-updated' &&
+                    r1.category.id == ids.cat2 &&
+                    r2.name == 'native-2-updated' &&
+                    r2.author == 'author-2-updated' &&
+                    r3.name == 'native-3' &&
+                    r3.author == 'author-3'
+        }
+
+        cleanup:
+        nativeStats.statisticsEnabled = false
+        nativeDatastore?.close()
+    }
+
     void "hibernate.query.in_clause_parameter_padding defaults to true on SessionFactory and can be overridden to false"() {
         given:
         Object defaultProperty = datastore.sessionFactory.properties[AvailableSettings.IN_CLAUSE_PARAMETER_PADDING]
@@ -545,6 +902,45 @@ class OsivReadOnlyItemService {
     }
 
     @ReadOnly
+    OsivDynamicItem readDynamicItemById(Long id) {
+        OsivDynamicItem.get(id)
+    }
+
+    @Transactional
+    List<String> mutateTitleSaveDeferredThenMutateAuthor(OsivDynamicItem item, String newTitle, String newAuthor) {
+        item.title = newTitle
+        item.save(flush: false, failOnError: true)
+        item.author = newAuthor
+        new ArrayList<String>(item.listDirtyPropertyNames())
+    }
+
+    @Transactional
+    void mutateDetailSaveDeferredThenMutateAuthor(OsivDynamicItem item, String newSummary, String newAuthor) {
+        item.detail.summary = newSummary
+        item.save(flush: false, failOnError: true)
+        item.author = newAuthor
+    }
+
+    @Transactional
+    void mutateTitleSaveDeferredThenMutateDetail(OsivDynamicItem item, String newTitle, String newSummary) {
+        item.title = newTitle
+        item.save(flush: false, failOnError: true)
+        item.detail.summary = newSummary
+    }
+
+    @Transactional
+    void mutateCategorySaveDeferredThenMutateAuthor(OsivDynamicItem item, Long newCategoryId, String newAuthor) {
+        item.category = OsivDynamicCategory.get(newCategoryId)
+        item.save(flush: false, failOnError: true)
+        item.author = newAuthor
+    }
+
+    @Transactional
+    void saveDynamicItemUnchanged(OsivDynamicItem item) {
+        item.save(flush: true, failOnError: true)
+    }
+
+    @ReadOnly
     void failInsideReadOnly(Long id) {
         Session session = datastore.sessionFactory.currentSession
         assert session.isDefaultReadOnly()
@@ -633,6 +1029,105 @@ class OsivReadOnlyDetail {
 
     static constraints = {
         summary nullable: true
+    }
+}
+
+@Entity
+class OsivDynamicCategory implements HibernateEntity<OsivDynamicCategory> {
+    String label
+}
+
+@Entity
+class OsivDynamicItem implements HibernateEntity<OsivDynamicItem> {
+    String title
+    String author
+    OsivReadOnlyDetail detail
+    OsivDynamicCategory category
+
+    static embedded = ['detail']
+
+    static mapping = {
+        dynamicUpdate true
+    }
+
+    static constraints = {
+        author nullable: true
+        detail nullable: true
+        category nullable: true
+    }
+}
+
+@Entity
+class OsivNativeCategory implements HibernateEntity<OsivNativeCategory> {
+    String label
+
+    static mapping = {
+        version false
+    }
+}
+
+@Entity
+class OsivNativeVersionlessItem implements HibernateEntity<OsivNativeVersionlessItem> {
+    String name
+    String author
+    OsivReadOnlyDetail detail
+    OsivNativeCategory category
+
+    static embedded = ['detail']
+
+    static mapping = {
+        version false
+        dynamicUpdate true
+    }
+
+    static constraints = {
+        author nullable: true
+        detail nullable: true
+        category nullable: true
+    }
+}
+
+class FailingSetTransactionSessionHolder extends SessionHolder {
+
+    private boolean failedOnce = false
+    boolean txWasActiveBeforeThrow = false
+
+    FailingSetTransactionSessionHolder(Session session) {
+        super(session)
+    }
+
+    @Override
+    void setTransaction(Transaction transaction) {
+        super.setTransaction(transaction)
+        if (transaction != null && !failedOnce) {
+            failedOnce = true
+            txWasActiveBeforeThrow = transaction.isActive()
+            throw new HibernateException('simulated setTransaction failure after tx begin')
+        }
+    }
+}
+
+class FailingSynchronizationSessionHolder extends SessionHolder {
+
+    private final DataSource dataSource
+    private boolean failedOnce = false
+    boolean txWasActiveBeforeThrow = false
+    boolean conHolderWasBoundBeforeThrow = false
+
+    FailingSynchronizationSessionHolder(Session session, DataSource dataSource) {
+        super(session)
+        this.dataSource = dataSource
+    }
+
+    @Override
+    void setSynchronizedWithTransaction(boolean synchronizedWithTransaction) {
+        if (synchronizedWithTransaction && !failedOnce) {
+            failedOnce = true
+            txWasActiveBeforeThrow = (getTransaction() != null && getTransaction().isActive())
+            conHolderWasBoundBeforeThrow = (TransactionSynchronizationManager.getResource(dataSource) != null)
+            throw new HibernateException('simulated post-bind synchronization failure')
+        }
+        super.setSynchronizedWithTransaction(synchronizedWithTransaction)
     }
 }
 
