@@ -25,6 +25,7 @@ import com.mongodb.MongoClientSettings
 import com.mongodb.client.MongoClient
 
 import org.springframework.beans.factory.ObjectProvider
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.boot.autoconfigure.AutoConfigurationPackages
 import org.springframework.boot.autoconfigure.AutoConfigureBefore
@@ -41,8 +42,12 @@ import org.springframework.core.annotation.Order
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.transaction.PlatformTransactionManager
 
+import org.grails.datastore.gorm.events.AutoTimestampEventListenerFactory
 import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher
+import org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory
+import org.grails.datastore.gorm.utils.ClasspathEntityScanner
 import org.grails.datastore.mapping.mongo.MongoDatastore
+import org.grails.datastore.mapping.mongo.connections.MongoConnectionSourceFactory
 import org.grails.datastore.mapping.services.Service
 
 /**
@@ -56,6 +61,10 @@ import org.grails.datastore.mapping.services.Service
  * started again after the restore. A client the application declares is used as it is, and closing it, or stopping
  * it for a checkpoint, is left to the application.
  *
+ * <p>The datastore is given the {@code mongoAutoTimestampEventListenerFactory} bean, which creates the auto-timestamp
+ * listener of each of its connections: the application's bean of that name, or a
+ * {@link DefaultAutoTimestampEventListenerFactory} when it declares none.</p>
+ *
  * @author Graeme Rocher
  * @since 1.0
  */
@@ -64,6 +73,18 @@ import org.grails.datastore.mapping.services.Service
 @ConditionalOnMissingBean(MongoDatastore)
 @AutoConfigureBefore(MongoAutoConfiguration)
 class MongoDbGormAutoConfiguration {
+
+    /**
+     * The factory of the auto-timestamp listeners of the datastore, unless the application declares a bean of this
+     * name.
+     *
+     * @since 10.0
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = 'mongoAutoTimestampEventListenerFactory')
+    DefaultAutoTimestampEventListenerFactory mongoAutoTimestampEventListenerFactory() {
+        new DefaultAutoTimestampEventListenerFactory()
+    }
 
     @Bean
     PlatformTransactionManager mongoTransactionManager(MongoDatastore mongoDatastore) {
@@ -80,10 +101,11 @@ class MongoDbGormAutoConfiguration {
     static class ApplicationClientConfiguration {
 
         @Bean
-        MongoDatastore mongoDatastore(MongoClient mongo, ApplicationContext applicationContext) {
+        MongoDatastore mongoDatastore(MongoClient mongo, ApplicationContext applicationContext,
+                                      @Qualifier('mongoAutoTimestampEventListenerFactory') AutoTimestampEventListenerFactory autoTimestampEventListenerFactory) {
             createDatastore(applicationContext) { ConfigurableApplicationContext context ->
                 new MongoDatastore(mongo, context.environment, new ConfigurableApplicationContextEventPublisher(context),
-                        packagesOf(context))
+                        autoTimestampEventListenerFactory, classesOf(context))
             }
         }
     }
@@ -99,14 +121,16 @@ class MongoDbGormAutoConfiguration {
         @Bean
         MongoDatastore mongoDatastore(ApplicationContext applicationContext,
                                       ObjectProvider<MongoClientSettings> mongoClientSettings,
-                                      ObjectProvider<MongoClientSettingsBuilderCustomizer> customizers) {
+                                      ObjectProvider<MongoClientSettingsBuilderCustomizer> customizers,
+                                      @Qualifier('mongoAutoTimestampEventListenerFactory') AutoTimestampEventListenerFactory autoTimestampEventListenerFactory) {
             createDatastore(applicationContext) { ConfigurableApplicationContext context ->
                 ConfigurableEnvironment environment = context.environment
                 ConfigurableApplicationContextEventPublisher eventPublisher = new ConfigurableApplicationContextEventPublisher(context)
                 MongoClientSettings settings = mongoClientSettings.getIfAvailable()
                 if (settings == null) {
                     // Spring Boot's MongoDB support is not configured, so the client is built from grails.mongodb.
-                    return new MongoDatastore(environment, eventPublisher, packagesOf(context))
+                    return new MongoDatastore(environment, new MongoConnectionSourceFactory(), eventPublisher,
+                            autoTimestampEventListenerFactory, classesOf(context))
                 }
                 List<MongoClientSettingsBuilderCustomizer> builderCustomizers = customizers.orderedStream().toList()
                 // what GORM adds to the settings of a client it owns, such as the query-tail listener, is one more customizer
@@ -114,7 +138,8 @@ class MongoDbGormAutoConfiguration {
                     new MongoClientFactory(builderCustomizers + [{ MongoClientSettings.Builder builder ->
                         gormSettings.accept(builder)
                     } as MongoClientSettingsBuilderCustomizer]).createMongoClient(settings)
-                } as Function<Consumer<MongoClientSettings.Builder>, MongoClient>, environment, eventPublisher, packagesOf(context))
+                } as Function<Consumer<MongoClientSettings.Builder>, MongoClient>, environment, eventPublisher,
+                        autoTimestampEventListenerFactory, classesOf(context))
             }
         }
 
@@ -152,7 +177,7 @@ class MongoDbGormAutoConfiguration {
         return datastore
     }
 
-    private static Package[] packagesOf(ConfigurableApplicationContext context) {
+    private static Class[] classesOf(ConfigurableApplicationContext context) {
         ConfigurableListableBeanFactory beanFactory = context.beanFactory
         List<Package> packages = []
         for (String name in AutoConfigurationPackages.get(beanFactory)) {
@@ -161,6 +186,6 @@ class MongoDbGormAutoConfiguration {
                 packages.add(pkg)
             }
         }
-        packages as Package[]
+        new ClasspathEntityScanner().scan(packages as Package[])
     }
 }
