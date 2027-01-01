@@ -65,8 +65,9 @@ import org.grails.web.mapping.mvc.GrailsControllerUrlMappings
  * of a unit test's context are: a bean the test registers under the name is the one it gets, however the test registers
  * it, and the context starts whether or not it allows a bean definition to be overridden. The URL mappings holder and
  * link generator of an included plugin, and the in-memory datastore's beans of the framework, are replaced with the
- * traits' own. Each row runs a spec through the traits, with bean definition overriding allowed and disabled; run on
- * its own, each of those specs runs with overriding allowed.
+ * traits' own. A controller, service, interceptor or domain class the test mocks is the mock, whatever the test
+ * registered under its name. Each row runs a spec through the traits, with bean definition overriding allowed and
+ * disabled; run on its own, each of those specs runs with overriding allowed.
  */
 @RestoreSystemProperties
 class WebTraitBeanRoutesSpec extends Specification {
@@ -124,6 +125,15 @@ class WebTraitBeanRoutesSpec extends Specification {
     void "a controller the test uses in each feature is registered once, with bean definition overriding #mode"() {
         expect:
         runs(ControllerInEachFeatureRouteSpec, overriding, 2)
+
+        where:
+        overriding << [true, false]
+        mode = overriding ? 'allowed' : 'disabled'
+    }
+
+    void "a controller the test mocks in each feature replaces the bean the test registers under its name, with bean definition overriding #mode"() {
+        expect:
+        runs(ControllerReplaceDeclaredRouteSpec, overriding, 2)
 
         where:
         overriding << [true, false]
@@ -411,6 +421,39 @@ class ControllerInEachFeatureRouteSpec extends Specification implements Controll
     void 'and for the second, from the definition the first registered'() {
         expect:
         controller.index() == 'index'
+    }
+}
+
+class ControllerReplaceDeclaredRouteSpec extends Specification implements ControllerUnitTest<TraitRouteController> {
+
+    Closure doWithSpring() {
+        { ->
+            // a prototype, as a controller is, created once the traits have registered the beans it uses
+            "${TraitRouteController.name}"(RouteOwnController) { bean ->
+                bean.scope = 'prototype'
+            }
+        }
+    }
+
+    void 'the controller the test mocks is the bean the context has under its name, a new one for each request'() {
+        when: 'the test first uses its controller, which mocks it'
+        TraitRouteController mocked = controller
+
+        then:
+        ((DefaultListableBeanFactory) applicationContext.beanFactory).allowBeanDefinitionOverriding ==
+                Boolean.parseBoolean(System.getProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, 'true'))
+        applicationContext.getBean(TraitRouteController.name).getClass() == TraitRouteController
+        !applicationContext.getBean(TraitRouteController.name).is(applicationContext.getBean(TraitRouteController.name))
+        mocked.index() == 'index'
+    }
+
+    void 'and in the second feature, which mocks it again, from the definition the first registered'() {
+        when:
+        TraitRouteController mocked = controller
+
+        then:
+        applicationContext.getBean(TraitRouteController.name).getClass() == TraitRouteController
+        mocked.index() == 'index'
     }
 }
 
@@ -713,6 +756,14 @@ class TraitRouteService {
 }
 
 class RouteOwnService {
+}
+
+class RouteOwnController extends TraitRouteController {
+
+    @Override
+    String index() {
+        'own'
+    }
 }
 
 class RouteUrlMappingsHolder extends DefaultUrlMappingsHolder {

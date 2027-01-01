@@ -134,13 +134,12 @@ trait GrailsWebUnitTest implements GrailsUnitTest {
     @CompileDynamic
     <T extends Controller> T mockController(Class<T> controllerClass) {
         createAndEnhanceController(controllerClass)
-        // A prototype, so the definition an earlier feature registered gives each request a new instance too
-        if (UnitTestBeans.registersOwn(applicationContext.beanFactory, controllerClass.name, false)) {
-            defineBeans {
-                "$controllerClass.name"(controllerClass) { bean ->
-                    bean.scope = 'prototype' // A new instance is created for each request in tests to avoid state leakage between tests
-                    bean.autowire = true
-                }
+        // Mocked again, as in each feature, the controller comes from the definition registered before, a prototype, so
+        // each request still gets a new one
+        UnitTestBeans.defineMock(this, controllerClass.name, controllerClass) {
+            "$controllerClass.name"(controllerClass) { bean ->
+                bean.scope = 'prototype' // A new instance is created for each request in tests to avoid state leakage between tests
+                bean.autowire = true
             }
         }
 
