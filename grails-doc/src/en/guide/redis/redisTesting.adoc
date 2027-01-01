@@ -27,7 +27,7 @@ Add the library to the `dependencies` block of your `build.gradle`. The version 
 .build.gradle
 ----
 dependencies {
-    integrationTestImplementation 'org.apache.grails.testing:grails-testing-support-redis'
+    integrationTestImplementation 'org.apache.grails:grails-testing-support-redis'
 }
 ----
 

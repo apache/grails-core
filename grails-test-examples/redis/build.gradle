@@ -58,7 +58,7 @@ dependencies {
 
     testImplementation 'org.apache.grails:grails-testing-support-datamapping'
     testImplementation 'org.apache.grails:grails-testing-support-web'
-    testImplementation 'org.apache.grails.testing:grails-testing-support-redis'
+    testImplementation 'org.apache.grails:grails-testing-support-redis'
     testImplementation 'org.spockframework:spock-core'
 
     testCompileOnly 'org.slf4j:slf4j-nop' // Prevents warning about missing slf4j implementation during compilation

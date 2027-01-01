@@ -32,7 +32,7 @@ plugins {
 }
 
 version = projectVersion
-group = 'org.apache.grails.testing'
+group = 'org.apache.grails'
 
 ext {
     pomDescription = 'Starts Redis in a container for the integration tests of applications that use the Grails Redis plugin'
