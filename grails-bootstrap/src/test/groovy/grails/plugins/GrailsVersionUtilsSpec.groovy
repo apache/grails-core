@@ -180,5 +180,41 @@ class GrailsVersionUtilsSpec extends Specification {
         '1.0 > 2.0'          || '1.0'         | '2.0'
         '* > 2.0'            || '*'           | '2.0'
         '* > *'              || '*'           | '*'
+        '^9.1.2'             || '9.1.2'       | '10.0.0-0'
+        '^0.2.3'             || '0.2.3'       | '0.3.0-0'
+        '^0.0.3'             || '0.0.3'       | '0.0.4-0'
+        '~9.1.2'             || '9.1.2'       | '9.2.0-0'
+        '~9'                 || '9'           | '10.0.0-0'
+        '^10.0.0 > 10.2.0'   || '10.2.0'      | '11.0.0-0'
+        '[9.0.0,10.0.0)'     || '9.0.0'       | '10.0.0'
+        '[9.0.0,)'           || '9.0.0'       | '*'
+        '>=9.0.0 <10.0.0 || >=10.2.0'         || '9.0.0'  | '*'
+        '>=10.2.0 || >=9.0.0 <10.0.0'         || '9.0.0'  | '*'
+        '>=9.0.0 <10.0.0 || >=10.2.0 <11.0.0' || '9.0.0'  | '11.0.0'
+        '>=10.2.0 <11.0.0 || >=9.0.0 <10.0.0' || '9.0.0'  | '11.0.0'
+        '^9.1.2 || ~10.2.0'                   || '9.1.2'  | '10.3.0-0'
+        '~10.2.0 || ^9.1.2'                   || '9.1.2'  | '10.3.0-0'
+        '<10.0.0 || >=11.0.0'                 || '*'      | '*'
+        '>=11.0.0 || <10.0.0'                 || '*'      | '*'
+        '>=>10.9.0'                           || '*'      | '*'
+    }
+
+    void 'reordering disjunction branches produces identical bounds and supportsAtLeastVersion results'() {
+        given:
+        String a = '>=9.0.0 <10.0.0 || >=10.2.0'
+        String b = '>=10.2.0 || >=9.0.0 <10.0.0'
+
+        expect:
+        GrailsVersionUtils.isValidVersion('9.5.0', a)
+        GrailsVersionUtils.isValidVersion('9.5.0', b)
+        GrailsVersionUtils.getLowerVersion(a) == '9.0.0'
+        GrailsVersionUtils.getLowerVersion(b) == '9.0.0'
+        GrailsVersionUtils.getUpperVersion(a) == '*'
+        GrailsVersionUtils.getUpperVersion(b) == '*'
+        GrailsVersionUtils.supportsAtLeastVersion(a, '10.0.0') == GrailsVersionUtils.supportsAtLeastVersion(b, '10.0.0')
+        !GrailsVersionUtils.supportsAtLeastVersion(a, '10.0.0')
+        GrailsVersionUtils.supportsAtLeastVersion(a, '9.0.0')
+        GrailsVersionUtils.supportsAtLeastVersion(b, '9.0.0')
+        !GrailsVersionUtils.supportsAtLeastVersion('>=>10.9.0', '10.0.0')
     }
 }

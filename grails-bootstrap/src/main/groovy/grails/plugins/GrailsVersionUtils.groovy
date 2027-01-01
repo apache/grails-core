@@ -215,29 +215,34 @@ class GrailsVersionUtils {
         if (comparator.compare(candidate, base) < 0) {
             return false
         }
+        return comparator.compare(candidate, caretUpperBound(base)) < 0
+    }
+
+    private static String caretUpperBound(String base) {
         int[] parts = parseCoreParts(base)
-        String upperBound
         if (parts[0] > 0) {
-            upperBound = "${parts[0] + 1}.0.0-0"
-        } else if (parts[1] > 0) {
-            upperBound = "0.${parts[1] + 1}.0-0"
-        } else {
-            upperBound = "0.0.${parts[2] + 1}-0"
+            return "${parts[0] + 1}.0.0-0"
         }
-        return comparator.compare(candidate, upperBound) < 0
+        if (parts[1] > 0) {
+            return "0.${parts[1] + 1}.0-0"
+        }
+        return "0.0.${parts[2] + 1}-0"
     }
 
     private static boolean matchesTilde(String candidate, String base, VersionComparator comparator) {
         if (comparator.compare(candidate, base) < 0) {
             return false
         }
+        return comparator.compare(candidate, tildeUpperBound(base)) < 0
+    }
+
+    private static String tildeUpperBound(String base) {
         String core = stripSuffixes(base)
         String[] rawParts = core.split(/\./)
         int[] parts = parseCoreParts(base)
-        String upperBound = rawParts.length == 1
+        return rawParts.length == 1
                 ? "${parts[0] + 1}.0.0-0"
                 : "${parts[0]}.${parts[1] + 1}.0-0"
-        return comparator.compare(candidate, upperBound) < 0
     }
 
     private static String stripSuffixes(String version) {
@@ -280,81 +285,158 @@ class GrailsVersionUtils {
      * Returns the upper version bound of a range expression, or {@code *} when unbounded.
      */
     static String getUpperVersion(String pluginVersion) {
-        if (!pluginVersion) {
-            return '*'
-        }
-        String trimmed = pluginVersion.trim()
-        Matcher interval = INTERVAL_PATTERN.matcher(trimmed)
-        if (interval.matches()) {
-            return interval.group(3).trim() ?: '*'
-        }
-        Matcher legacy = LEGACY_RANGE_PATTERN.matcher(trimmed)
-        if (legacy.matches()) {
-            return legacy.group(2).trim()
-        }
-        List<String> tokens = tokenizeComparators(trimmed)
-        for (String token : tokens) {
-            if (token.startsWith('<=')) {
-                return token.substring(2).trim()
-            }
-            if (token.startsWith('<')) {
-                return token.substring(1).trim()
-            }
-        }
-        for (String token : tokens) {
-            if (token.startsWith('==')) {
-                return token.substring(2).trim()
-            }
-            if (token.startsWith('=')) {
-                return token.substring(1).trim()
-            }
-        }
-        if (trimmed.startsWith('>')) {
-            return '*'
-        }
-        return trimmed
+        extractBounds(pluginVersion).upper
     }
 
     /**
      * Returns the lower version bound of a range expression.
      */
     static String getLowerVersion(String pluginVersion) {
+        extractBounds(pluginVersion).lower
+    }
+
+    private static Bounds extractBounds(String pluginVersion) {
         if (!pluginVersion) {
-            return '*'
+            return Bounds.UNBOUNDED
         }
         String trimmed = pluginVersion.trim()
-        Matcher interval = INTERVAL_PATTERN.matcher(trimmed)
+        if (!trimmed || trimmed == '*') {
+            return Bounds.UNBOUNDED
+        }
+        VersionComparator comparator = new VersionComparator()
+        String[] branches = trimmed.split(/\s*\|\|\s*/)
+        String unionLower = null
+        String unionUpper = null
+        for (String branch : branches) {
+            String expr = branch.trim()
+            if (!expr) {
+                continue
+            }
+            Bounds branchBounds = extractBranchBounds(expr, comparator)
+            if (branchBounds == null) {
+                continue
+            }
+            unionLower = unionLower == null ? branchBounds.lower : minLower(unionLower, branchBounds.lower, comparator)
+            unionUpper = unionUpper == null ? branchBounds.upper : maxUpper(unionUpper, branchBounds.upper, comparator)
+        }
+        if (unionLower == null || unionUpper == null) {
+            return Bounds.UNBOUNDED
+        }
+        new Bounds(unionLower, unionUpper)
+    }
+
+    private static Bounds extractBranchBounds(String branch, VersionComparator comparator) {
+        if (branch == '*') {
+            return Bounds.UNBOUNDED
+        }
+        Matcher interval = INTERVAL_PATTERN.matcher(branch)
         if (interval.matches()) {
-            return interval.group(2).trim() ?: '*'
+            String lower = interval.group(2).trim()
+            String upper = interval.group(3).trim()
+            if (lower && lower != '*' && !isValidVersionToken(lower)) {
+                return null
+            }
+            if (upper && upper != '*' && !isValidVersionToken(upper)) {
+                return null
+            }
+            return new Bounds(lower ?: '*', upper ?: '*')
         }
-        Matcher legacy = LEGACY_RANGE_PATTERN.matcher(trimmed)
+        Matcher legacy = LEGACY_RANGE_PATTERN.matcher(branch)
         if (legacy.matches()) {
-            return legacy.group(1).trim()
+            return new Bounds(legacy.group(1).trim(), legacy.group(2).trim())
         }
-        List<String> tokens = tokenizeComparators(trimmed)
+        List<String> tokens = tokenizeComparators(branch)
+        if (tokens.isEmpty()) {
+            return null
+        }
+        String lower = '*'
+        String upper = '*'
         for (String token : tokens) {
-            if (token.startsWith('>=')) {
-                return token.substring(2).trim()
+            if (token == '*') {
+                continue
             }
-            if (token.startsWith('>')) {
-                return token.substring(1).trim()
-            }
-            if (token.startsWith('^') || token.startsWith('~')) {
-                return token.substring(1).trim()
+            Matcher m = COMPARATOR_PATTERN.matcher(token)
+            if (m.matches()) {
+                String op = m.group(1)
+                String target = m.group(2).trim()
+                if (target == '*') {
+                    continue
+                }
+                if (!isValidVersionToken(target)) {
+                    return null
+                }
+                switch (op) {
+                    case '>=':
+                    case '>':
+                        lower = maxLower(lower, target, comparator)
+                        break
+                    case '<=':
+                    case '<':
+                        upper = minUpper(upper, target, comparator)
+                        break
+                    case '=':
+                    case '==':
+                        lower = maxLower(lower, target, comparator)
+                        upper = minUpper(upper, target, comparator)
+                        break
+                    case '^':
+                        lower = maxLower(lower, target, comparator)
+                        upper = minUpper(upper, caretUpperBound(target), comparator)
+                        break
+                    case '~':
+                        lower = maxLower(lower, target, comparator)
+                        upper = minUpper(upper, tildeUpperBound(target), comparator)
+                        break
+                }
+            } else {
+                if (!isValidVersionToken(token)) {
+                    return null
+                }
+                lower = maxLower(lower, token, comparator)
+                upper = minUpper(upper, token, comparator)
             }
         }
-        for (String token : tokens) {
-            if (token.startsWith('==')) {
-                return token.substring(2).trim()
-            }
-            if (token.startsWith('=')) {
-                return token.substring(1).trim()
-            }
-        }
-        if (trimmed.startsWith('<')) {
+        new Bounds(lower, upper)
+    }
+
+    private static String minLower(String a, String b, VersionComparator comparator) {
+        if (a == '*' || b == '*') {
             return '*'
         }
-        return trimmed
+        comparator.compare(a, b) <= 0 ? a : b
+    }
+
+    private static String maxLower(String current, String candidate, VersionComparator comparator) {
+        if (current == '*') {
+            return candidate
+        }
+        comparator.compare(candidate, current) > 0 ? candidate : current
+    }
+
+    private static String minUpper(String current, String candidate, VersionComparator comparator) {
+        if (current == '*') {
+            return candidate
+        }
+        comparator.compare(candidate, current) < 0 ? candidate : current
+    }
+
+    private static String maxUpper(String a, String b, VersionComparator comparator) {
+        if (a == '*' || b == '*') {
+            return '*'
+        }
+        comparator.compare(a, b) >= 0 ? a : b
+    }
+
+    @CompileStatic
+    private static final class Bounds {
+        static final Bounds UNBOUNDED = new Bounds('*', '*')
+        final String lower
+        final String upper
+
+        Bounds(String lower, String upper) {
+            this.lower = lower
+            this.upper = upper
+        }
     }
 
     static boolean supportsAtLeastVersion(String pluginVersion, String requiredVersion) {
