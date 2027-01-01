@@ -70,6 +70,29 @@ Book.withSession { session ->
 ----
 <1> Evicts all entities from the first-level cache.
 
+=== `withStatelessSession`
+
+Execute bulk or ETL workloads using a native Hibernate `org.hibernate.StatelessSession`, bypassing the first-level persistence context, automatic dirty checking, cascading, GORM validation, lifecycle events, and `dateCreated`/`lastUpdated` auto-timestamping:
+
+[source,groovy]
+----
+import org.hibernate.CacheMode
+import org.hibernate.StatelessSession
+
+Book.withStatelessSession { StatelessSession session ->
+    session.setCacheMode(CacheMode.IGNORE)    // <1>
+    session.setJdbcBatchSize(50)
+
+    def tx = session.beginTransaction()
+    List<Book> batch = (1..1000).collect { new Book(title: "Book ${it}") }
+    session.insertMultiple(batch)
+    tx.commit()
+}
+----
+<1> In Hibernate 7, `StatelessSession` participates in the second-level cache by default; set `CacheMode.IGNORE` to bypass it for bulk operations.
+
+`withStatelessSession` runs isolated from any enclosing stateful `Session` or Spring transaction, rolls back any uncommitted active transaction on exit, and closes the `StatelessSession` automatically. Under `@CompileStatic`, the closure parameter is inferred as `org.hibernate.StatelessSession`. Named datasources (such as `Book.secondary.withStatelessSession`) and multi-tenancy (`DATABASE`, `SCHEMA`, and `DISCRIMINATOR`) are supported; in `DISCRIMINATOR` mode, Hibernate's `tenantId` filter applies automatically to queries such as `createSelectionQuery` (unless inside `Tenants.withoutId`), **not** to identifier loads (`session.get(...)`), and direct `StatelessSession` writes (`insert`, `update`, `upsert`, `delete`) bypass GORM's automatic tenant assignment and enforcement so callers must assign the tenant identifier property explicitly.
+
 === Service-Layer Transactions
 
 In a Grails application, services are transactional by default. Annotate individual methods or the entire service class with Spring's `@Transactional` for fine-grained control:

@@ -24,12 +24,17 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 import javax.sql.DataSource;
 
 import groovy.lang.Closure;
+import groovy.transform.stc.ClosureParams;
+import groovy.transform.stc.SimpleType;
 import org.codehaus.groovy.runtime.DefaultGroovyMethods;
 
 import jakarta.persistence.PersistenceException;
@@ -42,6 +47,8 @@ import org.hibernate.JDBCException;
 import org.hibernate.LockMode;
 import org.hibernate.Session;
 import org.hibernate.SessionFactory;
+import org.hibernate.StatelessSession;
+import org.hibernate.Transaction;
 import org.hibernate.engine.jdbc.connections.spi.ConnectionProvider;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.engine.spi.SessionImplementor;
@@ -56,12 +63,15 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.InvalidDataAccessApiUsageException;
 import org.springframework.jdbc.datasource.ConnectionHolder;
 import org.springframework.jdbc.datasource.DataSourceUtils;
+import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy;
 import org.springframework.jdbc.support.SQLErrorCodeSQLExceptionTranslator;
 import org.springframework.jdbc.support.SQLExceptionTranslator;
 import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.Assert;
 
+import org.grails.datastore.gorm.jdbc.MultiTenantDataSource;
 import org.grails.orm.hibernate.support.hibernate7.DefaultTransactionResources;
 import org.grails.orm.hibernate.support.hibernate7.SessionFactoryUtils;
 import org.grails.orm.hibernate.support.hibernate7.SessionHolder;
@@ -322,6 +332,228 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
             return callable.call(sessionHolder.getSession());
         }
     }
+
+    @Override
+    public <T> T executeWithStatelessSession(
+            @ClosureParams(value = SimpleType.class, options = "org.hibernate.StatelessSession")
+            final Closure<T> callable) {
+        return executeWithStatelessSession(null, callable);
+    }
+
+    /**
+     * Executes the given closure with a newly opened Hibernate {@link StatelessSession}, isolated from any
+     * thread-bound stateful {@link Session} or Spring transaction synchronization. Any uncommitted active
+     * transaction on the stateless session is rolled back before the stateless session is closed.
+     *
+     * @param tenantId Optional Hibernate tenant identifier for native multi-tenancy, or {@code null}
+     * @param callable The closure receiving the {@link StatelessSession}
+     * @param <T> The return type of the closure
+     * @return The value returned by the closure
+     */
+    public <T> T executeWithStatelessSession(
+            final Object tenantId,
+            @ClosureParams(value = SimpleType.class, options = "org.hibernate.StatelessSession")
+            final Closure<T> callable) {
+        Assert.notNull(callable, "Callback closure must not be null");
+        SessionHolder previousSessionHolder =
+                (SessionHolder) TransactionSynchronizationManager.getResource(sessionFactory);
+        boolean previousActiveSynchronization = TransactionSynchronizationManager.isSynchronizationActive();
+        List<TransactionSynchronization> previousSynchronizations =
+                previousActiveSynchronization ?
+                        new ArrayList<>(TransactionSynchronizationManager.getSynchronizations()) :
+                        null;
+        boolean previousActualTransactionActive = TransactionSynchronizationManager.isActualTransactionActive();
+        String previousTransactionName = TransactionSynchronizationManager.getCurrentTransactionName();
+        boolean previousTransactionReadOnly = TransactionSynchronizationManager.isCurrentTransactionReadOnly();
+        Integer previousTransactionIsolationLevel =
+                TransactionSynchronizationManager.getCurrentTransactionIsolationLevel();
+
+        List<SuspendedConnectionHolder> suspendedConnectionHolders = new ArrayList<>();
+        boolean synchronizationCleared = false;
+        boolean txMetadataCleared = false;
+        boolean sessionHolderUnbound = false;
+        StatelessSession statelessSession = null;
+        Throwable primaryFailure = null;
+        try {
+            // Suspend any active Spring transaction synchronization, transaction metadata, and
+            // thread-bound holders so that a TransactionAwareDataSourceProxy (including behind a
+            // MultiTenantDataSource / SchemaTenantDataSource) cannot hand the outer transaction's
+            // JDBC connection to the StatelessSession, and nested Spring transactions cannot
+            // clobber outer transaction metadata. The outer Session itself is never touched or
+            // disconnected.
+            if (previousActiveSynchronization) {
+                TransactionSynchronizationManager.clearSynchronization();
+                synchronizationCleared = true;
+            }
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+            TransactionSynchronizationManager.setCurrentTransactionName(null);
+            TransactionSynchronizationManager.setCurrentTransactionReadOnly(false);
+            TransactionSynchronizationManager.setCurrentTransactionIsolationLevel(null);
+            txMetadataCleared = true;
+
+            if (previousSessionHolder != null) {
+                TransactionSynchronizationManager.unbindResource(sessionFactory);
+                sessionHolderUnbound = true;
+            }
+            suspendConnectionHolders(dataSource, suspendedConnectionHolders);
+
+            statelessSession = openStatelessSession(tenantId);
+            return callable.call(statelessSession);
+        } catch (Throwable t) {
+            primaryFailure = t;
+            throw t;
+        } finally {
+            Throwable cleanupFailure = null;
+            try {
+                if (statelessSession != null) {
+                    cleanupFailure = closeStatelessSession(statelessSession, primaryFailure);
+                }
+            } finally {
+                restoreTransactionState(
+                        previousActiveSynchronization,
+                        synchronizationCleared,
+                        previousSynchronizations,
+                        txMetadataCleared,
+                        previousActualTransactionActive,
+                        previousTransactionName,
+                        previousTransactionReadOnly,
+                        previousTransactionIsolationLevel,
+                        sessionHolderUnbound,
+                        previousSessionHolder,
+                        suspendedConnectionHolders
+                );
+            }
+            if (cleanupFailure != null) {
+                if (cleanupFailure instanceof RuntimeException runtimeException) {
+                    throw runtimeException;
+                }
+                if (cleanupFailure instanceof Error error) {
+                    throw error;
+                }
+                throw new HibernateException("Failed to clean up StatelessSession", cleanupFailure);
+            }
+        }
+    }
+
+    protected StatelessSession openStatelessSession(Object tenantId) {
+        if (tenantId != null) {
+            return sessionFactory.withStatelessOptions()
+                    .tenantIdentifier(tenantId)
+                    .openStatelessSession();
+        }
+        return sessionFactory.openStatelessSession();
+    }
+
+    private static void suspendConnectionHolders(
+            DataSource rootDataSource, List<SuspendedConnectionHolder> suspended) {
+        Set<DataSource> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        DataSource current = rootDataSource;
+        while (current != null && visited.add(current)) {
+            Object resource = TransactionSynchronizationManager.getResource(current);
+            if (resource instanceof ConnectionHolder holder) {
+                TransactionSynchronizationManager.unbindResource(current);
+                suspended.add(new SuspendedConnectionHolder(current, holder));
+            }
+            current = unwrapNextDataSource(current);
+        }
+    }
+
+    private static DataSource unwrapNextDataSource(DataSource ds) {
+        if (ds instanceof DelegatingDataSource delegating) {
+            return delegating.getTargetDataSource();
+        }
+        if (ds instanceof MultiTenantDataSource multiTenant) {
+            return multiTenant.getTarget();
+        }
+        return null;
+    }
+
+    private void restoreTransactionState(
+            boolean previousActiveSynchronization,
+            boolean synchronizationCleared,
+            List<TransactionSynchronization> previousSynchronizations,
+            boolean txMetadataCleared,
+            boolean previousActualTransactionActive,
+            String previousTransactionName,
+            boolean previousTransactionReadOnly,
+            Integer previousTransactionIsolationLevel,
+            boolean sessionHolderUnbound,
+            SessionHolder previousSessionHolder,
+            List<SuspendedConnectionHolder> suspendedConnectionHolders) {
+        if (synchronizationCleared || !previousActiveSynchronization) {
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.clearSynchronization();
+            }
+            if (synchronizationCleared) {
+                TransactionSynchronizationManager.initSynchronization();
+                for (TransactionSynchronization sync : previousSynchronizations) {
+                    TransactionSynchronizationManager.registerSynchronization(sync);
+                }
+            }
+        }
+        if (txMetadataCleared) {
+            TransactionSynchronizationManager.setActualTransactionActive(previousActualTransactionActive);
+            TransactionSynchronizationManager.setCurrentTransactionName(previousTransactionName);
+            TransactionSynchronizationManager.setCurrentTransactionReadOnly(previousTransactionReadOnly);
+            TransactionSynchronizationManager.setCurrentTransactionIsolationLevel(previousTransactionIsolationLevel);
+        }
+        if (sessionHolderUnbound) {
+            TransactionSynchronizationManager.unbindResourceIfPossible(sessionFactory);
+            TransactionSynchronizationManager.bindResource(sessionFactory, previousSessionHolder);
+        }
+        for (int i = suspendedConnectionHolders.size() - 1; i >= 0; i--) {
+            SuspendedConnectionHolder suspended = suspendedConnectionHolders.get(i);
+            TransactionSynchronizationManager.unbindResourceIfPossible(suspended.dataSource());
+            TransactionSynchronizationManager.bindResource(suspended.dataSource(), suspended.holder());
+        }
+    }
+
+    private static Throwable closeStatelessSession(StatelessSession statelessSession, Throwable primaryFailure) {
+        Throwable cleanupFailure = null;
+        try {
+            if (statelessSession.isOpen()) {
+                Transaction tx = statelessSession.getTransaction();
+                if (tx != null && tx.isActive()) {
+                    try {
+                        tx.rollback();
+                    } catch (Throwable rollbackEx) {
+                        LOG.warn("Failed to rollback active StatelessSession transaction: {}",
+                                rollbackEx.getMessage(), rollbackEx);
+                        cleanupFailure = recordCleanupFailure(primaryFailure, cleanupFailure, rollbackEx);
+                    }
+                }
+            }
+        } catch (Throwable txCheckEx) {
+            LOG.warn("Failed to inspect StatelessSession transaction before close: {}",
+                    txCheckEx.getMessage(), txCheckEx);
+            cleanupFailure = recordCleanupFailure(primaryFailure, cleanupFailure, txCheckEx);
+        } finally {
+            try {
+                if (statelessSession.isOpen()) {
+                    statelessSession.close();
+                }
+            } catch (Throwable closeEx) {
+                LOG.warn("Failed to close StatelessSession: {}", closeEx.getMessage(), closeEx);
+                cleanupFailure = recordCleanupFailure(primaryFailure, cleanupFailure, closeEx);
+            }
+        }
+        return cleanupFailure;
+    }
+
+    private static Throwable recordCleanupFailure(
+            Throwable primaryFailure, Throwable existingCleanupFailure, Throwable failure) {
+        if (primaryFailure != null) {
+            primaryFailure.addSuppressed(failure);
+            return existingCleanupFailure;
+        }
+        if (existingCleanupFailure == null) {
+            return failure;
+        }
+        existingCleanupFailure.addSuppressed(failure);
+        return existingCleanupFailure;
+    }
+
+    private record SuspendedConnectionHolder(DataSource dataSource, ConnectionHolder holder) {}
 
     @Override
     public SessionFactory getSessionFactory() {

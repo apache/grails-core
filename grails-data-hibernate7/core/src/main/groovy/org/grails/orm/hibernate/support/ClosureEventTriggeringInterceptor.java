@@ -27,6 +27,7 @@ import jakarta.annotation.Nullable;
 
 import org.hibernate.Hibernate;
 import org.hibernate.HibernateException;
+import org.hibernate.StatelessSession;
 import org.hibernate.event.internal.DefaultMergeEventListener;
 import org.hibernate.event.internal.DefaultPersistEventListener;
 import org.hibernate.event.internal.DefaultPersistOnFlushEventListener;
@@ -328,8 +329,15 @@ public class ClosureEventTriggeringInterceptor
         }
     }
 
+    private static boolean isStatelessSession(Object session) {
+        return session instanceof StatelessSession;
+    }
+
     @Override
     public void onPreLoad(PreLoadEvent hibernateEvent) {
+        if (isStatelessSession(hibernateEvent.getSession())) {
+            return;
+        }
         org.grails.datastore.mapping.engine.event.PreLoadEvent grailsEvent =
                 new org.grails.datastore.mapping.engine.event.PreLoadEvent(this.datastore, hibernateEvent.getEntity());
         publishEvent(hibernateEvent, grailsEvent);
@@ -337,6 +345,9 @@ public class ClosureEventTriggeringInterceptor
 
     @Override
     public void onPostLoad(PostLoadEvent hibernateEvent) {
+        if (isStatelessSession(hibernateEvent.getSession())) {
+            return;
+        }
         Object entity = hibernateEvent.getEntity();
         activateDirtyChecking(entity);
         publishEvent(
@@ -353,6 +364,9 @@ public class ClosureEventTriggeringInterceptor
 
     @Override
     public boolean onPreInsert(PreInsertEvent hibernateEvent) {
+        if (isStatelessSession(hibernateEvent.getSession())) {
+            return false;
+        }
         Object entity = hibernateEvent.getEntity();
         Class<?> type = Hibernate.getClass(entity);
         PersistentEntity persistentEntity = resolvePersistentEntity(type);
@@ -436,6 +450,9 @@ public class ClosureEventTriggeringInterceptor
 
     @Override
     public void onPostInsert(PostInsertEvent hibernateEvent) {
+        if (isStatelessSession(hibernateEvent.getSession())) {
+            return;
+        }
         Object entity = hibernateEvent.getEntity();
         org.grails.datastore.mapping.engine.event.PostInsertEvent grailsEvent =
                 new org.grails.datastore.mapping.engine.event.PostInsertEvent(this.datastore, entity);
@@ -445,6 +462,9 @@ public class ClosureEventTriggeringInterceptor
 
     @Override
     public boolean onPreUpdate(PreUpdateEvent hibernateEvent) {
+        if (isStatelessSession(hibernateEvent.getSession())) {
+            return false;
+        }
         Object entity = hibernateEvent.getEntity();
         Class<?> type = Hibernate.getClass(entity);
         MappingContext mappingContext = datastore.getMappingContext();
@@ -472,6 +492,9 @@ public class ClosureEventTriggeringInterceptor
 
     @Override
     public void onPostUpdate(PostUpdateEvent hibernateEvent) {
+        if (isStatelessSession(hibernateEvent.getSession())) {
+            return;
+        }
         Object entity = hibernateEvent.getEntity();
         activateDirtyChecking(entity);
         publishEvent(
@@ -480,6 +503,9 @@ public class ClosureEventTriggeringInterceptor
 
     @Override
     public boolean onPreDelete(PreDeleteEvent hibernateEvent) {
+        if (isStatelessSession(hibernateEvent.getSession())) {
+            return false;
+        }
         AbstractPersistenceEvent event = new org.grails.datastore.mapping.engine.event.PreDeleteEvent(
                 this.datastore, hibernateEvent.getEntity());
         publishEvent(hibernateEvent, event);
@@ -488,6 +514,9 @@ public class ClosureEventTriggeringInterceptor
 
     @Override
     public void onPostDelete(PostDeleteEvent hibernateEvent) {
+        if (isStatelessSession(hibernateEvent.getSession())) {
+            return;
+        }
         org.grails.datastore.mapping.engine.event.PostDeleteEvent grailsEvent =
                 new org.grails.datastore.mapping.engine.event.PostDeleteEvent(
                         this.datastore, hibernateEvent.getEntity());

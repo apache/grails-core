@@ -22,6 +22,8 @@ import java.io.Serializable;
 import java.util.Collection;
 
 import groovy.lang.Closure;
+import groovy.transform.stc.ClosureParams;
+import groovy.transform.stc.SimpleType;
 
 import org.hibernate.LockMode;
 import org.hibernate.SessionFactory;
@@ -78,4 +80,11 @@ public interface IHibernateTemplate {
     <T> T executeWithNewSession(Closure<T> callable);
 
     <T1> T1 executeWithExistingOrCreateNewSession(SessionFactory sessionFactory, Closure<T1> callable);
+
+    default <T> T executeWithStatelessSession(
+            @ClosureParams(value = SimpleType.class, options = "org.hibernate.StatelessSession")
+            Closure<T> callable) {
+        throw new UnsupportedOperationException(
+                "executeWithStatelessSession is not implemented by " + getClass().getName());
+    }
 }

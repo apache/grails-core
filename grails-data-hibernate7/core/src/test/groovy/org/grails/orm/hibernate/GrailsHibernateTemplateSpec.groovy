@@ -18,18 +18,34 @@
  */
 package org.grails.orm.hibernate
 
+import java.sql.Connection
+import java.sql.DatabaseMetaData
 import java.util.UUID
+
+import javax.sql.DataSource
 
 import grails.gorm.annotation.Entity
 import grails.gorm.hibernate.HibernateEntity
 import grails.gorm.tests.HibernateGormDatastoreSpec
 import jakarta.persistence.PersistenceException
+import org.grails.datastore.gorm.jdbc.MultiTenantDataSource
+import org.grails.orm.hibernate.support.hibernate7.SessionHolder
 import org.grails.orm.hibernate.support.hibernate7.TransactionResources
 import org.hibernate.FlushMode
 import org.hibernate.HibernateException
 import org.hibernate.LockMode
 import org.hibernate.Session
+import org.hibernate.StatelessSession
+import org.hibernate.StatelessSessionBuilder
+import org.hibernate.Transaction
+import org.hibernate.engine.jdbc.connections.spi.ConnectionProvider
+import org.hibernate.engine.spi.SessionFactoryImplementor
+import org.hibernate.service.spi.ServiceRegistryImplementor
 import org.springframework.dao.DataAccessException
+import org.springframework.jdbc.datasource.ConnectionHolder
+import org.springframework.jdbc.datasource.DelegatingDataSource
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
 
 class GrailsHibernateTemplateSpec extends HibernateGormDatastoreSpec {
@@ -1225,6 +1241,409 @@ class GrailsHibernateTemplateSpec extends HibernateGormDatastoreSpec {
         
         cleanup:
         templateUnderTest.txResources = new org.grails.orm.hibernate.support.hibernate7.DefaultTransactionResources()
+    }
+
+    void "executeWithStatelessSession handles null dataSource and restores TSM resources and metadata when openStatelessSession fails"() {
+        given:
+        def mockSessionFactory = Mock(SessionFactoryImplementor)
+        def mockServiceRegistry = Mock(ServiceRegistryImplementor)
+        mockSessionFactory.getServiceRegistry() >> mockServiceRegistry
+        mockServiceRegistry.getService(ConnectionProvider) >> null
+
+        boolean originalSyncActive = TransactionSynchronizationManager.isSynchronizationActive()
+        List<TransactionSynchronization> originalSyncs = originalSyncActive ?
+                new ArrayList<>(TransactionSynchronizationManager.getSynchronizations()) : []
+        boolean originalActualActive = TransactionSynchronizationManager.isActualTransactionActive()
+        String originalTxName = TransactionSynchronizationManager.getCurrentTransactionName()
+        boolean originalReadOnly = TransactionSynchronizationManager.isCurrentTransactionReadOnly()
+        Integer originalIsolation = TransactionSynchronizationManager.getCurrentTransactionIsolationLevel()
+
+        def existingHolder = new SessionHolder(Mock(Session))
+        def existingSync = new TransactionSynchronization() {}
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.initSynchronization()
+        }
+        TransactionSynchronizationManager.registerSynchronization(existingSync)
+        TransactionSynchronizationManager.bindResource(mockSessionFactory, existingHolder)
+        TransactionSynchronizationManager.setActualTransactionActive(true)
+        TransactionSynchronizationManager.setCurrentTransactionName('outer-named-tx')
+        TransactionSynchronizationManager.setCurrentTransactionReadOnly(true)
+        TransactionSynchronizationManager.setCurrentTransactionIsolationLevel(TransactionDefinition.ISOLATION_SERIALIZABLE)
+
+        def templateUnderTest = new GrailsHibernateTemplate(mockSessionFactory)
+        Map<String, Object> stateDuringOpen = [:]
+
+        when: "openStatelessSession throws before returning a session"
+        templateUnderTest.executeWithStatelessSession { StatelessSession ss -> ss }
+
+        then:
+        1 * mockSessionFactory.openStatelessSession() >> {
+            stateDuringOpen.syncActive = TransactionSynchronizationManager.isSynchronizationActive()
+            stateDuringOpen.hasHolder = TransactionSynchronizationManager.hasResource(mockSessionFactory)
+            stateDuringOpen.actualActive = TransactionSynchronizationManager.isActualTransactionActive()
+            stateDuringOpen.txName = TransactionSynchronizationManager.getCurrentTransactionName()
+            stateDuringOpen.readOnly = TransactionSynchronizationManager.isCurrentTransactionReadOnly()
+            stateDuringOpen.isolation = TransactionSynchronizationManager.getCurrentTransactionIsolationLevel()
+            throw new HibernateException('open failed')
+        }
+        HibernateException ex = thrown()
+        ex.message == 'open failed'
+
+        and: "TSM resources, synchronizations, and all 4 metadata fields were suspended during openStatelessSession"
+        !stateDuringOpen.syncActive
+        !stateDuringOpen.hasHolder
+        !stateDuringOpen.actualActive
+        stateDuringOpen.txName == null
+        !stateDuringOpen.readOnly
+        stateDuringOpen.isolation == null
+
+        and: "all TSM resources, synchronizations, and 4 metadata fields are restored after failure"
+        TransactionSynchronizationManager.isSynchronizationActive()
+        TransactionSynchronizationManager.getSynchronizations().contains(existingSync)
+        TransactionSynchronizationManager.getResource(mockSessionFactory).is(existingHolder)
+        TransactionSynchronizationManager.isActualTransactionActive()
+        TransactionSynchronizationManager.getCurrentTransactionName() == 'outer-named-tx'
+        TransactionSynchronizationManager.isCurrentTransactionReadOnly()
+        TransactionSynchronizationManager.getCurrentTransactionIsolationLevel() == TransactionDefinition.ISOLATION_SERIALIZABLE
+
+        cleanup:
+        TransactionSynchronizationManager.unbindResourceIfPossible(mockSessionFactory)
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.clearSynchronization()
+        }
+        if (originalSyncActive) {
+            TransactionSynchronizationManager.initSynchronization()
+            for (TransactionSynchronization sync : originalSyncs) {
+                TransactionSynchronizationManager.registerSynchronization(sync)
+            }
+        }
+        TransactionSynchronizationManager.setActualTransactionActive(originalActualActive)
+        TransactionSynchronizationManager.setCurrentTransactionName(originalTxName)
+        TransactionSynchronizationManager.setCurrentTransactionReadOnly(originalReadOnly)
+        TransactionSynchronizationManager.setCurrentTransactionIsolationLevel(originalIsolation)
+    }
+
+    void "executeWithStatelessSession suspends and restores ConnectionHolders across MultiTenantDataSource and DelegatingDataSource chains"() {
+        given:
+        DataSource leafDs = Mock(DataSource) {
+            getConnection() >> Mock(Connection) {
+                getMetaData() >> Mock(DatabaseMetaData) {
+                    getDatabaseProductName() >> 'H2'
+                }
+            }
+        }
+        DelegatingDataSource delegatingDs = new DelegatingDataSource(leafDs)
+        MultiTenantDataSource multiTenantDs = new MultiTenantDataSource(delegatingDs, 'tenant-chain')
+
+        def mockSessionFactory = Mock(SessionFactoryImplementor)
+        def mockServiceRegistry = Mock(ServiceRegistryImplementor)
+        def mockConnectionProvider = Mock(ConnectionProvider)
+        def mockStateless = Mock(StatelessSession)
+        def mockTx = Mock(Transaction)
+        mockSessionFactory.getServiceRegistry() >> mockServiceRegistry
+        mockServiceRegistry.getService(ConnectionProvider) >> mockConnectionProvider
+        mockConnectionProvider.unwrap(DataSource) >> multiTenantDs
+
+        def templateUnderTest = new GrailsHibernateTemplate(mockSessionFactory)
+        TransactionSynchronizationManager.unbindResourceIfPossible(multiTenantDs)
+
+        ConnectionHolder mtHolder = new ConnectionHolder(Mock(Connection))
+        ConnectionHolder delegatingHolder = new ConnectionHolder(Mock(Connection))
+        ConnectionHolder leafHolder = new ConnectionHolder(Mock(Connection))
+        TransactionSynchronizationManager.bindResource(multiTenantDs, mtHolder)
+        TransactionSynchronizationManager.bindResource(delegatingDs, delegatingHolder)
+        TransactionSynchronizationManager.bindResource(leafDs, leafHolder)
+
+        Map<String, Boolean> boundDuringCallback = [:]
+
+        when:
+        templateUnderTest.executeWithStatelessSession { StatelessSession ss ->
+            boundDuringCallback.mt = TransactionSynchronizationManager.hasResource(multiTenantDs)
+            boundDuringCallback.delegating = TransactionSynchronizationManager.hasResource(delegatingDs)
+            boundDuringCallback.leaf = TransactionSynchronizationManager.hasResource(leafDs)
+            // Also verify the guard when a callback leaks an active synchronization
+            TransactionSynchronizationManager.initSynchronization()
+            'ok'
+        }
+
+        then:
+        1 * mockSessionFactory.openStatelessSession() >> mockStateless
+        mockStateless.isOpen() >> true
+        1 * mockStateless.getTransaction() >> mockTx
+        1 * mockTx.isActive() >> false
+        1 * mockStateless.close()
+        !boundDuringCallback.mt
+        !boundDuringCallback.delegating
+        !boundDuringCallback.leaf
+        TransactionSynchronizationManager.getResource(multiTenantDs).is(mtHolder)
+        TransactionSynchronizationManager.getResource(delegatingDs).is(delegatingHolder)
+        TransactionSynchronizationManager.getResource(leafDs).is(leafHolder)
+
+        cleanup:
+        TransactionSynchronizationManager.unbindResourceIfPossible(multiTenantDs)
+        TransactionSynchronizationManager.unbindResourceIfPossible(delegatingDs)
+        TransactionSynchronizationManager.unbindResourceIfPossible(leafDs)
+    }
+
+    void "executeWithStatelessSession terminates cleanly on cyclic DelegatingDataSource wrappers"() {
+        given:
+        DataSource leafDs = Mock(DataSource) {
+            getConnection() >> Mock(Connection) {
+                getMetaData() >> Mock(DatabaseMetaData) {
+                    getDatabaseProductName() >> 'H2'
+                }
+            }
+        }
+        DelegatingDataSource cyclicDs = new DelegatingDataSource(leafDs)
+        def mockSessionFactory = Mock(SessionFactoryImplementor)
+        def mockServiceRegistry = Mock(ServiceRegistryImplementor)
+        def mockConnectionProvider = Mock(ConnectionProvider)
+        def mockStateless = Mock(StatelessSession)
+        def mockTx = Mock(Transaction)
+        mockSessionFactory.getServiceRegistry() >> mockServiceRegistry
+        mockServiceRegistry.getService(ConnectionProvider) >> mockConnectionProvider
+        mockConnectionProvider.unwrap(DataSource) >> cyclicDs
+
+        def templateUnderTest = new GrailsHibernateTemplate(mockSessionFactory)
+        TransactionSynchronizationManager.unbindResourceIfPossible(cyclicDs)
+        // Introduce the cycle after Spring's SQLErrorCodeSQLExceptionTranslator initialization
+        // (Spring's DataSourceUtils.getConnectionSynchronizationOrder does not guard against cycles).
+        cyclicDs.setTargetDataSource(cyclicDs)
+
+        ConnectionHolder holder = new ConnectionHolder(Mock(Connection))
+        TransactionSynchronizationManager.bindResource(cyclicDs, holder)
+
+        boolean boundInside = true
+
+        when:
+        String result = templateUnderTest.executeWithStatelessSession { StatelessSession ss ->
+            boundInside = TransactionSynchronizationManager.hasResource(cyclicDs)
+            'done'
+        }
+
+        then:
+        result == 'done'
+        !boundInside
+        TransactionSynchronizationManager.getResource(cyclicDs).is(holder)
+        1 * mockSessionFactory.openStatelessSession() >> mockStateless
+        mockStateless.isOpen() >> true
+        1 * mockStateless.getTransaction() >> mockTx
+        1 * mockTx.isActive() >> false
+        1 * mockStateless.close()
+
+        cleanup:
+        TransactionSynchronizationManager.unbindResourceIfPossible(cyclicDs)
+    }
+
+    void "executeWithStatelessSession propagates rollback and close cleanup failures on a successful callback and restores TSM"() {
+        given:
+        def mockSessionFactory = Mock(SessionFactoryImplementor)
+        def mockServiceRegistry = Mock(ServiceRegistryImplementor)
+        def mockStateless = Mock(StatelessSession)
+        def mockTx = Mock(Transaction)
+        mockSessionFactory.getServiceRegistry() >> mockServiceRegistry
+        mockServiceRegistry.getService(ConnectionProvider) >> null
+
+        def existingHolder = new SessionHolder(Mock(Session))
+        TransactionSynchronizationManager.bindResource(mockSessionFactory, existingHolder)
+        def templateUnderTest = new GrailsHibernateTemplate(mockSessionFactory)
+        HibernateException rollbackFailure = new HibernateException('rollback boom')
+        HibernateException closeFailure = new HibernateException('close boom')
+
+        when:
+        templateUnderTest.executeWithStatelessSession { StatelessSession ss -> 'succeeded' }
+
+        then:
+        1 * mockSessionFactory.openStatelessSession() >> mockStateless
+        mockStateless.isOpen() >> true
+        1 * mockStateless.getTransaction() >> mockTx
+        1 * mockTx.isActive() >> true
+        1 * mockTx.rollback() >> { throw rollbackFailure }
+        1 * mockStateless.close() >> { throw closeFailure }
+
+        HibernateException thrownEx = thrown()
+        thrownEx.is(rollbackFailure)
+        thrownEx.suppressed.toList() == [closeFailure]
+        TransactionSynchronizationManager.getResource(mockSessionFactory).is(existingHolder)
+
+        cleanup:
+        TransactionSynchronizationManager.unbindResourceIfPossible(mockSessionFactory)
+    }
+
+    void "executeWithStatelessSession attaches rollback and close failures as suppressed on a failing callback and restores TSM"() {
+        given:
+        def mockSessionFactory = Mock(SessionFactoryImplementor)
+        def mockServiceRegistry = Mock(ServiceRegistryImplementor)
+        def mockStateless = Mock(StatelessSession)
+        def mockTx = Mock(Transaction)
+        mockSessionFactory.getServiceRegistry() >> mockServiceRegistry
+        mockServiceRegistry.getService(ConnectionProvider) >> null
+
+        def existingHolder = new SessionHolder(Mock(Session))
+        TransactionSynchronizationManager.bindResource(mockSessionFactory, existingHolder)
+        def templateUnderTest = new GrailsHibernateTemplate(mockSessionFactory)
+        IllegalStateException primaryFailure = new IllegalStateException('callback boom')
+        HibernateException rollbackFailure = new HibernateException('rollback boom')
+        HibernateException closeFailure = new HibernateException('close boom')
+
+        when:
+        templateUnderTest.executeWithStatelessSession { StatelessSession ss -> throw primaryFailure }
+
+        then:
+        1 * mockSessionFactory.openStatelessSession() >> mockStateless
+        mockStateless.isOpen() >> true
+        1 * mockStateless.getTransaction() >> mockTx
+        1 * mockTx.isActive() >> true
+        1 * mockTx.rollback() >> { throw rollbackFailure }
+        1 * mockStateless.close() >> { throw closeFailure }
+
+        IllegalStateException thrownEx = thrown()
+        thrownEx.is(primaryFailure)
+        thrownEx.suppressed.toList() == [rollbackFailure, closeFailure]
+        TransactionSynchronizationManager.getResource(mockSessionFactory).is(existingHolder)
+
+        cleanup:
+        TransactionSynchronizationManager.unbindResourceIfPossible(mockSessionFactory)
+    }
+
+    void "executeWithStatelessSession with tenantId uses withStatelessOptions().tenantIdentifier(tenantId)"() {
+        given:
+        def mockSessionFactory = Mock(org.hibernate.engine.spi.SessionFactoryImplementor)
+        def mockServiceRegistry = Mock(org.hibernate.service.spi.ServiceRegistryImplementor)
+        def mockBuilder = Mock(StatelessSessionBuilder)
+        def mockStateless = Mock(StatelessSession)
+        def mockTx = Mock(Transaction)
+        mockSessionFactory.getServiceRegistry() >> mockServiceRegistry
+        mockServiceRegistry.getService(org.hibernate.engine.jdbc.connections.spi.ConnectionProvider) >> null
+
+        def templateUnderTest = new GrailsHibernateTemplate(mockSessionFactory)
+
+        when:
+        String res = templateUnderTest.executeWithStatelessSession('tenant-42') { StatelessSession ss ->
+            assert ss.is(mockStateless)
+            'ok'
+        }
+
+        then:
+        res == 'ok'
+        1 * mockSessionFactory.withStatelessOptions() >> mockBuilder
+        1 * mockBuilder.tenantIdentifier('tenant-42') >> mockBuilder
+        1 * mockBuilder.openStatelessSession() >> mockStateless
+        mockStateless.isOpen() >> true
+        1 * mockStateless.getTransaction() >> mockTx
+        1 * mockTx.isActive() >> false
+        1 * mockStateless.close()
+    }
+
+    void "executeWithStatelessSession clears callback-leaked synchronization when no synchronization was active originally"() {
+        given:
+        def mockSessionFactory = Mock(SessionFactoryImplementor)
+        def mockServiceRegistry = Mock(ServiceRegistryImplementor)
+        def mockStateless = Mock(StatelessSession)
+        def mockTx = Mock(Transaction)
+        mockSessionFactory.getServiceRegistry() >> mockServiceRegistry
+        mockServiceRegistry.getService(ConnectionProvider) >> null
+
+        boolean originalSyncActive = TransactionSynchronizationManager.isSynchronizationActive()
+        List<TransactionSynchronization> originalSyncs = originalSyncActive ?
+                new ArrayList<>(TransactionSynchronizationManager.getSynchronizations()) : []
+        if (originalSyncActive) {
+            TransactionSynchronizationManager.clearSynchronization()
+        }
+        assert !TransactionSynchronizationManager.isSynchronizationActive()
+
+        def templateUnderTest = new GrailsHibernateTemplate(mockSessionFactory)
+        def leakedSync = new TransactionSynchronization() {}
+
+        when: "callback initializes a synchronization and leaves it active"
+        String result = templateUnderTest.executeWithStatelessSession { StatelessSession ss ->
+            TransactionSynchronizationManager.initSynchronization()
+            TransactionSynchronizationManager.registerSynchronization(leakedSync)
+            'done'
+        }
+
+        then:
+        result == 'done'
+        1 * mockSessionFactory.openStatelessSession() >> mockStateless
+        mockStateless.isOpen() >> true
+        1 * mockStateless.getTransaction() >> mockTx
+        1 * mockTx.isActive() >> false
+        1 * mockStateless.close()
+        !TransactionSynchronizationManager.isSynchronizationActive()
+
+        cleanup:
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.clearSynchronization()
+        }
+        if (originalSyncActive) {
+            TransactionSynchronizationManager.initSynchronization()
+            for (TransactionSynchronization sync : originalSyncs) {
+                TransactionSynchronizationManager.registerSynchronization(sync)
+            }
+        }
+    }
+
+    void "executeWithStatelessSession restores exact outer SessionHolder and ConnectionHolder when callback leaves replacement holders bound"() {
+        given:
+        DataSource leafDs = Mock(DataSource) {
+            getConnection() >> Mock(Connection) {
+                getMetaData() >> Mock(DatabaseMetaData) {
+                    getDatabaseProductName() >> 'H2'
+                }
+            }
+        }
+        DelegatingDataSource delegatingDs = new DelegatingDataSource(leafDs)
+
+        def mockSessionFactory = Mock(SessionFactoryImplementor)
+        def mockServiceRegistry = Mock(ServiceRegistryImplementor)
+        def mockConnectionProvider = Mock(ConnectionProvider)
+        def mockStateless = Mock(StatelessSession)
+        def mockTx = Mock(Transaction)
+        mockSessionFactory.getServiceRegistry() >> mockServiceRegistry
+        mockServiceRegistry.getService(ConnectionProvider) >> mockConnectionProvider
+        mockConnectionProvider.unwrap(DataSource) >> delegatingDs
+
+        def templateUnderTest = new GrailsHibernateTemplate(mockSessionFactory)
+        TransactionSynchronizationManager.unbindResourceIfPossible(delegatingDs)
+        TransactionSynchronizationManager.unbindResourceIfPossible(leafDs)
+
+        SessionHolder outerSessionHolder = new SessionHolder(Mock(Session))
+        SessionHolder replacementSessionHolder = new SessionHolder(Mock(Session))
+        ConnectionHolder outerDelegatingHolder = new ConnectionHolder(Mock(Connection))
+        ConnectionHolder replacementDelegatingHolder = new ConnectionHolder(Mock(Connection))
+        ConnectionHolder outerLeafHolder = new ConnectionHolder(Mock(Connection))
+        ConnectionHolder replacementLeafHolder = new ConnectionHolder(Mock(Connection))
+
+        TransactionSynchronizationManager.bindResource(mockSessionFactory, outerSessionHolder)
+        TransactionSynchronizationManager.bindResource(delegatingDs, outerDelegatingHolder)
+        TransactionSynchronizationManager.bindResource(leafDs, outerLeafHolder)
+
+        when: "callback binds replacement SessionHolder and ConnectionHolders and leaves them bound"
+        String result = templateUnderTest.executeWithStatelessSession { StatelessSession ss ->
+            assert !TransactionSynchronizationManager.hasResource(mockSessionFactory)
+            assert !TransactionSynchronizationManager.hasResource(delegatingDs)
+            assert !TransactionSynchronizationManager.hasResource(leafDs)
+            TransactionSynchronizationManager.bindResource(mockSessionFactory, replacementSessionHolder)
+            TransactionSynchronizationManager.bindResource(delegatingDs, replacementDelegatingHolder)
+            TransactionSynchronizationManager.bindResource(leafDs, replacementLeafHolder)
+            'replaced'
+        }
+
+        then: "exact original outer holders are restored"
+        result == 'replaced'
+        1 * mockSessionFactory.openStatelessSession() >> mockStateless
+        mockStateless.isOpen() >> true
+        1 * mockStateless.getTransaction() >> mockTx
+        1 * mockTx.isActive() >> false
+        1 * mockStateless.close()
+        TransactionSynchronizationManager.getResource(mockSessionFactory).is(outerSessionHolder)
+        TransactionSynchronizationManager.getResource(delegatingDs).is(outerDelegatingHolder)
+        TransactionSynchronizationManager.getResource(leafDs).is(outerLeafHolder)
+
+        cleanup:
+        TransactionSynchronizationManager.unbindResourceIfPossible(mockSessionFactory)
+        TransactionSynchronizationManager.unbindResourceIfPossible(delegatingDs)
+        TransactionSynchronizationManager.unbindResourceIfPossible(leafDs)
     }
 }
 

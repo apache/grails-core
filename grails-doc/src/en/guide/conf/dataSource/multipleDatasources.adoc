@@ -445,6 +445,9 @@ These domain static methods all route to the datasource declared in the domain's
 | `Book.withNewSession(Closure action)`
 | Obtain a new session for the domain's datasource
 
+| `Book.withStatelessSession(Closure action)`
+| Execute bulk operations with a Hibernate `StatelessSession` for the domain's datasource
+
 | `Book.count()`
 | Total record count
 

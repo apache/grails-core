@@ -36,6 +36,8 @@ import org.grails.datastore.mapping.engine.event.PreDeleteEvent
 import org.grails.datastore.mapping.engine.event.PreInsertEvent
 import org.grails.datastore.mapping.engine.event.PreLoadEvent
 import org.grails.datastore.mapping.engine.event.PreUpdateEvent
+import org.hibernate.StatelessSession
+import org.hibernate.Transaction
 import org.hibernate.engine.spi.SessionFactoryImplementor
 import org.hibernate.event.internal.DefaultPersistOnFlushEventListener
 import org.hibernate.event.service.spi.EventListenerRegistry
@@ -618,6 +620,26 @@ class ClosureEventTriggeringInterceptorSpec extends HibernateGormDatastoreSpec {
 
         then: "no exception — the else branch was exercised"
         noExceptionThrown()
+    }
+
+    void "StatelessSession operations bypass GORM event publishing and validation"() {
+        given:
+        def listener = addCapturingListener()
+
+        when: "inserting, reading, updating, and deleting through a StatelessSession"
+        InterceptorBook.withStatelessSession { StatelessSession ss ->
+            Transaction tx = ss.beginTransaction()
+            InterceptorBook book = new InterceptorBook(title: 'Stateless Event Check')
+            Long id = (Long) ss.insert(book)
+            InterceptorBook loaded = ss.get(InterceptorBook, id)
+            loaded.title = 'Stateless Event Updated'
+            ss.update(loaded)
+            ss.delete(loaded)
+            tx.commit()
+        }
+
+        then: "none of the GORM persistence events were published for StatelessSession operations"
+        listener.eventTypes.isEmpty()
     }
 
 }
