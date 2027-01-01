@@ -114,7 +114,7 @@ dependencies {
     testImplementation 'org.spockframework:spock-core'
     // a web application context, for the condition on which a datastore registers its open-session-in-view interceptor
     testImplementation 'org.springframework:spring-web'
-    testImplementation 'jakarta.servlet:jakarta.servlet-api'
+    testRuntimeOnly 'jakarta.servlet:jakarta.servlet-api' // ServletContext, which a web application context loads
 
     testImplementation 'org.slf4j:slf4j-nop' // Prevents warning about missing slf4j implementation during compilation and tests
 }

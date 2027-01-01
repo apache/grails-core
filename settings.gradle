@@ -438,6 +438,9 @@ project(':grails-test-examples-mongodb-database-per-tenant').projectDir = new Fi
 include 'grails-test-examples-mongodb-hibernate5'
 project(':grails-test-examples-mongodb-hibernate5').projectDir = new File(settingsDir, 'grails-test-examples/mongodb/hibernate5')
 
+include 'grails-test-examples-mongodb-hibernate7'
+project(':grails-test-examples-mongodb-hibernate7').projectDir = new File(settingsDir, 'grails-test-examples/mongodb/hibernate7')
+
 include 'grails-test-examples-mongodb-springboot'
 project(':grails-test-examples-mongodb-springboot').projectDir = new File(settingsDir, 'grails-test-examples/mongodb/springboot')
 

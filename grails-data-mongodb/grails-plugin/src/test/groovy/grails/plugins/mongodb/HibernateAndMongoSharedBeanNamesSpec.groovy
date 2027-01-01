@@ -42,11 +42,16 @@ import spock.lang.Specification
 import spock.lang.Unroll
 
 /**
- * Pins which datastore owns each name that GORM for Hibernate and GORM for MongoDB both register, in an application
+ * Pins which datastore owns each name that GORM for Hibernate 5 and GORM for MongoDB both register, in an application
  * with both, with each alone as the control. The rows are those measured in applications of the released versions,
  * where GORM for Hibernate kept {@code transactionManager}, {@code grailsDatastoreEventPublisher} and
  * {@code grailsDomainClassMappingContext}, and GORM for MongoDB took {@code transactionManager} only where no GORM for
  * Hibernate was loaded; a row that differs from them says why.
+ *
+ * <p>GORM for Hibernate 5 is the one the Grails BOM of this module manages. The auto-configuration of GORM for
+ * Hibernate 7 has the same name, and is ordered the same way; the {@code SharedBeanNamesSpec} of the example
+ * application with GORM for Hibernate 7 and GORM for MongoDB, which selects the Hibernate 7 BOM, pins the rows for
+ * it.</p>
  *
  * <p>The auto-configurations are imported in the order opposite to the one Spring Boot reads them in, so a row holds
  * only because Spring Boot reads the auto-configuration of GORM for MongoDB after the one of GORM for Hibernate.</p>
@@ -75,7 +80,8 @@ class HibernateAndMongoSharedBeanNamesSpec extends Specification {
         BOTH      | 'grailsDomainClassMappingContext.aliasOf' || '-'
         BOTH      | 'grailsDomainClassMappingContext.owner' || 'hibernate'
         BOTH      | 'grailsDatastoreEventPublisher.count'   || 1
-        BOTH      | 'grailsDatastoreEventPublisher.heldBy'  || ['hibernate', 'mongo']
+        // the Hibernate 5 datastore publishes through a publisher of its own, as it always has
+        BOTH      | 'grailsDatastoreEventPublisher.heldBy'  || ['mongo']
         BOTH      | 'persistenceContextInterceptors'        || ['persistenceInterceptor']
         BOTH      | 'persistenceInterceptor.class'          || 'org.grails.datastore.gorm.support.AggregatePersistenceContextInterceptor'
         BOTH      | 'proxyHandler.class'                    || 'ProxyHandlerAdapter'
@@ -107,7 +113,7 @@ class HibernateAndMongoSharedBeanNamesSpec extends Specification {
         HIBERNATE | 'transactionManagers'                   || ['transactionManager']
         HIBERNATE | 'grailsDomainClassMappingContext.owner' || 'hibernate'
         HIBERNATE | 'grailsDatastoreEventPublisher.count'   || 1
-        HIBERNATE | 'grailsDatastoreEventPublisher.heldBy'  || ['hibernate']
+        HIBERNATE | 'grailsDatastoreEventPublisher.heldBy'  || []
         HIBERNATE | 'persistenceContextInterceptors'        || ['persistenceInterceptor']
         HIBERNATE | 'persistenceInterceptor.class'          || 'org.grails.plugin.hibernate.support.AggregatePersistenceContextInterceptor'
         HIBERNATE | 'mongo.exists'                          || false
