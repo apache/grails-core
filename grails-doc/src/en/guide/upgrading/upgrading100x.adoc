@@ -418,3 +418,20 @@ The Grails plugin lifecycle -- the plugin manager, the `grailsApplication` bean 
 * An application that declared one of the core plugin's beans itself, because its context lacked it, removes its declaration.
 * A context assembled by hand beneath a Grails application leaves the `Application` class out of its configuration and reaches the Grails beans through its parent.
 * To run the lifecycle before any configuration class is read, as `GrailsApp` does, name the `Application` class as a source of the `SpringApplication`, or apply `GrailsPluginLifecycleInitializer` to a context assembled by hand before refreshing it.
+
+==== 19. Spring Boot Finds the Auto-Configuration of GORM for Neo4j
+
+The auto-configuration of `grails-data-neo4j-spring-boot`, which sets up GORM for Neo4j in a Spring Boot application without Grails, was registered only in `META-INF/spring.factories`, which Spring Boot no longer reads for auto-configurations. A Spring Boot application with the module on its classpath therefore got no `Neo4jDatastore`, no `neo4jDatastoreTransactionManager` and no beans for its GORM data services, unless it imported `Neo4jAutoConfiguration` itself. The module now registers it in `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`, as the modules of GORM for Hibernate and GORM for MongoDB do, so such an application gets them from its `grails.neo4j` configuration. A Grails application, whose datastore the GORM for Neo4j plugin registers, does not depend on the module and is not affected.
+
+===== Required Actions
+
+* An application that imports `Neo4jAutoConfiguration` itself, with `@Import` or `@ImportAutoConfiguration`, can remove the import; keeping it changes nothing.
+* An application that has `grails-data-neo4j-spring-boot` on its classpath but builds its datastore itself keeps its own as long as it declares it as a `Neo4jDatastore` bean, because the auto-configuration backs off when the context has one. One that builds the datastore without declaring it as a bean, or that does not use GORM for Neo4j at all, removes the module, since the auto-configuration now creates a datastore for the server its `grails.neo4j` configuration names, `bolt://localhost:7687` by default, when the application starts.
+
+==== 20. A Spring Boot Application Gets the Additional Connections of GORM for MongoDB and GORM for Neo4j
+
+In a Spring Boot application that uses GORM for MongoDB or GORM for Neo4j without Grails, through `grails-data-mongodb-spring-boot` or `grails-data-neo4j-spring-boot`, the connections declared under `grails.mongodb.connections` or `grails.neo4j.connections` were not created. Spring Boot holds each property under its full name, such as `grails.mongodb.connections.moreBooks.url`, and GORM looked for the connections as a map under `grails.mongodb.connections`, which a Grails configuration has and Spring Boot's does not. The datastore had only its default connection, and an entity mapped to another connection, with `connection` or `connections` in its `mapping` block, was read from and written to the database of the default connection, without an error. GORM now also reads the names of the connections from the names of the properties, so the datastore has every connection the application declares, as in a Grails application, and such an entity is stored in the database of its own connection. The same applies to a datastore given a Spring `Environment` as its configuration in any other way, such as through `Neo4jDataStoreSpringInitializer`. The additional data sources of GORM for Hibernate, under `dataSources`, were created before and are not affected.
+
+===== Required Actions
+
+* An application whose entities mapped to another connection were stored in the database of the default connection finds the documents or nodes saved before the upgrade there, and moves them to the database of their connection if it needs them. An application that relied on those entities being stored in the default connection removes the `connection` from their `mapping` block, or the connection from its configuration.

@@ -33,3 +33,5 @@ grails:
 ----
 
 You can configure individual settings for each Mongo client. If a setting is not specified by default the setting is inherited from the default Mongo client.
+
+In a Spring Boot application that uses GORM for MongoDB without Grails, the connections are those that the names of its properties declare under `grails.mongodb.connections`, in its `application.yml`, its command-line arguments, the JVM's system properties or any other of its property sources that list their properties. An environment variable, such as `GRAILS_MONGODB_CONNECTIONS_MOREBOOKS_URL`, does not declare a connection.

@@ -30,8 +30,8 @@ import org.springframework.beans.BeansException
 import org.springframework.beans.factory.BeanFactory
 import org.springframework.beans.factory.BeanFactoryAware
 import org.springframework.beans.factory.annotation.Qualifier
+import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.AutoConfigurationPackages
-import org.springframework.boot.autoconfigure.AutoConfigureBefore
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.webmvc.autoconfigure.DispatcherServletAutoConfiguration
 import org.springframework.context.ApplicationContext
@@ -39,13 +39,15 @@ import org.springframework.context.ApplicationContextAware
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.ResourceLoaderAware
 import org.springframework.context.annotation.Bean
-import org.springframework.context.annotation.Configuration
 import org.springframework.core.io.ResourceLoader
 
 import java.beans.Introspector
 
 /**
  * Auto configuration for GORM for Neo4j
+ *
+ * <p>Spring Boot finds it in {@code META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports},
+ * so an application with this module on its classpath gets a {@link Neo4jDatastore} without importing anything.</p>
  *
  * <p>The datastore is given the {@code neo4jAutoTimestampEventListenerFactory} bean, which creates the auto-timestamp
  * listener of each of its connections: the application's bean of that name, or a
@@ -55,9 +57,8 @@ import java.beans.Introspector
  * @since 1.0
  */
 @CompileStatic
-@Configuration
+@AutoConfiguration(before = DispatcherServletAutoConfiguration)
 @ConditionalOnMissingBean(Neo4jDatastore)
-@AutoConfigureBefore(DispatcherServletAutoConfiguration)
 class Neo4jAutoConfiguration implements BeanFactoryAware, ResourceLoaderAware, ApplicationContextAware {
 
     BeanFactory beanFactory
