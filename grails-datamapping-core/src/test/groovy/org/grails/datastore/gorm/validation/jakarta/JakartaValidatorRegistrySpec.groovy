@@ -60,6 +60,7 @@ import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingConte
 import org.grails.datastore.mapping.model.MappingContext
 import org.grails.datastore.mapping.model.types.Basic
 import org.grails.datastore.mapping.validation.ValidationErrors
+import spock.lang.Issue
 import spock.lang.PendingFeature
 import spock.lang.Specification
 import spock.lang.Unroll
@@ -542,6 +543,7 @@ class JakartaValidatorRegistrySpec extends Specification {
      * Float factor of a class without annotations           | max: 8f, range: 0..10        | max throws
      * </pre>
      */
+    @Issue('https://github.com/apache/grails-core/issues/17792')
     @PendingFeature(reason = 'getMin() and getMax() of a constrained property compare a bound of the block with an endpoint of its range of another numeric type, for every domain class')
     @Unroll
     void "the #property of a #type.simpleName, bounded next to a range of another numeric type, reads between #min and #max"() {
