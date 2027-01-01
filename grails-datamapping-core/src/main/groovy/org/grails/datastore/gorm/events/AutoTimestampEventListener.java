@@ -114,7 +114,23 @@ public class AutoTimestampEventListener extends AbstractPersistenceEventListener
      * @param datastore The datastore whose entities the listener handles
      */
     public AutoTimestampEventListener(final Datastore datastore) {
+        this(datastore, null);
+    }
+
+    /**
+     * Creates the listener of the datastore with the provider that creates its timestamps, which is in place before
+     * the listener looks for the timestamp properties of the datastore's entities, so that it sets the properties of
+     * the types the given provider creates, and no others.
+     *
+     * @param datastore The datastore whose entities the listener handles
+     * @param timestampProvider The provider that creates the timestamps, or {@code null} for the default one
+     * @since 10.0
+     */
+    public AutoTimestampEventListener(final Datastore datastore, final TimestampProvider timestampProvider) {
         super(datastore);
+        if (timestampProvider != null) {
+            this.timestampProvider = timestampProvider;
+        }
 
         // Only a listener that is a Spring bean gets the @Value settings injected, and that is the listener of the
         // default connection only; the listener of every other connection, and of a tenant's database or schema,

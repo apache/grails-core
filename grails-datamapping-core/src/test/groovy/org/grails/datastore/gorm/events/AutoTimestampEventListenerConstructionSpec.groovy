@@ -29,6 +29,7 @@ import grails.gorm.annotation.CreatedDate
 import grails.gorm.annotation.LastModifiedBy
 import grails.gorm.annotation.LastModifiedDate
 import org.grails.datastore.gorm.timestamp.AuditorAware
+import org.grails.datastore.gorm.timestamp.DefaultTimestampProvider
 import org.grails.datastore.gorm.timestamp.TimestampProvider
 import org.grails.datastore.mapping.config.Entity
 import org.grails.datastore.mapping.core.Datastore
@@ -147,6 +148,33 @@ class AutoTimestampEventListenerConstructionSpec extends Specification {
         then:
         listener.getDateCreatedPropertyNames(WithConventionalNames.name) == null
         listener.getLastUpdatedPropertyNames(WithConventionalNames.name) == null
+    }
+
+    void "construction with a TimestampProvider looks for the properties of the types that provider creates, and no others"() {
+        given: 'a provider that creates dates only, where the default one creates a String timestamp as well'
+        PersistentEntity entity = entityFor(WithStringTimestamps, true)
+        TimestampProvider dateProvider = Stub(TimestampProvider) {
+            supportsCreating(Date) >> true
+        }
+
+        when:
+        AutoTimestampEventListener withProvider = new AutoTimestampEventListener(datastoreFor([entity]), dateProvider)
+        AutoTimestampEventListener withDefault = new AutoTimestampEventListener(datastoreFor([entity]))
+
+        then:
+        withProvider.timestampProvider.is(dateProvider)
+        withProvider.getDateCreatedPropertyNames(WithStringTimestamps.name) == null
+        withProvider.getLastUpdatedPropertyNames(WithStringTimestamps.name) == null
+        withDefault.getDateCreatedPropertyNames(WithStringTimestamps.name) == ['dateCreated'] as Set
+        withDefault.getLastUpdatedPropertyNames(WithStringTimestamps.name) == ['lastUpdated'] as Set
+    }
+
+    void "construction with a null TimestampProvider keeps the default one"() {
+        when:
+        AutoTimestampEventListener listener = new AutoTimestampEventListener(datastoreFor([]), null)
+
+        then:
+        listener.timestampProvider instanceof DefaultTimestampProvider
     }
 
     void "an uninitialized entity is deferred and only scanned once beforeInsert is actually invoked for it"() {
@@ -344,4 +372,10 @@ class WithAuditorAnnotations {
 class PlainDomain {
 
     String name
+}
+
+class WithStringTimestamps {
+
+    String dateCreated
+    String lastUpdated
 }
