@@ -159,6 +159,7 @@ The datastores of GORM for Hibernate, MongoDB and Neo4j are given a factory bean
 Grails no longer sets `spring.main.allow-circular-references` to `true`; it is `false` unless the application sets it, as in Spring Boot, in the application and in its unit tests. The framework's and the shipped plugins' beans form no cycle, so only a cycle among the application's own beans, or those of a third-party plugin, is affected.
 
 - Run the application and its tests. A cycle stops startup with Spring Boot's `APPLICATION FAILED TO START` report, `The dependencies of some of the beans in the application context form a cycle:`, followed by the bean names. Services and controllers are created when first needed, so a cycle between them can instead surface on first use as a `BeanCurrentlyInCreationException`: `Requested bean is currently in creation: Is there an unresolvable circular reference or an asynchronous initialization dependency?`.
+- Search `beans` blocks, the application's, the plugins' and the unit tests', for beans declared with `.autowireByName()` that refer to each other: they are given each other once created, which needs circular references allowed.
 - Search the services for pairs (or rings) that each declare the other as a property. Break the cycle by having one bean look the other up when it first needs it, through an `ObjectProvider`:
 
   ```groovy
@@ -187,6 +188,13 @@ Grails no longer sets `spring.main.allow-circular-references` to `true`; it is `
   `setAllowCircularReferences(true)` on the `GrailsApp`, or `allowCircularReferences(true)` on a `GrailsAppBuilder`, does the same in code; the property wins when both are set.
 - An application that already sets the property keeps its setting; `allow-circular-references: false` can be removed.
 
+## Unit Test Traits Keep the Test's Beans
+
+Grails 9 registers the stand-ins of a unit test's context (`messageSource` and the others) only under a name nothing has registered. The web and domain class test traits now do the same with their own beans: the URL mappings holder, link generator, URL converter, locale resolver, GSP and view resolver beans of `ControllerUnitTest`, `TagLibUnitTest`, `InterceptorUnitTest`, `UrlMappingsUnitTest` and `JsonViewUnitTest`, and the datastore, `grailsDomainClassMappingContext`, constraints evaluator, `constraintRegistry` and `transactionManager` of `DataTest`. A bean the test registers under one of these names, however it registers it, is the one it gets. The URL mappings plugin's holder and link generator, the framework's GSP beans and the domain class plugin's mapping context and constraints evaluator are still replaced, now by removing them first. A mocked controller, service, interceptor or domain class is still the mock, and is registered once, or in place of the earlier one, when mocked again, so these tests start with `spring.main.allow-bean-definition-overriding: false`.
+
+- Search unit tests for beans registered under one of these names, in a `beans` block, a configuration class, a class the test imports, `doWithSpring` or `beanRegistrar()`, that relied on the trait's bean replacing them. Remove the test's bean, or register it under another name, to get the trait's.
+- A test that set `spring.main.allow-bean-definition-overriding: true` only for these traits can remove the setting.
+
 ## MongoDB Subqueries Carried Forward from Grails 9
 
 Grails 10 includes the MongoDB subquery correction carried by Grails 9.0.0. An application that has already applied those upgrade notes needs no further change for it.
@@ -210,6 +218,7 @@ Grails 10 includes the Spring Security Core X.509 entry-point change carried by 
 - [ ] Requests answered `406` or in another format than on Grails 9 have been checked against Spring MVC content negotiation, or `grails.mime.negotiation.spring: false` keeps the Grails rules.
 - [ ] An `@Bean` method or `beans` block bean named like a bean of GORM for Hibernate, MongoDB or Neo4j is meant to replace it.
 - [ ] No `beans` block of the configuration sets a property of `autoTimestampEventListener`; it names `hibernateAutoTimestampEventListener` or the factory bean instead.
+- [ ] No unit test relies on a testing trait replacing a bean the test registers under the name of one of the trait's beans.
 - [ ] The application and its tests start with circular references disallowed, or the application sets `spring.main.allow-circular-references: true` for a cycle it cannot remove yet.
 - [ ] The test suite passes on the target Grails 10 version.
 - [ ] The upgrade guide of the target version has been read section by section.
