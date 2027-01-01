@@ -134,6 +134,7 @@ GORM for Hibernate 5 and 7, GORM for MongoDB and GORM for Neo4j register their b
 - Search the `Application` class and other configuration classes for an `@Bean` method, or a `beans` block bean, under one of these names. It is now the bean the application gets; on Grails 9 GORM's replaced it. Remove it where the application relied on GORM's.
 - `resources.groovy` and the application's `doWithSpring` still replace GORM's beans, and still need bean definition overriding.
 - A configuration class condition on one of these beans, by name or by type, such as `@ConditionalOnBean(name = 'sessionFactory')`, no longer sees them; test `@ConditionalOnGrailsPlugin('hibernate')` (or `'mongodb'`, `'neo4j'`) instead. A plugin's `beanRegistrar()` no longer sees them either; test `manager.hasGrailsPlugin('hibernate')` there. A `BeanDefinitionRegistryPostProcessor` that looks for them implements `Ordered`, not `PriorityOrdered`. The conditions of every other auto-configuration still see them.
+- A unit test that includes a GORM plugin with `getIncludePlugins()` gets its beans from that auto-configuration: a unit test now reads the auto-configurations after the included plugins' beans, in the order Spring Boot reads them in an application.
 
 ## Auto-Timestamp Listener Factories and Bean Names
 

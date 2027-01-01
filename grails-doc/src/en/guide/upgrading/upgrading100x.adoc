@@ -432,3 +432,16 @@ In a Spring Boot application that uses GORM for MongoDB or GORM for Neo4j withou
 ===== Required Actions
 
 * An application whose entities mapped to another connection were stored in the database of the default connection finds the documents or nodes saved before the upgrade there, and moves them to the database of their connection if it needs them. An application that relied on those entities being stored in the default connection removes the `connection` from their `mapping` block, or the connection from its configuration.
+
+[[upgradingUnitTestAutoConfigurations]]
+==== 21. A Unit Test Reads the Auto-Configurations After the Plugins, in the Order an Application Does
+
+The context of a unit test, such as one that implements `GrailsUnitTest` or `DataTest`, registers the auto-configurations of the framework and of its included plugins once the included plugins have registered their beans and the plugin manager, and in the order Spring Boot reads them in an application: by their `@AutoConfigureOrder`, `@AutoConfigureBefore` and `@AutoConfigureAfter`. It registered them before the plugins' beans, in the order the class path listed them. So:
+
+* An auto-configuration conditional on a loaded plugin with `@ConditionalOnGrailsPlugin` on its class, such as those of GORM for Hibernate, GORM for MongoDB and GORM for Neo4j (see <<upgradingHibernateBeansAutoConfiguration,section 6>>), is read in a test that includes the plugin with `getIncludePlugins()`. Before, the plugin manager did not exist yet when its condition was evaluated, and it was never read.
+* An auto-configuration that declares that it is read before or after another is, as in an application, whatever order the class path lists them in.
+* The test's own configuration classes are read before the auto-configurations, as before.
+
+===== Required Actions
+
+None for most tests. A test that relied on an auto-configuration of a plugin it includes not being read, or on the order the class path listed the auto-configurations in, registers the beans it needs itself.
