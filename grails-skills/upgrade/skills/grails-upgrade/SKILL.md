@@ -132,7 +132,7 @@ GORM for Hibernate 7 registers its beans (`hibernateDatastore`, `sessionFactory`
 
 - Search the `Application` class and other configuration classes for an `@Bean` method, or a `beans` block bean, under one of these names. It is now the bean the application gets; on Grails 9 GORM's replaced it. Remove it where the application relied on GORM's.
 - `resources.groovy` and the application's `doWithSpring` still replace GORM's beans, and still need bean definition overriding.
-- A configuration class condition on one of these names, such as `@ConditionalOnBean(name = 'sessionFactory')`, no longer sees them; test `@ConditionalOnGrailsPlugin('hibernate')` instead.
+- A configuration class condition on one of these beans, by name or by type, such as `@ConditionalOnBean(name = 'sessionFactory')`, no longer sees them; test `@ConditionalOnGrailsPlugin('hibernate')` instead. A plugin's `beanRegistrar()` no longer sees them either; test `manager.hasGrailsPlugin('hibernate')` there. A `BeanDefinitionRegistryPostProcessor` that looks for them implements `Ordered`, not `PriorityOrdered`. The conditions of every other auto-configuration still see them.
 - With GORM for MongoDB or GORM for Neo4j beside GORM for Hibernate, `transactionManager` is now the MongoDB or Neo4j transaction manager. To keep Hibernate's, declare `transactionManager(hibernateDatastore: 'getTransactionManager')` in `grails-app/conf/spring/resources.groovy`.
 
 ## MongoDB Subqueries Carried Forward from Grails 9
