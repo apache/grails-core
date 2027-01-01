@@ -135,6 +135,24 @@ GORM for Hibernate 7 registers its beans (`hibernateDatastore`, `sessionFactory`
 - A configuration class condition on one of these names, such as `@ConditionalOnBean(name = 'sessionFactory')`, no longer sees them; test `@ConditionalOnGrailsPlugin('hibernate')` instead.
 - With GORM for MongoDB or GORM for Neo4j beside GORM for Hibernate, `transactionManager` is now the MongoDB or Neo4j transaction manager. To keep Hibernate's, declare `transactionManager(hibernateDatastore: 'getTransactionManager')` in `grails-app/conf/spring/resources.groovy`.
 
+## Auto-Timestamp Listener Factories and Bean Names
+
+The datastores of GORM for Hibernate, MongoDB and Neo4j are given a factory bean that creates the `AutoTimestampEventListener` of each of their data sources and tenants: `hibernateAutoTimestampEventListenerFactory`, `mongoAutoTimestampEventListenerFactory` and `neo4jAutoTimestampEventListenerFactory`, each a `DefaultAutoTimestampEventListenerFactory` unless the application registers its own. The listener of the default Hibernate data source is the `hibernateAutoTimestampEventListener` bean, and `autoTimestampEventListener` is a name of it. GORM for Hibernate publishes `DatastoreInitializedEvent` once every singleton of the context exists, no longer while the datastore bean is created, so the datastores start with `spring.main.allow-circular-references: false`.
+
+- Search `application.yml` and `application.groovy` for a `beans` block that sets a property of `autoTimestampEventListener`, such as its `timestampProvider`. A property override names a bean, not an alias, so it no longer applies: set it on `hibernateAutoTimestampEventListener`, or give the provider to every data source with a `hibernateAutoTimestampEventListenerFactory` bean:
+
+  ```groovy
+  // grails-app/conf/spring/resources.groovy
+  beans = {
+      hibernateAutoTimestampEventListenerFactory(org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory) {
+          timestampProvider = new MyTimestampProvider()
+      }
+  }
+  ```
+
+- Code that looks up or injects `autoTimestampEventListener` needs no change. A bean of the application named `autoTimestampEventListener` is kept, as before; to have the datastore use a listener class of the application's own, register a factory that creates it under the datastore's factory name.
+- A listener of `DatastoreInitializedEvent` hears it once every singleton exists. A datastore that the application creates and gives the context itself, rather than registering it as a bean, publishes no such event.
+
 ## MongoDB Subqueries Carried Forward from Grails 9
 
 Grails 10 includes the MongoDB subquery correction carried by Grails 9.0.0. An application that has already applied those upgrade notes needs no further change for it.
@@ -157,6 +175,7 @@ Grails 10 includes the Spring Security Core X.509 entry-point change carried by 
 - [ ] `grails-xml` is declared if the application serves or reads XML.
 - [ ] Requests answered `406` or in another format than on Grails 9 have been checked against Spring MVC content negotiation, or `grails.mime.negotiation.spring: false` keeps the Grails rules.
 - [ ] An `@Bean` method or `beans` block bean named like a GORM for Hibernate 7 bean is meant to replace it.
+- [ ] No `beans` block of the configuration sets a property of `autoTimestampEventListener`; it names `hibernateAutoTimestampEventListener` or the factory bean instead.
 - [ ] The test suite passes on the target Grails 10 version.
 - [ ] The upgrade guide of the target version has been read section by section.
 

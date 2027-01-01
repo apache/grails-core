@@ -409,7 +409,7 @@ Person.autoTimestampEventListener.withoutTimestamps {
 }
 ----
 
-The `autoTimestampEventListener` bean, and the `getAutoTimestampEventListener` method of the datastore bean, return the listener of the default data source.
+The `hibernateAutoTimestampEventListener` bean, which the name `autoTimestampEventListener` refers to as well, and the `getAutoTimestampEventListener` method of the datastore bean, return the listener of the default data source. GORM for MongoDB registers the listener of its default connection as the `mongoAutoTimestampEventListener` bean, and GORM for Neo4j as the `neo4jAutoTimestampEventListener` bean.
 
 Once you have a reference to the event listener, you can execute `withoutDateCreated`, `withoutLastUpdated`, or `withoutTimestamps`. The `withoutTimestamps` method will temporarily disable both `dateCreated` and `lastUpdated`.
 
@@ -456,3 +456,48 @@ autoTimestampEventListener.withoutTimestamps {
 ----
 
 The captured state is immutable and may be applied on any number of threads, even after the capturing closure has completed.
+
+==== Customizing the timestamp listeners
+
+Each datastore is given a factory that creates its listener, and the listener of each of its other data sources and of each tenant with a database or a schema of its own. It is the `hibernateAutoTimestampEventListenerFactory` bean for GORM for Hibernate, the `mongoAutoTimestampEventListenerFactory` bean for GORM for MongoDB and the `neo4jAutoTimestampEventListenerFactory` bean for GORM for Neo4j, and by default a `DefaultAutoTimestampEventListenerFactory` (in package _org.grails.datastore.gorm.events_). A datastore created without Spring, such as `new HibernateDatastore(...)`, uses a `DefaultAutoTimestampEventListenerFactory` of its own.
+
+To have the timestamps of every data source created by a `TimestampProvider` of your own, register the factory with the provider in `grails-app/conf/spring/resources.groovy`:
+
+[source,groovy]
+----
+import org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory
+
+beans = {
+    hibernateAutoTimestampEventListenerFactory(DefaultAutoTimestampEventListenerFactory) {
+        timestampProvider = new MyTimestampProvider()
+    }
+}
+----
+
+The provider is in place before the listener looks for the timestamp properties of the domain classes, so the listener sets the properties of the types the provider creates, and no others. Setting the `timestampProvider` of the `autoTimestampEventListener` bean changes the listener of the default data source only.
+
+To use a listener of your own, register a factory that creates it. A factory implements `AutoTimestampEventListenerFactory` and creates a new listener each time it is asked, since a listener handles the saves of the datastore it is created for, and no other:
+
+[source,groovy]
+----
+import org.grails.datastore.gorm.events.AutoTimestampEventListener
+import org.grails.datastore.gorm.events.AutoTimestampEventListenerFactory
+import org.grails.datastore.mapping.core.Datastore
+
+class AuditingTimestampListenerFactory implements AutoTimestampEventListenerFactory {
+
+    @Override
+    AutoTimestampEventListener createAutoTimestampEventListener(Datastore datastore) {
+        new AuditingTimestampListener(datastore)
+    }
+}
+----
+
+[source,groovy]
+----
+beans = {
+    hibernateAutoTimestampEventListenerFactory(AuditingTimestampListenerFactory)
+}
+----
+
+The factory is asked while the datastore is created, so it cannot depend on the datastore bean.

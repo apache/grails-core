@@ -20,6 +20,7 @@ package grails.plugins.mongodb
 
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.config.AutowireCapableBeanFactory
+import org.springframework.beans.factory.config.RuntimeBeanReference
 import org.springframework.beans.factory.support.AbstractBeanDefinition
 import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.beans.factory.support.RootBeanDefinition
@@ -31,6 +32,7 @@ import grails.core.GrailsClass
 import grails.plugins.GrailsPlugin
 import grails.plugins.GrailsPluginManager
 import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher
+import org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory
 import org.grails.datastore.mapping.mongo.MongoDatastore
 import spock.lang.AutoCleanup
 import spock.lang.Specification
@@ -82,10 +84,16 @@ class MongodbGrailsPluginSpec extends Specification {
 
         then:
         ['mongoDatastore', 'mongoMappingContext', 'mongoTransactionManager', 'mongo', 'mongoConnectionSourceFactory',
-         'mongoAutoTimestampEventListener', 'mongoPersistenceInterceptor', 'mongoPersistenceContextInterceptorAggregator',
+         'mongoAutoTimestampEventListener', 'mongoAutoTimestampEventListenerFactory', 'mongoPersistenceInterceptor', 'mongoPersistenceContextInterceptorAggregator',
          'grailsDatastoreEventPublisher'].every { applicationContext.containsBeanDefinition(it) }
         applicationContext.getBeanDefinition('mongoDatastore').beanClassName == MongoDatastore.name
         applicationContext.getBeanDefinition('grailsDatastoreEventPublisher').beanClassName == ConfigurableApplicationContextEventPublisher.name
+
+        and: 'the datastore is given the factory of its auto-timestamp listeners'
+        applicationContext.getBeanDefinition('mongoDatastore').constructorArgumentValues.genericArgumentValues*.value
+                .any { it instanceof RuntimeBeanReference && it.beanName == 'mongoAutoTimestampEventListenerFactory' }
+        applicationContext.getBeanDefinition('mongoAutoTimestampEventListenerFactory').beanClassName == DefaultAutoTimestampEventListenerFactory.name
+        applicationContext.getBeanDefinition('mongoAutoTimestampEventListener').factoryBeanName == 'mongoDatastore'
 
         and: 'the factory-method beans keep their factory method'
         applicationContext.getBeanDefinition('mongoTransactionManager').factoryBeanName == 'mongoDatastore'
@@ -191,7 +199,7 @@ class MongodbGrailsPluginSpec extends Specification {
 
         where:
         beanName << ['mongoDatastore', 'mongoTransactionManager', 'mongo', 'grailsDatastoreEventPublisher',
-                     'grailsDomainClassMappingContext']
+                     'grailsDomainClassMappingContext', 'mongoAutoTimestampEventListenerFactory']
     }
 
     private void withPlugins(String... names) {

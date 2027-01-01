@@ -27,10 +27,14 @@ import grails.core.support.proxy.ProxyHandler
 import grails.gorm.annotation.Entity
 import grails.plugins.GrailsPlugin
 import org.grails.config.PropertySourcesConfig
+import org.grails.datastore.gorm.events.AutoTimestampEventListener
+import org.grails.datastore.gorm.events.AutoTimestampEventListenerFactory
 import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher
 import org.grails.datastore.gorm.events.DefaultApplicationEventPublisher
 import org.grails.datastore.gorm.proxy.ProxyHandlerAdapter
+import org.grails.datastore.mapping.core.Datastore
 import org.grails.datastore.mapping.core.connections.ConnectionSource
+import org.grails.datastore.mapping.engine.event.DatastoreInitializedEvent
 import org.grails.orm.hibernate.HibernateDatastore
 import org.grails.orm.hibernate.proxy.HibernateProxyHandler
 import org.grails.plugins.CoreAutoConfiguration
@@ -41,6 +45,7 @@ import org.hibernate.dialect.H2Dialect
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.beans.factory.support.RootBeanDefinition
+import org.springframework.context.ApplicationListener
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.annotation.AnnotationConfigUtils
 import org.springframework.context.annotation.Bean
@@ -213,6 +218,42 @@ class HibernateGrailsPluginSpec extends Specification {
         context.getBeanNamesForType(DefaultProxyHandler).length == 0
     }
 
+    void "the plugin's beans, and a listener bean that needs the datastore, start in a context that does not allow circular references"() {
+        given: "a listener bean of the application that needs the datastore"
+        applicationContext.allowCircularReferences = false
+        applicationContext.registerBean('initializedEventRecorder', PluginSpecEventRecorder)
+
+        when:
+        register(hibernatePlugin(config('hibernateGrailsPluginSpecCircular',
+                ['dataSources.books.url': 'jdbc:h2:mem:hibernateGrailsPluginSpecCircularBooks;LOCK_TIMEOUT=10000'])))
+        applicationContext.refresh()
+        HibernateDatastore datastore = applicationContext.getBean(HibernateDatastore)
+        HibernateDatastore books = datastore.getDatastoreForConnection('books')
+
+        then: "hibernateAutoTimestampEventListener, which autoTimestampEventListener names too, is the listener of the default data source"
+        applicationContext.getBean('hibernateAutoTimestampEventListener').is(datastore.autoTimestampEventListener)
+        applicationContext.getBean('autoTimestampEventListener').is(datastore.autoTimestampEventListener)
+        !books.autoTimestampEventListener.is(datastore.autoTimestampEventListener)
+
+        and: "the listener bean heard the datastore of each data source initialized"
+        applicationContext.getBean(PluginSpecEventRecorder).sources == [books, datastore]
+    }
+
+    void "a factory registered before the plugin's, as a doWithSpring bean is, creates the listener of each data source"() {
+        given:
+        applicationContext.registerBeanDefinition('hibernateAutoTimestampEventListenerFactory', new RootBeanDefinition(PluginSpecListenerFactory))
+
+        when:
+        register(hibernatePlugin(config('hibernateGrailsPluginSpecFactory',
+                ['dataSources.books.url': 'jdbc:h2:mem:hibernateGrailsPluginSpecFactoryBooks;LOCK_TIMEOUT=10000'])))
+        applicationContext.refresh()
+        HibernateDatastore datastore = applicationContext.getBean(HibernateDatastore)
+
+        then:
+        applicationContext.getBean(PluginSpecListenerFactory).datastores == [datastore, datastore.getDatastoreForConnection('books')]
+        applicationContext.getBean('autoTimestampEventListener').is(datastore.autoTimestampEventListener)
+    }
+
     private static PropertySourcesConfig config(String database, Map<String, Object> settings = [:]) {
         new PropertySourcesConfig((Map<String, Object>) ([
                 'dataSource.url'        : "jdbc:h2:mem:${database};LOCK_TIMEOUT=10000".toString(),
@@ -246,6 +287,32 @@ class BooksTransactionManagerConfiguration {
     @Bean('transactionManager_books')
     PlatformTransactionManager booksTransactionManager() {
         transactionManager
+    }
+}
+
+class PluginSpecEventRecorder implements ApplicationListener<DatastoreInitializedEvent> {
+
+    final HibernateDatastore datastore
+    final List<Object> sources = []
+
+    PluginSpecEventRecorder(HibernateDatastore datastore) {
+        this.datastore = datastore
+    }
+
+    @Override
+    void onApplicationEvent(DatastoreInitializedEvent event) {
+        sources << event.source
+    }
+}
+
+class PluginSpecListenerFactory implements AutoTimestampEventListenerFactory {
+
+    final List<Datastore> datastores = []
+
+    @Override
+    AutoTimestampEventListener createAutoTimestampEventListener(Datastore datastore) {
+        datastores << datastore
+        new AutoTimestampEventListener(datastore)
     }
 }
 

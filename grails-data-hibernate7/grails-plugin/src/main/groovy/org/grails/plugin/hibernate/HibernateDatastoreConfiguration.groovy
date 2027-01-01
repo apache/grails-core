@@ -36,8 +36,10 @@ import grails.core.GrailsApplication
 import grails.core.GrailsClass
 import org.grails.core.artefact.DomainClassArtefactHandler
 import org.grails.datastore.gorm.events.AutoTimestampEventListener
+import org.grails.datastore.gorm.events.AutoTimestampEventListenerFactory
 import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher
 import org.grails.datastore.gorm.events.ConfigurableApplicationEventPublisher
+import org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory
 import org.grails.datastore.gorm.jdbc.connections.CachedDataSourceConnectionSourceFactory
 import org.grails.datastore.gorm.jdbc.connections.DataSourceConnectionSourceFactory
 import org.grails.datastore.gorm.proxy.ProxyHandlerAdapter
@@ -114,11 +116,14 @@ class HibernateDatastoreConfiguration {
             factory
         }
 
+        bean('hibernateAutoTimestampEventListenerFactory', AutoTimestampEventListenerFactory, DefaultAutoTimestampEventListenerFactory).conditionalOnMissingBeanName(search: SearchStrategy.CURRENT)
+
         bean('hibernateDatastore', HibernateDatastore).primary().conditionalOnMissingBeanName(search: SearchStrategy.CURRENT) {
             @Qualifier(HibernateDatastoreSetup.BEAN_NAME) HibernateDatastoreSetup setup,
             @Qualifier('hibernateConnectionSourceFactory') HibernateConnectionSourceFactory connectionSourceFactory,
-            @Qualifier('grailsDatastoreEventPublisher') ConfigurableApplicationEventPublisher eventPublisher ->
-            new HibernateDatastore(setup.configuration, connectionSourceFactory, eventPublisher)
+            @Qualifier('grailsDatastoreEventPublisher') ConfigurableApplicationEventPublisher eventPublisher,
+            @Qualifier('hibernateAutoTimestampEventListenerFactory') AutoTimestampEventListenerFactory autoTimestampEventListenerFactory ->
+            new HibernateDatastore(setup.configuration, connectionSourceFactory, eventPublisher, autoTimestampEventListenerFactory)
         }
 
         bean('sessionFactory', SessionFactory).primary().conditionalOnMissingBeanName(search: SearchStrategy.CURRENT) {
@@ -131,7 +136,8 @@ class HibernateDatastoreConfiguration {
             hibernateDatastore.transactionManager
         }
 
-        bean('autoTimestampEventListener', AutoTimestampEventListener).conditionalOnMissingBeanName(search: SearchStrategy.CURRENT) {
+        // the listener of the default data source, which autoTimestampEventListener, the name it had before, still names
+        bean('hibernateAutoTimestampEventListener', AutoTimestampEventListener).aliases('autoTimestampEventListener').conditionalOnMissingBean(name: ['hibernateAutoTimestampEventListener', 'autoTimestampEventListener'], search: SearchStrategy.CURRENT) {
             @Qualifier('hibernateDatastore') HibernateDatastore hibernateDatastore ->
             hibernateDatastore.autoTimestampEventListener
         }

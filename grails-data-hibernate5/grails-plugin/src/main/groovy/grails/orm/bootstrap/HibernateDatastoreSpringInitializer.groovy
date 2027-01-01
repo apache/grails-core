@@ -26,6 +26,7 @@ import org.springframework.core.env.PropertyResolver
 import org.springframework.transaction.PlatformTransactionManager
 
 import org.grails.datastore.gorm.bootstrap.AbstractDatastoreInitializer
+import org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory
 import org.grails.datastore.gorm.jdbc.connections.CachedDataSourceConnectionSourceFactory
 import org.grails.datastore.gorm.support.AbstractDatastorePersistenceContextInterceptor
 import org.grails.datastore.mapping.config.DatastoreServiceMethodInvokingFactoryBean
@@ -142,7 +143,9 @@ class HibernateDatastoreSpringInitializer extends AbstractDatastoreInitializer {
                 bean.autowire = true
                 dataSourceConnectionSourceFactory = ref('dataSourceConnectionSourceFactory')
             }
-            hibernateDatastore(HibernateDatastore, configurationReference, hibernateConnectionSourceFactory, ref('grailsDatastoreEventPublisher')) { bean ->
+            hibernateAutoTimestampEventListenerFactory(DefaultAutoTimestampEventListenerFactory)
+            hibernateDatastore(HibernateDatastore, configurationReference, hibernateConnectionSourceFactory, ref('grailsDatastoreEventPublisher'),
+                    ref('hibernateAutoTimestampEventListenerFactory')) { bean ->
                 bean.primary = true
             }
             sessionFactory(hibernateDatastore: 'getSessionFactory') { bean ->
@@ -151,7 +154,14 @@ class HibernateDatastoreSpringInitializer extends AbstractDatastoreInitializer {
             transactionManager(hibernateDatastore: 'getTransactionManager') { bean ->
                 bean.primary = true
             }
-            autoTimestampEventListener(hibernateDatastore: 'getAutoTimestampEventListener')
+            // the listener of the default data source, which autoTimestampEventListener, the name it had before, still names
+            hibernateAutoTimestampEventListener(hibernateDatastore: 'getAutoTimestampEventListener')
+            if (delegate.hasProperty('springConfig')) {
+                delegate.springConfig.addAlias('autoTimestampEventListener', 'hibernateAutoTimestampEventListener')
+            }
+            else {
+                registerAlias('hibernateAutoTimestampEventListener', 'autoTimestampEventListener')
+            }
             getBeanDefinition('transactionManager').beanClass = PlatformTransactionManager
             hibernateDatastoreConnectionSourcesRegistrar(HibernateDatastoreConnectionSourcesRegistrar, dataSources)
             // domain model mapping context, used for configuration

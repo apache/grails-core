@@ -86,9 +86,11 @@ import org.grails.datastore.gorm.GormEnhancer;
 import org.grails.datastore.gorm.GormInstanceApi;
 import org.grails.datastore.gorm.GormValidationApi;
 import org.grails.datastore.gorm.events.AutoTimestampEventListener;
+import org.grails.datastore.gorm.events.AutoTimestampEventListenerFactory;
 import org.grails.datastore.gorm.events.AutoTimestampingDatastore;
 import org.grails.datastore.gorm.events.ConfigurableApplicationEventPublisher;
 import org.grails.datastore.gorm.events.DefaultApplicationEventPublisher;
+import org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory;
 import org.grails.datastore.gorm.events.DomainEventListener;
 import org.grails.datastore.gorm.mongo.MongoGormEnhancer;
 import org.grails.datastore.gorm.mongo.api.MongoStaticApi;
@@ -281,6 +283,9 @@ public class MongoDatastore extends AbstractDatastore implements MappingContext.
     protected final TenantResolver tenantResolver;
     protected final AutoTimestampEventListener autoTimestampEventListener;
 
+    /** Creates the auto timestamp event listener of this datastore and of the datastore of each other connection. */
+    protected final AutoTimestampEventListenerFactory autoTimestampEventListenerFactory;
+
     /**
      * Configures a new {@link MongoDatastore} for the given arguments
      *
@@ -289,6 +294,22 @@ public class MongoDatastore extends AbstractDatastore implements MappingContext.
      * @param mappingContext The mapping context
      */
     public MongoDatastore(final ConnectionSources<MongoClient, MongoConnectionSourceSettings> connectionSources, final MongoMappingContext mappingContext, final ConfigurableApplicationEventPublisher eventPublisher) {
+        this(connectionSources, mappingContext, eventPublisher, null);
+    }
+
+    /**
+     * Configures a new {@link MongoDatastore} whose auto timestamp event listener, and that of the datastore of each
+     * other connection, the given factory creates
+     *
+     * @param connectionSources The {@link ConnectionSources} to use
+     * @param mappingContext The mapping context
+     * @param eventPublisher The Spring ApplicationContext
+     * @param autoTimestampEventListenerFactory The factory of the auto timestamp event listeners, or {@code null} for
+     * a {@link DefaultAutoTimestampEventListenerFactory}
+     * @since 10.0
+     */
+    public MongoDatastore(final ConnectionSources<MongoClient, MongoConnectionSourceSettings> connectionSources, final MongoMappingContext mappingContext,
+            final ConfigurableApplicationEventPublisher eventPublisher, final AutoTimestampEventListenerFactory autoTimestampEventListenerFactory) {
         super(mappingContext, connectionSources != null ? connectionSources.getBaseConfiguration() : null, null);
         if (connectionSources == null) {
             throw new IllegalArgumentException("Argument [connectionSources] cannot be null");
@@ -298,6 +319,8 @@ public class MongoDatastore extends AbstractDatastore implements MappingContext.
         }
 
         this.connectionSources = connectionSources;
+        this.autoTimestampEventListenerFactory = autoTimestampEventListenerFactory != null ?
+                autoTimestampEventListenerFactory : new DefaultAutoTimestampEventListenerFactory();
 
         final ConnectionSource<MongoClient, MongoConnectionSourceSettings> defaultConnectionSource = connectionSources.getDefaultConnectionSource();
         MongoConnectionSourceSettings settings = defaultConnectionSource.getSettings();
@@ -412,7 +435,9 @@ public class MongoDatastore extends AbstractDatastore implements MappingContext.
             this.tenantResolver = multiTenancySettings.getTenantResolver();
         }
 
-        this.autoTimestampEventListener = new AutoTimestampEventListener(this);
+        this.autoTimestampEventListener = Objects.requireNonNull(
+                this.autoTimestampEventListenerFactory.createAutoTimestampEventListener(this),
+                "The AutoTimestampEventListenerFactory of the datastore created no listener");
         registerEventListeners(this.eventPublisher);
         this.gormEnhancer = initialize(settings);
         bindQueryTail();
@@ -454,7 +479,7 @@ public class MongoDatastore extends AbstractDatastore implements MappingContext.
                                                     ConfigurableApplicationEventPublisher eventPublisher,
                                                     final MongoDatastore parent,
                                                     SingletonConnectionSources<MongoClient, MongoConnectionSourceSettings> singletonConnectionSources) {
-        return new MongoDatastore(singletonConnectionSources, mappingContext, eventPublisher) {
+        return new MongoDatastore(singletonConnectionSources, mappingContext, eventPublisher, parent.autoTimestampEventListenerFactory) {
             @Override
             protected MongoGormEnhancer initialize(final MongoConnectionSourceSettings settings) {
                 // The parent starts the index build once this child is registered, where close() can reach it.
@@ -519,6 +544,42 @@ public class MongoDatastore extends AbstractDatastore implements MappingContext.
      */
     public MongoDatastore(MongoClient mongoClient, PropertyResolver configuration, ConfigurableApplicationEventPublisher eventPublisher, Class... classes) {
         this(mongoClient, configuration, createMappingContext(configuration, classes), eventPublisher);
+    }
+
+    /**
+     * Configures a new {@link MongoDatastore} around a client the caller owns, whose auto timestamp event listener,
+     * and that of the datastore of each other connection, the given factory creates
+     *
+     * @param mongoClient The {@link MongoClient} instance
+     * @param configuration The configuration
+     * @param mappingContext The mapping context
+     * @param eventPublisher The Spring ApplicationContext
+     * @param autoTimestampEventListenerFactory The factory of the auto timestamp event listeners, or {@code null} for
+     * a {@link DefaultAutoTimestampEventListenerFactory}
+     * @since 10.0
+     */
+    public MongoDatastore(MongoClient mongoClient, PropertyResolver configuration, MongoMappingContext mappingContext,
+            ConfigurableApplicationEventPublisher eventPublisher, AutoTimestampEventListenerFactory autoTimestampEventListenerFactory) {
+        // The client is supplied by the caller, so GORM must not close it (closeable = false).
+        this(createDefaultConnectionSources(mongoClient, configuration, mappingContext, false), mappingContext, eventPublisher,
+                autoTimestampEventListenerFactory);
+    }
+
+    /**
+     * Configures a new {@link MongoDatastore} around a client the caller owns, whose auto timestamp event listener,
+     * and that of the datastore of each other connection, the given factory creates
+     *
+     * @param mongoClient The {@link MongoClient} instance
+     * @param configuration The configuration
+     * @param eventPublisher The Spring ApplicationContext
+     * @param autoTimestampEventListenerFactory The factory of the auto timestamp event listeners, or {@code null} for
+     * a {@link DefaultAutoTimestampEventListenerFactory}
+     * @param classes The persistent classes
+     * @since 10.0
+     */
+    public MongoDatastore(MongoClient mongoClient, PropertyResolver configuration, ConfigurableApplicationEventPublisher eventPublisher,
+            AutoTimestampEventListenerFactory autoTimestampEventListenerFactory, Class... classes) {
+        this(mongoClient, configuration, createMappingContext(configuration, classes), eventPublisher, autoTimestampEventListenerFactory);
     }
 
     /**
@@ -682,6 +743,28 @@ public class MongoDatastore extends AbstractDatastore implements MappingContext.
      */
     public MongoDatastore(PropertyResolver configuration, MongoConnectionSourceFactory connectionSourceFactory, ConfigurableApplicationEventPublisher eventPublisher, Class... classes) {
         this(ConnectionSourcesInitializer.create(connectionSourceFactory, configuration), eventPublisher, classes);
+    }
+
+    /**
+     * Configures a new {@link MongoDatastore} whose auto timestamp event listener, and that of the datastore of each
+     * other connection, the given factory creates
+     *
+     * @param configuration The configuration for the datastore
+     * @param connectionSourceFactory The connection source factory to use
+     * @param eventPublisher The Spring ApplicationContext
+     * @param autoTimestampEventListenerFactory The factory of the auto timestamp event listeners, or {@code null} for
+     * a {@link DefaultAutoTimestampEventListenerFactory}
+     * @param classes The persistent classes
+     * @since 10.0
+     */
+    public MongoDatastore(PropertyResolver configuration, MongoConnectionSourceFactory connectionSourceFactory, ConfigurableApplicationEventPublisher eventPublisher,
+            AutoTimestampEventListenerFactory autoTimestampEventListenerFactory, Class... classes) {
+        this(ConnectionSourcesInitializer.create(connectionSourceFactory, configuration), eventPublisher, autoTimestampEventListenerFactory, classes);
+    }
+
+    private MongoDatastore(ConnectionSources<MongoClient, MongoConnectionSourceSettings> connectionSources, ConfigurableApplicationEventPublisher eventPublisher,
+            AutoTimestampEventListenerFactory autoTimestampEventListenerFactory, Class... classes) {
+        this(connectionSources, createMappingContext(connectionSources, classes), eventPublisher, autoTimestampEventListenerFactory);
     }
 
     /**

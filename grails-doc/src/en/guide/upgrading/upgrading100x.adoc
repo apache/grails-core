@@ -190,8 +190,44 @@ beans = {
 }
 ----
 
+[[upgradingAutoTimestampListenerFactory]]
+==== 7. Each Datastore Is Given the Factory of Its Timestamp Listeners
+
+The datastores of GORM for Hibernate, MongoDB and Neo4j are given a factory bean that creates the `AutoTimestampEventListener` of each of their data sources and of each tenant with a database or a schema of its own, rather than creating the listeners themselves (see the Events and Auto Timestamping section of the GORM for link:{hibernate7Guide}index.html#eventsAutoTimestamping[Hibernate 7] guide):
+
+[options="header",cols="1,2,2"]
+|===
+| Datastore
+| The factory the datastore is given
+| The listener of the default data source
+
+| Hibernate
+| `hibernateAutoTimestampEventListenerFactory`
+| `hibernateAutoTimestampEventListener`, which `autoTimestampEventListener` names as well
+
+| MongoDB
+| `mongoAutoTimestampEventListenerFactory`
+| `mongoAutoTimestampEventListener`
+
+| Neo4j
+| `neo4jAutoTimestampEventListenerFactory`
+| `neo4jAutoTimestampEventListener`
+|===
+
+An application that registers a factory of its own under one of these names has every listener of that datastore created by it, and a `DefaultAutoTimestampEventListenerFactory` with a `timestampProvider` has that provider create the timestamps of every data source. A datastore created without Spring uses a `DefaultAutoTimestampEventListenerFactory`, so code that creates one needs no change.
+
+GORM for Hibernate publishes the `DatastoreInitializedEvent` of its datastore, and of the datastore of each other data source, once every singleton of the application context exists, where it published them while the datastore bean was being created. An application listener bean that needs the datastore bean, and the listener beans above, therefore no longer need the datastore before it exists, and the datastores start in an application that sets `spring.main.allow-circular-references` to `false` (see xref:conf#bean-overriding-and-circular-references[Bean Definition Overriding and Circular References]). Grails still sets the property to `true` by default.
+
+===== Required Actions
+
+For most applications **no changes are required**: `autoTimestampEventListener` still names the listener of the default data source of GORM for Hibernate. Check an application that:
+
+* sets a property of the listener through the `beans` block of its configuration, such as `beans.autoTimestampEventListener.timestampProvider`. Such a setting names a bean and not the names that refer to one, so it names `hibernateAutoTimestampEventListener` now, or better sets the `timestampProvider` of the `hibernateAutoTimestampEventListenerFactory` bean, which gives it to the listener of every data source.
+* registers a bean of its own named `autoTimestampEventListener`. The name is its bean, as before, and the listener of the datastore stays registered, as before, under `hibernateAutoTimestampEventListener`. To have the datastore use a listener of the application's own, register a factory that creates it instead.
+* listens for `DatastoreInitializedEvent`. The event comes once every singleton of the context exists, so a listener of it finds the other beans created, and a method annotated `@EventListener` now hears it as well. A datastore that is not a bean of the context, but is given the context by the code that creates it, publishes no `DatastoreInitializedEvent`.
+
 [[upgradingUnitTestStandIns]]
-==== 7. The Stand-in Beans of a Unit Test Give Way to a Bean Registered Before Them
+==== 8. The Stand-in Beans of a Unit Test Give Way to a Bean Registered Before Them
 
 The context of a unit test registers stand-ins for framework beans an application has: `proxyHandler`, `messageSource`, `conversionService`, `transactionManagerAwarePostProcessor`, `grailsPlaceholderConfigurer` and `mapBasedSmartPropertyOverrideConfigurer`. Each is now registered only under a name nothing has registered yet, and Spring's annotation processors only where the context does not have them, so the context no longer defines these beans twice, and a unit test that defines no bean twice itself starts with `spring.main.allow-bean-definition-overriding` set to `false`.
 
@@ -207,7 +243,7 @@ A controller a test mocks is now registered once for the test, where the traits 
 
 A test that relied on a trait replacing a bean the test registered under one of these names gets its own bean now. To get the trait's bean, remove the test's bean, or register it under another name.
 
-==== 8. Unit Tests of URL Mappings, Interceptors, Services and Domain Classes No Longer Need Bean Definition Overriding
+==== 9. Unit Tests of URL Mappings, Interceptors, Services and Domain Classes No Longer Need Bean Definition Overriding
 
 A `UrlMappingsUnitTest` now removes the URL mappings holder before it registers its own for each feature, where it
 registered its own over it. A service or interceptor a test mocks again, as `ServiceUnitTest` and `InterceptorUnitTest`
@@ -227,7 +263,7 @@ do (see <<unitTestingCommonFunctionality,Beans the testing traits register>>), w
 None. A test that set `spring.main.allow-bean-definition-overriding` to `true` only for these traits can remove the
 setting.
 
-==== 9. The Spring Security REST Plugins Register Their Beans From `beanRegistrar()`
+==== 10. The Spring Security REST Plugins Register Their Beans From `beanRegistrar()`
 
 The Spring Security REST plugin and its GORM, Redis, Memcached and Grails cache token storage plugins register their beans from the `beanRegistrar()` of their plugin instead of `doWithSpring`, and load their default settings and register the REST authentication provider and filters there too. The beans have the same names, classes and settings as before, but a name that already has a bean when the plugin registers its own keeps that bean. The beans of every plugin's `doWithSpring` are registered before those of any plugin's `beanRegistrar()`, so:
 
@@ -241,7 +277,7 @@ The Spring Security REST plugin and its GORM, Redis, Memcached and Grails cache 
 
 None for a plugin that replaces one of these beans from its `doWithSpring`: its bean is the one the application gets, and it no longer has to load after the REST plugin or a token storage plugin for that. A plugin that reads the settings of the REST plugin from its `doWithSpring` loads the defaults first, with `SpringSecurityUtils.loadSecondaryConfig('DefaultRestSecurityConfig')`, or reads them from its own `beanRegistrar()`, which runs after the REST plugin's when the plugin loads after the REST plugin. An application with the ACL and REST plugins that encodes passwords with `argon2` defines its own `passwordEncoder` in `grails-app/conf/spring/resources.groovy`.
 
-==== 10. The Spring Security UI Plugin Declares Its Beans in a `beans` Block
+==== 11. The Spring Security UI Plugin Declares Its Beans in a `beans` Block
 
 The Spring Security UI plugin declares its strategy beans, such as `uiUserStrategy`, `uiErrorsStrategy` and `uiMailStrategy`, and its `springSecurityUiInterceptor` bean in its `beans` block, which compiles to the auto-configuration `grails.plugin.springsecurity.ui.SpringSecurityUiAutoConfiguration`, instead of `doWithSpring`. The beans have the same names and classes as before, and the plugin loads its default settings as before. They are registered only while the plugin is loaded and Spring Security is active, as before, and each only when the application context has no bean of its name. Spring Boot reads the auto-configuration after the application's own configuration classes, so:
 
@@ -256,7 +292,7 @@ The Spring Security UI plugin declares its strategy beans, such as `uiUserStrate
 
 None for an application that replaces one of these beans: an `@Bean` method or a `beans` block bean now takes the place of the plugin's, where Grails 9 left it out. An application that declared such a bean and relied on the plugin's bean being used instead removes its own declaration.
 
-==== 11. GSP, REST Rendering and Spring Security UI Start Without Circular References
+==== 12. GSP, REST Rendering and Spring Security UI Start Without Circular References
 
 The beans of GSP, of REST rendering and of the Spring Security UI plugin no longer depend on one another in a cycle, so they start in an application that sets `spring.main.allow-circular-references` to `false`, as a Spring Boot application does by default (see xref:conf#bean-overriding-and-circular-references[Bean Definition Overriding and Circular References]). Grails still sets the property to `true` by default. To that end:
 
@@ -265,7 +301,7 @@ The beans of GSP, of REST rendering and of the Spring Security UI plugin no long
 * The `uiErrorsStrategy` and `uiPropertiesStrategy` beans of the Spring Security UI plugin, which `SpringSecurityUiService` is given, handle errors and properties themselves rather than calling the service (see <<upgradingSpringSecurityUiStrategies,The Default Error and Property Strategies of Spring Security UI No Longer Call the Service>>).
 
 [[upgradingSpringSecurityUiStrategies]]
-==== 12. The Default Error and Property Strategies of Spring Security UI No Longer Call the Service
+==== 13. The Default Error and Property Strategies of Spring Security UI No Longer Call the Service
 
 The default error handling of the Spring Security UI plugin, which logs the problem, discards the domain class instance and marks the transaction rollback-only, and its default property handling, which maps names such as `username` to the property names the security configuration sets, moved from `SpringSecurityUiService` to `DefaultErrorsStrategy` and `DefaultPropertiesStrategy`, the classes of the `uiErrorsStrategy` and `uiPropertiesStrategy` beans. These two strategies called the service, which is itself given them, so the beans depended on one another in a cycle, and an application that disallows circular references could not start. They no longer need the service. Hence:
 
@@ -284,16 +320,16 @@ Code that reads the `springSecurityUiService` property of the plugin's `uiErrors
 
 None for other applications.
 
-==== 13. The Chained Transaction Manager Accepts a `transactionManager` an `@Bean` Method Declares
+==== 14. The Chained Transaction Manager Accepts a `transactionManager` an `@Bean` Method Declares
 
 With `grails.transaction.chainedTransactionManager.enabled` set, an application whose `transactionManager` is declared by an `@Bean` method, or by a factory method of another bean without a bean class, starts and has its transaction managers chained, where it failed at startup with `IllegalArgumentException: Name must not be null`.
 
-==== 14. The `securityEventListenerBeanClass` Setting of the Spring Security Plugin Sets the Class of the `securityEventListener` Bean
+==== 15. The `securityEventListenerBeanClass` Setting of the Spring Security Plugin Sets the Class of the `securityEventListener` Bean
 
 The plugin read `authenticationEventPublisherBeanClass` for that bean, so `securityEventListenerBeanClass` had no effect, and an application that set `authenticationEventPublisherBeanClass` to a publisher class got an instance of it as its `securityEventListener` too.
 Each setting now applies to its own bean.
 
-==== 15. The Spring Security REST Plugin's Event Publisher Maps the Same Exceptions as the Core Plugin's
+==== 16. The Spring Security REST Plugin's Event Publisher Maps the Same Exceptions as the Core Plugin's
 
 With `useSecurityEventListener` enabled, the core plugin's `authenticationEventPublisher` publishes a `NoStackUsernameNotFoundException`, which the default user details service throws for an unknown user, as an `AuthenticationFailureBadCredentialsEvent`.
 The REST plugin replaces that bean with its own publisher and did not configure this mapping, so an application with the REST plugin published no such event for an unknown user.

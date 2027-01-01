@@ -67,9 +67,11 @@ class HibernatePluginContexts {
     }
 
     static ConfigurableApplicationContext start(List<Class> pluginClasses, Class application, Map<String, Object> properties,
-                                                boolean allowBeanDefinitionOverriding, boolean web = false) {
+                                                boolean allowBeanDefinitionOverriding, boolean web = false,
+                                                boolean allowCircularReferences = true) {
         GenericApplicationContext context = web ? new GenericWebApplicationContext() : new GenericApplicationContext()
         context.allowBeanDefinitionOverriding = allowBeanDefinitionOverriding
+        context.allowCircularReferences = allowCircularReferences
         context.environment.propertySources.addFirst(new MapPropertySource('hibernatePluginContexts', properties))
         DefaultPluginDiscovery discovery = new DefaultPluginDiscovery(pluginClasses as Class<?>[])
         discovery.loadPluginsFromClasspath = false
