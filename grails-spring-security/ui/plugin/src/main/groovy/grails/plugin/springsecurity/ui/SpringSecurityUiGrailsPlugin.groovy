@@ -42,6 +42,7 @@ import grails.plugin.springsecurity.ui.strategy.MailPluginMailStrategy
 import grails.plugin.springsecurity.ui.strategy.PropertiesStrategy
 import grails.plugins.ConditionalOnGrailsPlugin
 import grails.plugins.Plugin
+import grails.spring.BeanBuilder
 
 /**
  * The plugin declares its beans in its {@code beans} block, which compiles to
@@ -120,18 +121,34 @@ class SpringSecurityUiGrailsPlugin extends Plugin {
         }
     }
 
+    private boolean securityConfigLoaded
+
     /**
-     * Registers no beans: it loads the plugin's default settings into the security configuration, where the
-     * plugin's controllers, tag library and service read them.
+     * Defines no beans: it loads the plugin's default settings into the security configuration, where the plugin's
+     * controllers, tag library and service read them, while the plugins run their {@code doWithSpring}, so the
+     * {@code doWithSpring} of a plugin loaded after this one, every bean registrar and the application read them too.
+     * The application's own settings take precedence over them.
+     */
+    @Override
+    void doWithSpring(BeanBuilder beans) {
+        loadSecurityConfig()
+    }
+
+    /**
+     * Registers no beans: it loads the plugin's default settings, as {@code doWithSpring} does, only where the plugin
+     * was applied without its {@code doWithSpring}.
      */
     @Override
     BeanRegistrar beanRegistrar() {
         { BeanRegistry registry, Environment env ->
-            loadSecurityConfig()
+            if (!securityConfigLoaded) {
+                loadSecurityConfig()
+            }
         } as BeanRegistrar
     }
 
     private void loadSecurityConfig() {
+        securityConfigLoaded = true
 
         def conf = SpringSecurityUtils.securityConfig
         if (!conf || !conf.active) {

@@ -29,6 +29,7 @@ import grails.plugin.springsecurity.SpringSecurityUtils
 import grails.plugin.springsecurity.rest.token.generation.SecureRandomTokenGenerator
 import grails.plugin.springsecurity.rest.token.storage.GrailsCacheTokenStorageService
 import grails.plugins.Plugin
+import grails.spring.BeanBuilder
 
 import static grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor.ref
 
@@ -61,6 +62,19 @@ class SpringSecurityRestGrailsCacheGrailsPlugin extends Plugin {
     private static final String PLUGIN_NAME = 'springSecurityRestGrailsCache'
     private static final String BEAN_DEFINITIONS_POST_PROCESSOR = 'springSecurityRestGrailsCacheBeanDefinitionsPostProcessor'
 
+    private boolean defaultSettingsLoaded
+
+    /**
+     * Defines no beans. Loads the default settings of the plugin into the security configuration while the plugins
+     * run their {@code doWithSpring}, so the {@code doWithSpring} of a plugin loaded after this one, every
+     * {@link #beanRegistrar() bean registrar} and the application read them. The application's own settings take
+     * precedence over them.
+     */
+    @Override
+    void doWithSpring(BeanBuilder beans) {
+        loadDefaultSettings()
+    }
+
     /**
      * Registers the beans ahead of the REST plugin's, so the {@code tokenStorageService} and {@code tokenGenerator} of
      * this plugin are the only definitions of those names.
@@ -71,6 +85,14 @@ class SpringSecurityRestGrailsCacheGrailsPlugin extends Plugin {
             SpringSecurityBeanDefinitionsPostProcessor definitions = buildBeanDefinitions()
             definitions?.registerWith(registry, BEAN_DEFINITIONS_POST_PROCESSOR)
         } as BeanRegistrar
+    }
+
+    private void loadDefaultSettings() {
+        defaultSettingsLoaded = true
+        def conf = SpringSecurityUtils.securityConfig
+        if (conf && conf.active && conf.rest.active) {
+            SpringSecurityUtils.loadSecondaryConfig 'DefaultRestGrailsCacheSecurityConfig'
+        }
     }
 
     private SpringSecurityBeanDefinitionsPostProcessor buildBeanDefinitions() {
@@ -85,7 +107,10 @@ class SpringSecurityRestGrailsCacheGrailsPlugin extends Plugin {
             println '\t... with Grails cache support'
         }
 
-        SpringSecurityUtils.loadSecondaryConfig 'DefaultRestGrailsCacheSecurityConfig'
+        if (!defaultSettingsLoaded) {
+            // the plugin was applied without its doWithSpring
+            loadDefaultSettings()
+        }
         conf = SpringSecurityUtils.securityConfig
 
         SpringSecurityUtils.registerFilter 'restLogoutFilter', SecurityFilterPosition.LOGOUT_FILTER.order - 1

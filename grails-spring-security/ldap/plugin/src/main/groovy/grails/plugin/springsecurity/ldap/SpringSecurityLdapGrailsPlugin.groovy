@@ -43,6 +43,7 @@ import grails.plugin.springsecurity.ldap.userdetails.GrailsLdapAuthoritiesPopula
 import grails.plugin.springsecurity.ldap.userdetails.GrailsLdapUserDetailsManager
 import grails.plugin.springsecurity.userdetails.GormUserDetailsService
 import grails.plugins.Plugin
+import grails.spring.BeanBuilder
 
 import static grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor.ref
 
@@ -64,12 +65,33 @@ class SpringSecurityLdapGrailsPlugin extends Plugin {
     private static final String PLUGIN_NAME = 'springSecurityLdap'
     private static final String BEAN_DEFINITIONS_POST_PROCESSOR = 'springSecurityLdapBeanDefinitionsPostProcessor'
 
+    private boolean defaultSettingsLoaded
+
+    /**
+     * Defines no beans. Loads the default settings of the plugin into the security configuration while the plugins
+     * run their {@code doWithSpring}, so the {@code doWithSpring} of a plugin loaded after this one, every
+     * {@link #beanRegistrar() bean registrar} and the application read them. The application's own settings take
+     * precedence over them.
+     */
+    @Override
+    void doWithSpring(BeanBuilder beans) {
+        loadDefaultSettings()
+    }
+
     @Override
     BeanRegistrar beanRegistrar() {
         { BeanRegistry registry, Environment env ->
             SpringSecurityBeanDefinitionsPostProcessor definitions = buildBeanDefinitions()
             definitions?.registerWith(registry, BEAN_DEFINITIONS_POST_PROCESSOR)
         } as BeanRegistrar
+    }
+
+    private void loadDefaultSettings() {
+        defaultSettingsLoaded = true
+        def conf = SpringSecurityUtils.securityConfig
+        if (conf && conf.active) {
+            SpringSecurityUtils.loadSecondaryConfig 'DefaultLdapSecurityConfig'
+        }
     }
 
     private SpringSecurityBeanDefinitionsPostProcessor buildBeanDefinitions() {
@@ -79,7 +101,10 @@ class SpringSecurityLdapGrailsPlugin extends Plugin {
             return null
         }
 
-        SpringSecurityUtils.loadSecondaryConfig 'DefaultLdapSecurityConfig'
+        if (!defaultSettingsLoaded) {
+            // the plugin was applied without its doWithSpring
+            loadDefaultSettings()
+        }
         // have to get again after overlaying DefaultLdapSecurityConfig
         conf = SpringSecurityUtils.securityConfig
 

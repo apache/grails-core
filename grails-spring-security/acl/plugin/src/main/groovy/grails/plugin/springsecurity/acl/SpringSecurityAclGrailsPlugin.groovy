@@ -65,6 +65,7 @@ import grails.plugin.springsecurity.acl.domain.NullAclAuditLogger
 import grails.plugin.springsecurity.acl.jdbc.GormAclLookupStrategy
 import grails.plugin.springsecurity.acl.model.GormObjectIdentityRetrievalStrategy
 import grails.plugins.Plugin
+import grails.spring.BeanBuilder
 import grails.util.GrailsClassUtils as GCU
 
 import static grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor.ref
@@ -102,12 +103,33 @@ class SpringSecurityAclGrailsPlugin extends Plugin {
 
     private beanTypeResolver
 
+    private boolean defaultSettingsLoaded
+
+    /**
+     * Defines no beans. Loads the default settings of the plugin into the security configuration while the plugins
+     * run their {@code doWithSpring}, so the {@code doWithSpring} of a plugin loaded after this one, every
+     * {@link #beanRegistrar() bean registrar} and the application read them. The application's own settings take
+     * precedence over them.
+     */
+    @Override
+    void doWithSpring(BeanBuilder beans) {
+        loadDefaultSettings()
+    }
+
     @Override
     BeanRegistrar beanRegistrar() {
         { BeanRegistry registry, Environment env ->
             SpringSecurityBeanDefinitionsPostProcessor definitions = buildBeanDefinitions()
             definitions?.registerWith(registry, BEAN_DEFINITIONS_POST_PROCESSOR)
         } as BeanRegistrar
+    }
+
+    private void loadDefaultSettings() {
+        defaultSettingsLoaded = true
+        def conf = SpringSecurityUtils.securityConfig
+        if (conf && conf.active) {
+            SpringSecurityUtils.loadSecondaryConfig 'DefaultAclSecurityConfig'
+        }
     }
 
     private SpringSecurityBeanDefinitionsPostProcessor buildBeanDefinitions() {
@@ -117,7 +139,10 @@ class SpringSecurityAclGrailsPlugin extends Plugin {
             return null
         }
 
-        SpringSecurityUtils.loadSecondaryConfig 'DefaultAclSecurityConfig'
+        if (!defaultSettingsLoaded) {
+            // the plugin was applied without its doWithSpring
+            loadDefaultSettings()
+        }
         // have to get again after overlaying DefaultAclSecurityConfig
         conf = SpringSecurityUtils.securityConfig
 

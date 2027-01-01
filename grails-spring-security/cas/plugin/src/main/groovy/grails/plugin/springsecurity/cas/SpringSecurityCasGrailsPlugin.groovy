@@ -45,6 +45,7 @@ import grails.plugin.springsecurity.SecurityFilterPosition
 import grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor
 import grails.plugin.springsecurity.SpringSecurityUtils
 import grails.plugins.Plugin
+import grails.spring.BeanBuilder
 import org.grails.web.config.http.GrailsFilters
 
 import static grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor.ref
@@ -67,12 +68,34 @@ class SpringSecurityCasGrailsPlugin extends Plugin {
     private static final String PLUGIN_NAME = 'springSecurityCas'
     private static final String BEAN_DEFINITIONS_POST_PROCESSOR = 'springSecurityCasBeanDefinitionsPostProcessor'
 
+    private boolean defaultSettingsLoaded
+
+    /**
+     * Defines no beans. Loads the default settings of the plugin into the security configuration while the plugins
+     * run their {@code doWithSpring}, so the {@code doWithSpring} of a plugin loaded after this one, every
+     * {@link #beanRegistrar() bean registrar} and the application read them. The application's own settings take
+     * precedence over them.
+     */
+    @Override
+    void doWithSpring(BeanBuilder beans) {
+        loadDefaultSettings()
+    }
+
     @Override
     BeanRegistrar beanRegistrar() {
         { BeanRegistry registry, Environment env ->
             SpringSecurityBeanDefinitionsPostProcessor definitions = buildBeanDefinitions()
             definitions?.registerWith(registry, BEAN_DEFINITIONS_POST_PROCESSOR)
         } as BeanRegistrar
+    }
+
+    @CompileDynamic
+    private void loadDefaultSettings() {
+        defaultSettingsLoaded = true
+        def conf = SpringSecurityUtils.securityConfig
+        if (conf && conf.active) {
+            SpringSecurityUtils.loadSecondaryConfig 'DefaultCasSecurityConfig'
+        }
     }
 
     @CompileDynamic
@@ -83,7 +106,10 @@ class SpringSecurityCasGrailsPlugin extends Plugin {
             return null
         }
 
-        SpringSecurityUtils.loadSecondaryConfig 'DefaultCasSecurityConfig'
+        if (!defaultSettingsLoaded) {
+            // the plugin was applied without its doWithSpring
+            loadDefaultSettings()
+        }
         // have to get again after overlaying DefaultCasSecurityConfig
         conf = SpringSecurityUtils.securityConfig
 
