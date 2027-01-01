@@ -4843,6 +4843,20 @@ Removing one element of a unidirectional `hasMany` set or bag, with `removeFrom*
 
 Under Hibernate 7, calling a collection criterion such as `isNotEmpty('pets')`, `isEmpty('pets')`, or `sizeEq('pets', n)` next to an association block for the same collection (`pets { ... }`) threw a `ClassCastException` because the path resolved to the join rather than the collection attribute (issue https://github.com/apache/grails-core/issues/16633[#16633]). Collection criteria now resolve to the collection property on the parent whether they appear before or after an association block of the same name.
 
+==== Functions in Where Queries on Hibernate 7 and in Bulk Writes
+
+Up to 8.0.2, a where query that calls a function on a property, such as `upper(name) == 'A'` or `year(created) > 2000`, failed on Hibernate 7 with `Unsupported property name criterion` when it was read, and `updateAll` and `deleteAll` rejected it on Hibernate 5 and 7 with `Queries of type FunctionCallingCriterion are not supported`. From 8.0.3 Hibernate 7 reads these queries, and `updateAll` and `deleteAll` run them on Hibernate 5 and 7. The functions are `lower`, `upper`, `trim`, `length`, `second`, `hour`, `minute`, `day`, `month` and `year`.
+
+* A criterion built by hand that names any other function throws an `InvalidDataAccessResourceUsageException` on Hibernate 7 and in a bulk write.
+* A function over an `rlike` is applied in a read and rejected in `updateAll` and `deleteAll`, which have no regular expression operator.
+* `updateAll` and `deleteAll` select the identifiers first when a subquery inside a function requests an inner or right join, so that the join applies. Hibernate 5 cannot read a function compared with a subquery, so there such a bulk write throws and changes nothing.
+
+Several criteria in one subquery of `updateAll` or `deleteAll` are now joined with `and`.
+
+==== A Pattern on the Result of a Numeric Function Is Rejected
+
+A `like`, `ilike` or `rlike` on the result of `length`, `second`, `hour`, `minute`, `day`, `month` or `year`, such as `year(created) ==~ '201%'`, throws a message that says the function returns a number, on Hibernate 7 and in `updateAll` and `deleteAll`. A read on Hibernate 5 is not changed. Compare the result with a number, as in `year(created) >= 2010`, or call `lower`, `upper` or `trim` on a text property to match a pattern.
+
 ==== Bulk deleteAll and updateAll Reject max and offset
 
 With Hibernate 7, `deleteAll()` and `updateAll(Map)` on a `where` query or a `DetachedCriteria` run one `delete` or `update` statement. The statement has no row limit, so a query that carries `max` or an `offset` other than 0 used to write to every matching row: `Person.where { age > 18 }.max(2).deleteAll()` deleted all of them (issue https://github.com/apache/grails-core/issues/16805[#16805]). `deleteAll()` and `updateAll(Map)` now throw an `InvalidDataAccessResourceUsageException` that names the `max` or `offset` value, and write nothing. An `offset(0)` skips no rows, so a query that has only that still writes its matching rows, as before.

@@ -67,6 +67,7 @@ import org.grails.datastore.mapping.model.types.ToOne;
 import org.grails.datastore.mapping.proxy.ProxyHandler;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.QueryableCriteria;
+import org.grails.datastore.mapping.query.criteria.FunctionCallingCriterion;
 import org.grails.datastore.mapping.query.event.PostQueryEvent;
 import org.grails.datastore.mapping.query.event.PreQueryEvent;
 import org.grails.datastore.mapping.query.jpa.JpaQueryBuilder;
@@ -271,6 +272,10 @@ public class HibernateSession extends AbstractHibernateSession {
             }
             else if (criterion instanceof Query.PropertyCriterion && ((Query.PropertyCriterion) criterion).getValue() instanceof QueryableCriteria) {
                 subquery = (QueryableCriteria) ((Query.PropertyCriterion) criterion).getValue();
+            }
+            else if (criterion instanceof FunctionCallingCriterion &&
+                    ((FunctionCallingCriterion) criterion).getPropertyCriterion().getValue() instanceof QueryableCriteria) {
+                subquery = (QueryableCriteria) ((FunctionCallingCriterion) criterion).getPropertyCriterion().getValue();
             }
             if (subquery != null) {
                 if (subquery instanceof AbstractDetachedCriteria) {

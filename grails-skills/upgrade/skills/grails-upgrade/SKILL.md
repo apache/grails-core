@@ -2135,6 +2135,13 @@ When `grails.transaction.chainedTransactionManager.enabled` is `true`, Grails 8.
 
 # After the Upgrade
 
+## Where-query functions on Hibernate 7 and in bulk writes
+
+From 8.0.3 Hibernate 7 reads where queries that call a function on a property (`upper(name) == 'A'`, `year(created) > 2000`), and `updateAll`/`deleteAll` run them on Hibernate 5 and 7; up to 8.0.2 they threw (`Unsupported property name criterion`, `Queries of type FunctionCallingCriterion are not supported`). The functions are `lower`, `upper`, `trim`, `length`, `second`, `hour`, `minute`, `day`, `month` and `year`.
+
+- A function over `rlike` is rejected in `updateAll` and `deleteAll`.
+- A `like`, `ilike` or `rlike` on a numeric function is rejected on Hibernate 7 and in bulk writes: compare with a number.
+
 ## Verification Checklist
 
 Run verification through public application behavior, not only compilation.

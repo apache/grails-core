@@ -74,6 +74,7 @@ import org.grails.datastore.mapping.proxy.ProxyHandler;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.QueryAliasAwareSession;
 import org.grails.datastore.mapping.query.api.QueryableCriteria;
+import org.grails.datastore.mapping.query.criteria.FunctionCallingCriterion;
 import org.grails.datastore.mapping.query.event.PostQueryEvent;
 import org.grails.datastore.mapping.query.event.PreQueryEvent;
 import org.grails.datastore.mapping.query.jpa.JpaQueryBuilder;
@@ -552,6 +553,10 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
                 subquery = notExists.getSubquery();
             }
             else if (criterion instanceof Query.PropertyCriterion property && property.getValue() instanceof QueryableCriteria<?> value) {
+                subquery = value;
+            }
+            else if (criterion instanceof FunctionCallingCriterion function &&
+                    function.getPropertyCriterion().getValue() instanceof QueryableCriteria<?> value) {
                 subquery = value;
             }
             if (subquery != null) {

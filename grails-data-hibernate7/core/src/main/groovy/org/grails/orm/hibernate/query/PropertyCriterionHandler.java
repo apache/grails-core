@@ -250,7 +250,7 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
         return comparedAsStatement ? notEqual : criteriaBuilder.or(notEqual, criteriaBuilder.isNull(propertyPath));
     }
 
-    private static Predicate handleRLike(CriterionContext context, Expression<String> propertyPath, Query.RLike c) {
+    static Predicate handleRLike(CriterionContext context, Expression<String> propertyPath, Query.RLike c) {
         HibernateCriteriaBuilder criteriaBuilder = context.getCriteriaBuilder();
         String pattern = c.getValue().toString().replaceAll("^/|/$", "");
         return criteriaBuilder.equal(
