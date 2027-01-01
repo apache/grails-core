@@ -147,6 +147,13 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
     /**
      * Sets the target object to read-write, allowing Hibernate to dirty check it and auto-flush
      * changes.
+     * <p>
+     * Because read-only loads intentionally omit per-entity load-time snapshots, promotion restores
+     * Hibernate's {@code loadedState} baseline from the current database snapshot before dirty
+     * checking. Versioned entities still detect concurrent modifications through optimistic locking,
+     * whereas {@code version false} entities using {@code dynamicUpdate true} that must preserve
+     * concurrent non-overlapping column updates should be loaded or refreshed in a writable
+     * transaction rather than promoted from a read-only load.
      *
      * @see #setObjectToReadyOnly(Object, org.hibernate.SessionFactory)
      * @param target The target object
@@ -234,6 +241,19 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
                     continue;
                 }
                 loadedState[index] = resolveSnapshotValue(type, dbSnapshot[index], factory, sessionImpl);
+            }
+        }
+
+        // EntityType.isModified compares identifiers, so when the DB FK is null and the entity now
+        // references a transient association (id == null), ensure loadedState preserves the null baseline.
+        for (int i = 0; i < propertyTypes.length; i++) {
+            Type type = propertyTypes[i];
+            if (type instanceof EntityType) {
+                if (dbSnapshot[i] == null && currentValues[i] != null) {
+                    loadedState[i] = null;
+                } else if (dbSnapshot[i] != null && currentValues[i] == null && loadedState[i] == null) {
+                    loadedState[i] = resolveSnapshotValue(type, dbSnapshot[i], factory, sessionImpl);
+                }
             }
         }
 

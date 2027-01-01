@@ -992,13 +992,36 @@ public class HibernateQuery extends Query {
         PersistentEntity persistentEntity = getSession().getMappingContext()
                 .getPersistentEntity(Hibernate.getClass(instance).getName());
         if (persistentEntity != null) {
-            for (Embedded<?> association : persistentEntity.getEmbedded()) {
-                if (DirtyCheckable.class.isAssignableFrom(association.getType())) {
-                    Object embedded = association.getReader().read(instance);
-                    if (embedded instanceof DirtyCheckable embeddedCheck &&
-                            embeddedCheck.listDirtyPropertyNames().isEmpty()) {
-                        embeddedCheck.trackChanges();
-                    }
+            activateEmbeddedDirtyChecking(persistentEntity, instance, null);
+        }
+    }
+
+    private static void activateEmbeddedDirtyChecking(
+            PersistentEntity persistentEntity, Object instance, Set<Object> visited) {
+        List<Embedded> associations = persistentEntity.getEmbedded();
+        if (associations.isEmpty()) {
+            return;
+        }
+        for (Embedded<?> association : associations) {
+            PersistentEntity embeddedEntity = association.getAssociatedEntity();
+            boolean hasNestedEmbedded = embeddedEntity != null && !embeddedEntity.getEmbedded().isEmpty();
+            if (!DirtyCheckable.class.isAssignableFrom(association.getType()) && !hasNestedEmbedded) {
+                continue;
+            }
+            Object embedded = association.getReader().read(instance);
+            if (embedded == null) {
+                continue;
+            }
+            if (embedded instanceof DirtyCheckable embeddedCheck &&
+                    embeddedCheck.listDirtyPropertyNames().isEmpty()) {
+                embeddedCheck.trackChanges();
+            }
+            if (hasNestedEmbedded) {
+                if (visited == null) {
+                    visited = Collections.newSetFromMap(new IdentityHashMap<>());
+                }
+                if (visited.add(embedded)) {
+                    activateEmbeddedDirtyChecking(embeddedEntity, embedded, visited);
                 }
             }
         }

@@ -20,8 +20,12 @@ package org.grails.orm.hibernate.support;
 
 import java.io.Serial;
 import java.io.Serializable;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import jakarta.annotation.Nullable;
 
@@ -556,16 +560,37 @@ public class ClosureEventTriggeringInterceptor
                     persistentEntity.getReflector().getDirtyCheckingState(unwrapped);
             if (dirtyCheckingState == null) {
                 dirtyCheckable.trackChanges();
-                for (Embedded<?> association : persistentEntity.getEmbedded()) {
-                    if (DirtyCheckable.class.isAssignableFrom(association.getType())) {
-                        Object embedded = association.getReader().read(unwrapped);
-                        if (embedded != null) {
-                            DirtyCheckable embeddedCheck = (DirtyCheckable) embedded;
-                            if (embeddedCheck.listDirtyPropertyNames().isEmpty()) {
-                                embeddedCheck.trackChanges();
-                            }
-                        }
-                    }
+                activateEmbeddedDirtyChecking(persistentEntity, unwrapped, null);
+            }
+        }
+    }
+
+    private static void activateEmbeddedDirtyChecking(
+            PersistentEntity persistentEntity, Object instance, Set<Object> visited) {
+        List<Embedded> associations = persistentEntity.getEmbedded();
+        if (associations.isEmpty()) {
+            return;
+        }
+        for (Embedded<?> association : associations) {
+            PersistentEntity embeddedEntity = association.getAssociatedEntity();
+            boolean hasNestedEmbedded = embeddedEntity != null && !embeddedEntity.getEmbedded().isEmpty();
+            if (!DirtyCheckable.class.isAssignableFrom(association.getType()) && !hasNestedEmbedded) {
+                continue;
+            }
+            Object embedded = association.getReader().read(instance);
+            if (embedded == null) {
+                continue;
+            }
+            if (embedded instanceof DirtyCheckable embeddedCheck &&
+                    embeddedCheck.listDirtyPropertyNames().isEmpty()) {
+                embeddedCheck.trackChanges();
+            }
+            if (hasNestedEmbedded) {
+                if (visited == null) {
+                    visited = Collections.newSetFromMap(new IdentityHashMap<>());
+                }
+                if (visited.add(embedded)) {
+                    activateEmbeddedDirtyChecking(embeddedEntity, embedded, visited);
                 }
             }
         }

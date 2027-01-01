@@ -52,6 +52,8 @@ import org.hibernate.engine.spi.SessionImplementor
 import org.hibernate.persister.entity.EntityPersister
 import org.hibernate.persister.entity.UnionSubclassEntityPersister
 import org.hibernate.query.QueryFlushMode
+import org.hibernate.type.EntityType
+import org.hibernate.type.Type
 
 import org.springframework.beans.BeanWrapperImpl
 import org.springframework.beans.InvalidPropertyException
@@ -658,10 +660,18 @@ class HibernateGormInstanceApi<D> extends GormInstanceApi<D> {
             Object[] currentValues = persister.getValues(unwrapped)
             int[] dirtyIndices = persister.findDirty(currentValues, loadedState, unwrapped, sessionImpl)
             Map<String, Object> changedProperties = new LinkedHashMap<>()
+            String[] propertyNames = persister.getPropertyNames()
             if (dirtyIndices != null) {
-                String[] propertyNames = persister.getPropertyNames()
                 for (int index : dirtyIndices) {
                     changedProperties.put(propertyNames[index], loadedState[index])
+                }
+            }
+            // EntityType.isDirty compares identifiers, so a newly assigned transient entity (id == null)
+            // replacing a null association is omitted by findDirty; seed it explicitly here.
+            Type[] propertyTypes = persister.getPropertyTypes()
+            for (int i = 0; i < propertyTypes.length; i++) {
+                if (propertyTypes[i] instanceof EntityType && (loadedState[i] == null) != (currentValues[i] == null)) {
+                    changedProperties.putIfAbsent(propertyNames[i], loadedState[i])
                 }
             }
             dirtyCheckable.trackChanges(changedProperties)
@@ -669,22 +679,36 @@ class HibernateGormInstanceApi<D> extends GormInstanceApi<D> {
             dirtyCheckable.trackChanges()
             dirtyCheckable.markDirty()
         }
-        activateEmbeddedDirtyChecking(entity, unwrapped)
+        activateEmbeddedDirtyChecking(entity, unwrapped, null)
     }
 
-    private static void activateEmbeddedDirtyChecking(PersistentEntity entity, Object instance) {
-        for (Embedded<?> association : entity.embedded) {
-            if (DirtyCheckable.isAssignableFrom(association.type)) {
-                Object embedded = association.reader.read(instance)
-                if (embedded instanceof DirtyCheckable) {
-                    DirtyCheckable embeddedCheck = (DirtyCheckable) embedded
-                    if (embeddedCheck.listDirtyPropertyNames().isEmpty()) {
-                        embeddedCheck.trackChanges()
-                    }
-                    PersistentEntity embeddedEntity = association.associatedEntity
-                    if (embeddedEntity != null) {
-                        activateEmbeddedDirtyChecking(embeddedEntity, embedded)
-                    }
+    private static void activateEmbeddedDirtyChecking(PersistentEntity entity, Object instance, Set<Object> visited) {
+        List<Embedded> associations = entity.embedded
+        if (associations.isEmpty()) {
+            return
+        }
+        for (Embedded<?> association : associations) {
+            PersistentEntity embeddedEntity = association.associatedEntity
+            boolean hasNestedEmbedded = embeddedEntity != null && !embeddedEntity.embedded.isEmpty()
+            if (!DirtyCheckable.isAssignableFrom(association.type) && !hasNestedEmbedded) {
+                continue
+            }
+            Object embedded = association.reader.read(instance)
+            if (embedded == null) {
+                continue
+            }
+            if (embedded instanceof DirtyCheckable) {
+                DirtyCheckable embeddedCheck = (DirtyCheckable) embedded
+                if (embeddedCheck.listDirtyPropertyNames().isEmpty()) {
+                    embeddedCheck.trackChanges()
+                }
+            }
+            if (hasNestedEmbedded) {
+                if (visited == null) {
+                    visited = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>())
+                }
+                if (visited.add(embedded)) {
+                    activateEmbeddedDirtyChecking(embeddedEntity, embedded, visited)
                 }
             }
         }

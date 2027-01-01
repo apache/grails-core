@@ -67,6 +67,8 @@ With Hibernate 7 and Open Session in View enabled, Grails 10 adds the optional `
 
 With Hibernate 7, `@Transactional(readOnly = true)` and `@ReadOnly` now put the current Hibernate `Session` into default read-only mode even when Open Session in View (OSIV) is active, restoring the previous setting when the transaction completes (commit or rollback). Entities loaded inside a read-only transaction remain read-only in that session for the rest of the OSIV request. Review any code that mutates entities inside a `@ReadOnly` transaction (switch to `@Transactional`) or relies on implicit dirty-checking auto-flush in a later write transaction on the same OSIV request for an instance first loaded inside `@ReadOnly` (call `save()`, call `session.setReadOnly(entity, false)`, call `discard()` before reloading, or use `Propagation.REQUIRES_NEW`).
 
+- Domain classes mapped with both `version false` and `dynamicUpdate true` that need concurrent non-overlapping column updates preserved should be loaded (or `discard()`ed and reloaded, or isolated in `Propagation.REQUIRES_NEW`) in a writable `@Transactional` method rather than promoted from a `@ReadOnly` OSIV load via `save()`, because read-only loads do not keep a load-time snapshot and promotion baselines against the current database row.
+
 With Hibernate 7, `hibernate.query.in_clause_parameter_padding` now defaults to `true` to improve query plan cache reuse for `IN` clauses. Set `hibernate.query.in_clause_parameter_padding: false` in `application.yml` if the application or tests require unpadded `IN` parameter lists.
 
 Verify these before touching application code:
