@@ -163,23 +163,81 @@ check "a task that started no JVM has no values" \
 check "the task of another build names the build" \
     field "$job" '[.tasks[] | select(.build == "grails-gradle") | .task] | join(" ")' ":grails-gradle-plugins:test"
 check "only the task.json files of Test task directories are read" \
-    field "$job" '[.tasks[].task] | sort | join(" ")' ":grails-gradle-plugins:test :mod-a:integrationTest :mod-a:test :mod-b:test :mod-c:test"
+    field "$job" '[.tasks[] | select(.kind == "test") | .task] | sort | join(" ")' ":grails-gradle-plugins:test :mod-a:integrationTest :mod-a:test :mod-b:test :mod-c:test"
 check "the job is named as given" field "$job" '.job' "Build (ubuntu, Java 17)"
 empty_job="$work/empty-job.json"
 mkdir -p "$work/nothing-here"
 check "a job that ran no Test task has an empty report" "$report" collect "Empty" "$empty_job" "$work/nothing-here"
 check "an empty report has no tasks" field "$empty_job" '.tasks | length' "0"
 
+# Compiler daemons, in a build's compile-memory directory: the logs of their daemons, with the time of each line in
+# milliseconds, and when each compile task ran. The build started at 2000000000000; an earlier build, at 1999999000000,
+# left a window and the log of a daemon that has ended, and its reused Java compiler daemon logged in both.
+compile_dir="$ws/build/compile-memory"
+mkdir -p "$compile_dir/tasks"
+since=2000000000000
+echo '{"format":1,"build":"root","started":2000000000000}' > "$compile_dir/build.json"
+window() { printf '{"task":"%s","compiler":"%s","build":%s,"start":%s%s}\n' "$2" "$1" "$3" "$4" "${5:+,\"end\":$5}" > "$compile_dir/tasks/$1${2//:/_}.json"; }
+window groovyc :a:compileGroovy $since 2000000001000 2000000005000
+window groovyc :b:compileTestGroovy $since 2000000003000 2000000009000
+window groovyc :c:compileGroovy $since 2000000009500
+window groovyc :old:compileGroovy 1999999000000 1999999000100 1999999000900
+window javac :a:compileJava $since 2000000000100 2000000000900
+cat > "$compile_dir/groovyc-301.log" << 'EOF'
+[0.005s][2000000001010ms][info][gc          ] Using G1
+[0.006s][2000000001010ms][info][gc,init     ] Heap Max Capacity: 2G
+[0.400s][2000000001400ms][info][gc,metaspace] GC(0) Metaspace: 30000K(30720K)->30000K(30720K) NonClass: 27000K(27648K)->27000K(27648K) Class: 3000K(3072K)->3000K(3072K)
+[0.400s][2000000001400ms][info][gc          ] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 300M->200M(512M) 5.000ms
+[6.000s][2000000007000ms][info][gc          ] GC(1) Pause Young (Normal) (G1 Evacuation Pause) 1800M->1600M(2048M) 25.000ms
+[6.100s][2000000007100ms][info][gc          ] GC(2) Pause Remark 1900M->1900M(2048M) 1.000ms
+[8.000s][2000000009000ms][info][gc          ] GC(3) Pause Young (Normal) (G1 Evacuation Pause) 1700M->900M(2048M) 20.000ms
+[9.000s][2000000010000ms][info][gc,heap,exit] Heap
+[9.000s][2000000010000ms][info][gc,heap,exit]  garbage-first heap   total 2097152K, used 1048576K [0x0000000780000000, 0x0000000800000000)
+[9.000s][2000000010000ms][info][gc,heap,exit]  Metaspace       used 61000K, committed 61440K, reserved 1114112K
+EOF
+cat > "$compile_dir/groovyc-302.log" << 'EOF'
+[0.005s][2000000003010ms][info][gc          ] Using G1
+[0.006s][2000000003010ms][info][gc,init     ] Heap Max Capacity: 2G
+[0.500s][2000000003500ms][info][gc          ] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 400M->300M(512M) 5.000ms
+[9.000s][2000000010000ms][info][gc,heap,exit] Heap
+EOF
+cat > "$compile_dir/groovyc-299.log" << 'EOF'
+[0.005s][1999999000110ms][info][gc          ] Using G1
+[0.006s][1999999000110ms][info][gc,init     ] Heap Max Capacity: 2G
+[0.500s][1999999000500ms][info][gc          ] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 1990M->1980M(2048M) 5.000ms
+EOF
+cat > "$compile_dir/javac-400.log" << 'EOF'
+[0.005s][1999999000010ms][info][gc          ] Using G1
+[0.006s][1999999000010ms][info][gc,init     ] Heap Max Capacity: 2G
+[0.500s][1999999000500ms][info][gc          ] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 1500M->1400M(2048M) 5.000ms
+[9.000s][2000000000500ms][info][gc          ] GC(1) Pause Young (Normal) (G1 Evacuation Pause) 80M->40M(256M) 5.000ms
+EOF
+check "collect reads the compiler daemons too" "$report" collect "Build (ubuntu, Java 17)" "$job" "$ws"
+g='.tasks[] | select(.kind == "compile" and .task == "groovyc")'
+check "the Groovy compiler is one row: its daemons of this build, their highest values, and its compiles of this build" \
+    field "$job" "[$g | .build, .workers, .heapMax, .peakAfterGc, .peakUsed, .compiles] | join(\" \")" "root 2 2097152 1638400 1945600 3"
+check "a remark pause counts toward a compiler's peak, not toward its heap after GC" \
+    field "$job" "$g | .peakUsed == (1900 * 1024) and .peakAfterGc == (1600 * 1024)" "true"
+check "the compiles that ran when the daemon that came closest to its limit was at its highest are named" \
+    field "$job" "[$g | .during[]] | join(\" \")" ":b:compileTestGroovy"
+check "what the daemon still held after its last collection is kept" field "$job" "$g | .lastAfterGc" "921600"
+j='.tasks[] | select(.kind == "compile" and .task == "javac")'
+check "a reused Java compiler daemon counts only from the start of the build, and has no exit record to miss" \
+    field "$job" "[$j | .workers, .exited, .peakAfterGc] | join(\" \")" "1 0 40960"
+check "every test task is a row of kind test" field "$job" '[.tasks[] | select(.kind == "test")] | length' "5"
+
 # Reports are written directly from here on. row <job> <task> <after GC MiB> [<heap limit MiB>] [<workers> <exited>]
-# [<footprint MiB>] [<build>] gives one task record.
+# [<footprint MiB>] [<build>] [<kind>] gives one record; a compile row is named by its compiler, groovyc or javac.
 row() {
-    local job=$1 task=$2 after=$3 limit=${4:-768} workers=${5:-1} exited=${6:-1} footprint=${7:-900} build=${8:-root}
+    local job=$1 task=$2 after=$3 limit=${4:-768} workers=${5:-1} exited=${6:-1} footprint=${7:-900} build=${8:-root} kind=${9:-test}
     jq -nc --arg job "$job" --arg task "$task" --arg build "$build" --argjson after "$after" --argjson limit "$limit" \
-        --argjson workers "$workers" --argjson exited "$exited" --argjson footprint "$footprint" \
-        '{job: $job, task: {build: $build, task: $task, workers: $workers, exited: $exited, heapMax: ($limit * 1024),
+        --argjson workers "$workers" --argjson exited "$exited" --argjson footprint "$footprint" --arg kind "$kind" \
+        '{job: $job, task: ({kind: $kind, build: $build, task: $task, workers: $workers, exited: $exited, heapMax: ($limit * 1024),
           peakUsed: (if $after < 0 then null else ($after + 100) * 1024 end),
           peakAfterGc: (if $after < 0 then null else $after * 1024 end),
-          metaspaceCommitted: (100 * 1024), footprint: ($footprint * 1024), fullPauses: 0}}'
+          metaspaceCommitted: (100 * 1024), footprint: ($footprint * 1024), fullPauses: 0}
+          + (if $kind == "compile" then {lastAfterGc: (if $after < 0 then null else ($after - 50) * 1024 end), compiles: 12,
+               during: [":x:compileTestGroovy"]} else {} end))}'
 }
 # run_report <file> <rows...>: the report of a run, from rows.
 run_report() {
@@ -187,6 +245,8 @@ run_report() {
     shift
     printf '%s\n' "$@" | jq -s '{format: 1, jobs: (group_by(.job) | map({job: .[0].job, tasks: map(.task)}))}' > "$out"
 }
+# The task paths, or compilers, of the rows of a table, in order: the rows marked with the markers given.
+rows_in_order() { grep -E "^\| ($1) \|" "$md" | cut -d'`' -f2 | tr '\n' ' '; }
 md="$work/out.md"
 
 echo "== Rendering"
@@ -194,7 +254,7 @@ run_report "$work/cur.json" "$(row "Job A" :a:test 300)" "$(row "Job A" :b:test 
 "$report" render --workflow CI --branch 7.0.x --baseline-missing "$work/cur.json" > "$md"
 check "without a baseline, the section says there is none on the branch" has "$md" 'No baseline: no run of this workflow on `7.0.x` has a memory report'
 check "without a baseline, no Baseline or Change column" lacks "$md" "| Baseline | Change |"
-check "without a baseline, the tasks are listed without a notable change" has "$md" "Job A: 2 tasks without a notable change"
+check "without a baseline, the tasks are listed without a notable change" has "$md" "Job A: 2 rows without a notable change"
 
 run_report "$work/base.json" "$(row "Job A" :a:test 200)" "$(row "Job A" :b:test 100)" "$(row "Job A" :c:test 100)" \
     "$(row "Job A" :d:test 400)" "$(row "Job A" :e:test 100)"
@@ -203,25 +263,61 @@ run_report "$work/cur.json" "$(row "Job A" :a:test 300)" "$(row "Job A" :b:test 
 "$report" render --workflow CI --branch 7.0.x --baseline "$work/base.json" --baseline-commit 0123456789abcdef \
     --baseline-url https://github.com/x/y/actions/runs/5 --baseline-date 2026-12-30T10:00:00Z \
     --commit fedcba9876543210 --run-url https://github.com/x/y/actions/runs/6 "$work/cur.json" > "$md"
-check "an increase of 100 MiB and 50 % is notable" has "$md" '| 📈 | Job A | `:a:test` | 768 MiB | 300 MiB (39 %) |'
+check "an increase of 100 MiB and 50 % is notable" has "$md" '| 📈 | test | Job A | `:a:test` | 768 MiB | 300 MiB (39 %) |'
 check "its change is given in MiB and percent" has "$md" "| 200 MiB | +100 MiB (+50 %) |"
-check "an increase of 20 MiB is not notable" has "$md" '|  | `:b:test` | 768 MiB | 120 MiB (16 %) |'
-check "a decrease of 150 MiB is notable" has "$md" '| 📉 | Job A | `:d:test` |'
+check "an increase of 20 MiB is not notable" has "$md" '|  | test | `:b:test` | 768 MiB | 120 MiB (16 %) |'
+check "a decrease of 150 MiB is notable" has "$md" '| 📉 | test | Job A | `:d:test` |'
 check "its change has a minus sign" has "$md" "−150 MiB (−38 %)"
-check "a task the baseline job did not have is new" has "$md" '| 🆕 | Job A | `:new:test` |'
-check "a task of the baseline job that this run lacks is removed" has "$md" '| ➖ | Job A | `:c:test` |'
-check "a footprint that grew by 200 MiB is notable, with its change beside it" has "$md" '| 📈 | Job A | `:e:test` | 768 MiB | 100 MiB (13 %) | 200 MiB | 100 MiB | 1100 MiB (+200) |'
+check "a task the baseline job did not have is new" has "$md" '| 🆕 | test | Job A | `:new:test` |'
+check "a task of the baseline job that this run lacks is removed" has "$md" '| ➖ | test | Job A | `:c:test` |'
+check "a footprint that grew by 200 MiB is notable, with its change beside it" has "$md" '| 📈 | test | Job A | `:e:test` | 768 MiB | 100 MiB (13 %) | 200 MiB | 100 MiB | 1100 MiB (+200) | – |'
 check "the summary counts the increases" has "$md" "📈 2 grew by ≥ 10 % and ≥ 32 MiB"
 check "the baseline is named with its commit, date and run" has "$md" 'Compared with the run of `0123456789` on `7.0.x` from 2026-12-30 ([run](https://github.com/x/y/actions/runs/5)).'
 check "the commit and run of the report are named" has "$md" 'commit `fedcba9876` ([run](https://github.com/x/y/actions/runs/6))'
-order=$(grep -E '^\| (📈|📉|🆕|➖)' "$md" | cut -d'`' -f2 | tr '\n' ' ')
-check "the notable rows are ordered: increases, new, removed, decreases ($order)" \
-    test "$order" == ":a:test :e:test :new:test :c:test :d:test "
+order=$(rows_in_order '📈|📉|🆕|➖')
+check "the compared rows come first, the largest increase first, then the rows without a baseline value ($order)" \
+    test "$order" == ":a:test :e:test :d:test :new:test :c:test "
+
+echo "== Order"
+run_report "$work/base.json" "$(row "Job A" :small:test 100)" "$(row "Job A" :big:test 100)" "$(row "Job A" :tie-low:test 400)" \
+    "$(row "Job A" :tie-high:test 200)" "$(row "Job A" :down:test 500)" "$(row "Job A" groovyc 1000 2048 3 3 2200 root compile)" \
+    "$(row "Job A" :gone:test 100)"
+run_report "$work/cur.json" "$(row "Job A" :small:test 140)" "$(row "Job A" :big:test 300)" "$(row "Job A" :tie-low:test 450)" \
+    "$(row "Job A" :tie-high:test 250)" "$(row "Job A" :down:test 300)" "$(row "Job A" groovyc 1150 2048 3 3 2400 root compile)" \
+    "$(row "Job A" :fresh-near:test 740)" "$(row "Job A" :fresh:test 50)" "$(row "Job A" :nojvm:test -1 768 0 0)"
+"$report" render --baseline "$work/base.json" "$work/cur.json" > "$md"
+order=$(rows_in_order '[^| ][^|]*')
+check "test and compile rows in one order: by increase in MiB, a tie by percent, then the rest, near the limit first ($order)" \
+    test "$order" == ":big:test :x:compileTestGroovy :tie-high:test :tie-low:test :small:test :down:test :fresh-near:test :fresh:test :gone:test :nojvm:test "
+check "a compile row has its kind, its daemons and compiles, the compile at its highest and what it held at the end" \
+    has "$md" '| 📈 | compile | Job A | Groovy compiler, 3 daemons, 12 compiles, at its highest while `:x:compileTestGroovy` ran | 2048 MiB | 1150 MiB (56 %) | 1250 MiB | 100 MiB | 2400 MiB (+200) | 1100 MiB in use, 948 MiB free | 1000 MiB | +150 MiB (+15 %) |'
+check "a test row has nothing at the end" has "$md" '| 📈 | test | Job A | `:big:test` | 768 MiB | 300 MiB (39 %) | 400 MiB | 100 MiB | 900 MiB (±0) | – |'
+run_report "$work/cur2.json" "$(row "Job A" :small:test 140)"
+"$report" render --baseline "$work/base.json" "$work/cur2.json" > "$md"
+check "a compiler missing from a run is not a removed row, as its compiles may have come from the build cache" lacks "$md" "Groovy compiler"
+run_report "$work/cur2.json" "$(row "Job A" javac 100 2048 1 0 300 root compile)" "$(row "Job A" :small:test 140)"
+"$report" render --baseline "$work/base.json" "$work/cur2.json" > "$md"
+check "a compiler new in a run is not marked new, and one without an exit record is not marked" \
+    bash -c "grep -qF '|  | compile | Java compiler, 1 daemon, 12 compiles' '$md' && ! grep -qE '🆕|⚠️' '$md'"
+jq -n '{format: 1, jobs: [{job: "J", tasks: [{kind: "compile", build: "grails-forge", task: "javac", workers: 1, exited: 1,
+    heapMax: 2097152, peakAfterGc: 102400, peakUsed: 204800, compiles: 3, during: []}]}]}' > "$work/forge.json"
+"$report" render "$work/forge.json" > "$md"
+check "a compile row of another build names the build" has "$md" '`grails-forge` Java compiler, 1 daemon, 3 compiles |'
+rows=(); for i in $(seq 1 30); do rows+=("$(row "Job A" ":up-$i:test" $(( 200 + i * 10 )))"); done
+base_rows=(); for i in $(seq 1 30); do base_rows+=("$(row "Job A" ":up-$i:test" 100)"); done
+run_report "$work/base.json" "${base_rows[@]}" "$(row "Job A" :steady-near:test 720)" "$(row "Job A" groovyc 1900 2048 2 2 2200 root compile)"
+run_report "$work/cur.json" "${rows[@]}" "$(row "Job A" :steady-near:test 720)" "$(row "Job A" groovyc 1900 2048 2 2 2200 root compile)"
+"$report" render --tail omit --max-rows 5 --baseline "$work/base.json" "$work/cur.json" > "$md"
+check "a capped table keeps the largest increases" test "$(rows_in_order '[^| ][^|]*')" == ":up-30:test :up-29:test :up-28:test :up-27:test :up-26:test "
+check "the rows near the limit that the cap cut are listed below it" has "$md" 'Also at ≥ 90 % of the heap limit after GC, beyond the rows above:'
+check "a near test row is kept in that list" has "$md" '- Job A · `:steady-near:test` · 720 MiB of 768 MiB (94 %)'
+check "a near compile row is kept in that list" has "$md" '- Job A · `groovyc` · 1900 MiB of 2048 MiB (93 %)'
+check "the rest of the cut rows are counted" has "$md" "… and 27 more rows with a notable change"
 
 run_report "$work/cur.json" "$(row "Job A" :near:test 700)" "$(row "Job A" :killed:test 400 512 4 3)" \
     "$(row "Job A" :nojvm:test -1 768 0 0)" "$(row "Job A" :nodata:test -1 768 2 0)"
 "$report" render "$work/cur.json" > "$md"
-check "a task at 91 % of its limit is near the limit" has "$md" '| 🔴 | Job A | `:near:test` | 768 MiB | 700 MiB (91 %) |'
+check "a task at 91 % of its limit is near the limit" has "$md" '| 🔴 | test | Job A | `:near:test` | 768 MiB | 700 MiB (91 %) |'
 "$report" render "$job" > "$work/job.md"
 check "the full collections the heap needed are shown next to the heap after GC" has "$work/job.md" '| 160 MiB (21 %), 1 full GC |'
 check "a task with a killed JVM says how many of its JVMs did not exit" has "$md" '`:killed:test` ⚠️ 1 of 4 JVMs ended without their exit record'
@@ -234,8 +330,8 @@ echo "== Several jobs"
 run_report "$work/base.json" "$(row "Linux" :a:test 100)" "$(row "Windows" :a:test 100)" "$(row "macOS" :a:test 100)"
 run_report "$work/cur.json" "$(row "Linux" :a:test 100)" "$(row "Windows" :a:test 200)" "$(row "Linux" :z:test 10)"
 "$report" render --baseline "$work/base.json" "$work/cur.json" > "$md"
-check "the same task is compared job by job" has "$md" '| 📈 | Windows | `:a:test` |'
-check "the same task of another job is unchanged" has "$md" "Linux: 1 task without a notable change"
+check "the same task is compared job by job" has "$md" '| 📈 | test | Windows | `:a:test` |'
+check "the same task of another job is unchanged" has "$md" "Linux: 1 row without a notable change"
 check "a job of the baseline without a report in this run is named, not listed as removed tasks" \
     has "$md" "No report in this run from these jobs of the baseline: macOS."
 check "the tasks of a missing job are not listed as removed" lacks "$md" "➖"
@@ -247,6 +343,9 @@ jq '.jobs[0] + {format: 1}' "$work/j1.json" > "$work/job1.json"
 jq '.jobs[0] + {format: 1}' "$work/j2.json" > "$work/job2.json"
 check "merge puts the reports of the jobs into one report of the run" "$report" merge "$merged" "$work/job2.json" "$work/job1.json" "$job"
 check "the jobs of the merged report are sorted" field "$merged" '[.jobs[].job] | join(",")' "Build (ubuntu, Java 17),Linux,Windows"
+check "a report of an earlier version, without kinds, is read as test rows" bash -c "
+    jq '.jobs[].tasks[] |= del(.kind)' '$work/base.json' > '$work/old.json'
+    '$report' render '$work/old.json' | grep -qF '|  | test | \`:a:test\` |'"
 
 echo "== Strings and numbers from a report are checked"
 cat > "$work/hostile.json" << 'EOF'
@@ -274,15 +373,15 @@ check "a job name with a pipe is left out" lacks "$md" "Pipes"
 check "a task path with a link is left out" lacks "$md" "evil.example"
 check "a task path with markup is left out" lacks "$md" "onerror"
 check "a build name with a relative path is left out" lacks "$md" "../../etc"
-check "numbers that are not numbers in range are left empty" has "$md" '`:numbers:test` | – | no test JVM started | – | – | – |'
+check "numbers that are not numbers in range are left empty" has "$md" '`:numbers:test` | – | no test JVM started | – | – | – | – |'
 check "a second record of a task in a job is left out" has "$md" '`:ok:test` | 768 MiB | 195 MiB (25 %) |'
 check "a second job of the same name is left out" lacks "$md" ":dup:test"
 check "the records left out are counted" has "$md" "records of the report did not pass its checks and are left out."
 check "an unknown field is ignored, the record kept" has "$md" '`:long:test`'
 echo 'not json at all' > "$work/broken.json"
-check "a report that is not JSON renders as empty" bash -c "'$report' render '$work/broken.json' | grep -q '0 tasks'"
+check "a report that is not JSON renders as empty" bash -c "'$report' render '$work/broken.json' | grep -q '0 test tasks'"
 echo '{"format": 2, "jobs": [{"job": "Later", "tasks": [{"build": "root", "task": ":a:test", "workers": 1, "exited": 1}]}]}' > "$work/future.json"
-check "a report of another format renders as empty" bash -c "'$report' render '$work/future.json' | grep -q '0 tasks'"
+check "a report of another format renders as empty" bash -c "'$report' render '$work/future.json' | grep -q '0 test tasks'"
 check "a value given on the command line that does not match its form is not written" \
     bash -c "'$report' render --workflow 'CI' --commit 'not-a-sha' --run-url 'https://evil.example/actions/runs/1' '$work/cur.json' 2> /dev/null | grep -vq 'evil.example'"
 
@@ -420,7 +519,7 @@ baseline_run 7.0.x 52 502 "$work/base.json"
 comment_now
 check "the first comment is created" test "$(writes)" == "POST 7/comments"
 check "it starts with the marker" test "$(head -n 1 "$md")" == "<!-- grails-test-memory-report -->"
-check "it compares the run with the baseline" has "$md" '| 📈 | Job A | `:a:test` |'
+check "it compares the run with the baseline" has "$md" '| 📈 | test | Job A | `:a:test` |'
 check "it names the new and the removed tasks" bash -c "grep -qF '🆕' '$md' && grep -qF '➖' '$md'"
 check "it explains how to read it" has "$md" "How to read this report"
 check "it takes few requests" test "$(wc -l < "$FAKE/requests")" -le 10
@@ -450,7 +549,7 @@ workflow_run 11 "$joint" "CI - Groovy Joint Validation Build" completed "$sha"
 jq '.workflow_runs |= map(select(.id != 11 or .status == "completed"))' "$FAKE/runs.json" > "$FAKE/r" && mv "$FAKE/r" "$FAKE/runs.json"
 run_artifact 11 110 "$work/joint.json"
 comment_now
-check "once the second workflow finishes, the comment holds both" bash -c "grep -qF '### CI' '$md' && grep -qF '### CI - Groovy Joint Validation Build' '$md' && grep -qF 'Groovy: 1 task' '$md'"
+check "once the second workflow finishes, the comment holds both" bash -c "grep -qF '### CI' '$md' && grep -qF '### CI - Groovy Joint Validation Build' '$md' && grep -qF 'Groovy: 1 row' '$md'"
 check "nothing is pending any more" lacks "$md" "⏳"
 check "the second workflow updates the comment the first wrote" test "$(writes)" == "POST 7/comments PATCH 101"
 first="$work/first.md"
@@ -491,7 +590,7 @@ workflow_run 12 "$ci" CI completed "$older"
 run_artifact 10 100 "$work/cur.json"
 run_artifact 12 120 "$work/joint.json"
 comment_now
-check "the results of an older head commit are not shown" lacks "$md" "Groovy"
+check "the results of an older head commit are not shown" lacks "$md" "Groovy: 1 row"
 reset_fake
 pull_request 7 "$sha" 7.0.x
 workflow_run 10 "$ci" CI completed "$sha"
@@ -562,7 +661,7 @@ baseline_run 7.0.x 52 502 "$work/big-base.json"
 baseline_run 7.0.x 54 504 "$work/big-base.json" push "$joint"
 comment_now
 check "a comment of two long reports stays within GitHub's limit" test "$(wc -c < "$md")" -le 65536
-check "it says that the rest of the notable tasks are in the step summary" has "$md" "more tasks with a notable change, listed in the step summary"
+check "it says that the rest of the notable rows are in the step summary" has "$md" "more rows with a notable change, listed in the step summary"
 check "both workflows still have their section" bash -c "grep -qF '### CI' '$md' && grep -qF '### CI - Groovy Joint Validation Build' '$md'"
 check "the legend is still there" has "$md" "How to read this report"
 "$report" render --baseline "$work/big-base.json" "$work/big.json" > "$work/summary.md"

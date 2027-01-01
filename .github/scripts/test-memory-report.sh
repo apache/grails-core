@@ -19,12 +19,13 @@
 #  under the License.
 #
 
-# The test memory report: reads the garbage collection logs the test JVMs of a Gradle build write when the build runs
-# with -PtestMemoryReport or GRAILS_TEST_MEMORY_REPORT=true (see gradle/test-memory.settings.gradle), and renders them,
-# compared with an earlier run, as Markdown. See the "Test memory report" section of AGENTS.md.
+# The test memory report: reads the garbage collection logs the test JVMs and the compiler daemons of a Gradle build
+# write when the build runs with -PtestMemoryReport or GRAILS_TEST_MEMORY_REPORT=true (see
+# gradle/test-memory.settings.gradle), and renders them, compared with an earlier run, as Markdown. See the "Test memory
+# report" section of AGENTS.md.
 #
-#   collect <job> <out.json> [<dir>...]  Reads build/test-memory/<task>/ of every Test task under the directories
-#                                        (default: .) into one report of the job <job>.
+#   collect <job> <out.json> [<dir>...]  Reads build/test-memory/<task>/ of every Test task and build/compile-memory/ of
+#                                        every build under the directories (default: .) into one report of the job.
 #   merge <out.json> <job.json>...       Merges the reports of the jobs of a workflow run into one report of the run.
 #   render [options] <report.json>       Writes the Markdown of a report of a job or of a run, compared with a
 #                                        baseline report if one is given:
@@ -52,7 +53,8 @@ NOTABLE_KIB=$(( 32 * 1024 ))
 # A task is near its limit when the heap left after a collection reached this many percent of its maximum heap.
 NEAR_LIMIT_PERCENT=90
 
-# One test JVM's garbage collection log, as written with -Xlog:gc,gc+init,gc+metaspace,gc+exit*, read into its peaks.
+# One JVM's garbage collection log, as written with -Xlog:gc,gc+init,gc+metaspace,gc+exit*, read into its peaks, from
+# the time $since in milliseconds on if it is not null.
 # A pause line gives the heap used before and after it and the heap committed, in whole MiB; the init lines give the
 # maximum heap; the metaspace lines its use and commitment; and the heap summary the JVM writes when it exits gives the
 # heap and metaspace at exit, and shows that the JVM ended normally. G1, Parallel and Serial write these lines; another
@@ -61,17 +63,27 @@ read -r -d '' WORKER_JQ << 'EOF' || true
 def kib($n; $u): ($n | tonumber) * ({"K": 1, "M": 1024, "G": 1048576}[$u]);
 def first_match($re): [capture($re)][0];
 def top($a; $b): if $a == null then $b elif $b == null then $a elif $a > $b then $a else $b end;
-reduce (inputs | first_match("^\\[[^\\]]*\\]\\[[^\\]]*\\]\\[(?<tags>[^\\]]*)\\] (?<msg>.*)$") // empty
-        | .tags |= gsub(" "; "")) as $l (
-  {heapMax: null, peakUsed: null, peakAfterGc: null, peakCommitted: null, metaspaceCommitted: null,
-   fullPauses: 0, exited: false, exitUsed: 0, exitCommitted: 0};
-  if $l.tags == "gc" then
+# The decorations come first, in brackets: the last one is the tags, and one ending in ms, if any, the time.
+reduce (inputs | first_match("^(?<dec>(?:\\[[^\\]]*\\])+) (?<msg>.*)$") // empty
+        | .tags = (.dec | first_match("\\[(?<t>[^\\]]*)\\]$") | .t | gsub(" "; ""))
+        | .ms = (.dec | first_match("\\[(?<m>\\d+)ms\\]") | if . == null then null else .m | tonumber end)) as $l (
+  {heapMax: null, peakUsed: null, peakAfterGc: null, peakAfterGcAt: null, lastAfterGc: null, peakCommitted: null,
+   metaspaceCommitted: null, fullPauses: 0, collections: 0, startedAt: null, exited: false, exitUsed: 0, exitCommitted: 0};
+  .startedAt //= $l.ms
+  # A compiler daemon may have served earlier builds: only what it logged from $since on counts.
+  | if $since != null and $l.ms != null and $l.ms < $since and ($l.tags == "gc" or $l.tags == "gc,metaspace") then .
+  elif $l.tags == "gc" then
     ($l.msg | first_match("^GC\\(\\d+\\) (?<kind>Pause .*?) (?<b>\\d+)(?<bu>[KMG])->(?<a>\\d+)(?<au>[KMG])\\((?<c>\\d+)(?<cu>[KMG])\\)")) as $p
     | if $p then
-        .peakUsed = top(.peakUsed; kib($p.b; $p.bu))
+        .collections += 1
+        | .peakUsed = top(.peakUsed; kib($p.b; $p.bu))
         | .peakCommitted = top(.peakCommitted; kib($p.c; $p.cu))
         # Remark and Cleanup collect nothing, so only what a young or full collection leaves counts.
-        | if ($p.kind | test("^Pause (Young|Full)")) then .peakAfterGc = top(.peakAfterGc; kib($p.a; $p.au)) else . end
+        | if ($p.kind | test("^Pause (Young|Full)")) then
+            kib($p.a; $p.au) as $after
+            | .lastAfterGc = $after
+            | if .peakAfterGc == null or $after > .peakAfterGc then .peakAfterGc = $after | .peakAfterGcAt = $l.ms else . end
+          else . end
         # A full collection the heap needed, not one a test asked for with System.gc().
         | if ($p.kind | startswith("Pause Full")) and ($p.kind | contains("System.gc()") | not) then .fullPauses += 1 else . end
       else . end
@@ -102,6 +114,7 @@ def highest(f): reduce ($workers[] | f) as $x (null; top(.; $x));
 {
   build: .build,
   task: .task,
+  kind: "test",
   workers: ($workers | length),
   exited: ([$workers[] | select(.exited)] | length),
   heapMax: highest(.heapMax),
@@ -113,20 +126,60 @@ def highest(f): reduce ($workers[] | f) as $x (null; top(.; $x));
 }
 EOF
 
+# The compilers of a build, one row for each (groovyc, javac): $daemons are the peaks of its daemons, $windows when each
+# of its compile tasks ran. The daemon whose heap after GC came closest to its limit stands for the compiler; the others
+# only add to the peaks. The compile tasks whose window held that daemon's highest heap after GC are named with it: a
+# daemon runs one compile at a time, but the daemons run in parallel and a log does not say which compile a collection
+# belonged to, so this names every compile that ran at that moment.
+read -r -d '' COMPILE_JQ << 'EOF' || true
+# A daemon of this build started after it began or collected during it.
+[$daemons[] | select(.collections > 0 or (.startedAt != null and .startedAt >= $since))] as $daemons
+| [$windows[] | select(.build == $since)] as $windows
+| def highest(f): [$daemons[] | f] | max;
+if ($daemons | length) == 0 then empty else
+  ($daemons | map(select(.peakAfterGc != null and .heapMax != null and .heapMax > 0))
+    | sort_by(.peakAfterGc / .heapMax) | last) as $top
+  | {
+      build: $build,
+      task: $compiler,
+      kind: "compile",
+      workers: ($daemons | length),
+      exited: ([$daemons[] | select(.exited)] | length),
+      heapMax: ($top.heapMax // highest(.heapMax)),
+      peakUsed: highest(.peakUsed),
+      peakAfterGc: $top.peakAfterGc,
+      lastAfterGc: $top.lastAfterGc,
+      footprint: highest(.footprint),
+      metaspaceCommitted: highest(.metaspaceCommitted),
+      fullPauses: ([$daemons[].fullPauses] | add // 0),
+      compiles: ($windows | length),
+      during: (if $top.peakAfterGcAt == null then [] else
+        [$windows[] | select(.start != null and .start <= $top.peakAfterGcAt and (.end == null or .end >= $top.peakAfterGcAt)) | .task]
+        | sort end)
+    }
+end
+EOF
+
 # The checks every report goes through before anything of it is used: the jobs of a report of a run, or the one job of
 # a report of a job, with every name matched against a pattern and every number checked, as an array of jobs.
 read -r -d '' SANITIZE_JQ << 'EOF' || true
 def kib: if type == "number" and . >= 0 and . < 1073741824 then floor else null end;
 def count: if type == "number" and . >= 0 and . <= 1000000 then floor else 0 end;
 def named($re; $max): if type == "string" and length <= $max and test($re) then . else null end;
+def task_path: named("^:[A-Za-z0-9_.:-]*$"; 250);
+# A report written before compile rows existed has test rows only, without a kind.
 def task_record:
   select(type == "object")
-  | {build: (.build | named("^[A-Za-z0-9][A-Za-z0-9_./-]*$"; 100)),
-     task: (.task | named("^:[A-Za-z0-9_.:-]*$"; 250)),
+  | (if .kind == null then "test" else .kind end) as $kind
+  | {kind: (if $kind == "test" or $kind == "compile" then $kind else null end),
+     build: (.build | named("^[A-Za-z0-9][A-Za-z0-9_./-]*$"; 100)),
+     task: (if $kind == "compile" then .task | named("^(groovyc|javac)$"; 10) else .task | task_path end),
      workers: (.workers | count), exited: (.exited | count),
      heapMax: (.heapMax | kib), peakUsed: (.peakUsed | kib), peakAfterGc: (.peakAfterGc | kib),
-     metaspaceCommitted: (.metaspaceCommitted | kib), footprint: (.footprint | kib), fullPauses: (.fullPauses | count)}
-  | select(.build != null and .task != null);
+     metaspaceCommitted: (.metaspaceCommitted | kib), footprint: (.footprint | kib), fullPauses: (.fullPauses | count),
+     lastAfterGc: (.lastAfterGc | kib), compiles: (.compiles | count),
+     during: (if (.during | type) == "array" then [.during[:5][] | task_path | select(. != null)] else [] end)}
+  | select(.kind != null and .build != null and .task != null);
 def job_record:
   select(type == "object")
   | {job: (.job | named("^[A-Za-z0-9][A-Za-z0-9 .,()/:+-]*$"; 120)),
@@ -155,6 +208,7 @@ def key: "\(.job)|\(.build)|\(.task)";
 def rows($jobs): [$jobs[] | .job as $j | .tasks[] | . + {job: $j}];
 def compared: $base != null;
 def link: if $o.runUrl then " ([run](\($o.runUrl)))" else "" end;
+def compiler: .kind == "compile";
 
 rows($cur) as $rows
 | (if compared then rows($base) else [] end) as $brows
@@ -165,10 +219,15 @@ rows($cur) as $rows
 | [$rows[] | $bidx[key] as $b
     | (if $b.peakAfterGc != null and .peakAfterGc != null then .peakAfterGc - $b.peakAfterGc else null end) as $delta
     | (if $b.footprint != null and .footprint != null then .footprint - $b.footprint else null end) as $footDelta
+    | (.peakUsed == null and .peakAfterGc == null) as $empty
     | . + {baseline: $b, delta: $delta, deltaPct: pct($delta; $b.peakAfterGc), limitPct: pct(.peakAfterGc; .heapMax),
            footDelta: $footDelta,
-           nodata: (.workers == 0 or (.peakUsed == null and .peakAfterGc == null)),
-           early: (.exited < .workers), new: (compared and $bjobs[.job] == true and $b == null)}
+           # A compiler daemon may live on after the build, as a Java compiler daemon does, so it has no exit record
+           # to miss; one that collected nothing ran only small compiles.
+           nodata: ((compiler | not) and (.workers == 0 or $empty)),
+           early: ((compiler | not) and .exited < .workers),
+           # A compile task that ran in one run and came from the build cache in the other is no new or gone compiler.
+           new: (compared and (compiler | not) and $bjobs[.job] == true and $b == null)}
     | def grew($d; $was): $d != null and $d >= $o.notableKib and $d * 100 >= $o.notablePercent * $was;
       . + {near: (.limitPct != null and .limitPct >= $o.near),
            up: (grew(.delta; .baseline.peakAfterGc) or grew(.footDelta; .baseline.footprint)),
@@ -176,21 +235,36 @@ rows($cur) as $rows
                   and ((.delta != null and grew(-.delta; .baseline.peakAfterGc)) or (.footDelta != null and grew(-.footDelta; .baseline.footprint))))}
     | .notable = (.near or .up or .down or .early or .nodata or .new)
   ] as $all
-| [$brows[] | select($cjobs[.job] == true and $cidx[key] != true) | {job, build, task, removed: true, notable: true, baseline: .}] as $removed
+| [$brows[] | select((.kind != "compile") and $cjobs[.job] == true and $cidx[key] != true)
+    | {job, build, task, kind, removed: true, notable: true, baseline: .}] as $removed
 | [($base // [])[] | select($cjobs[.job] != true) | .job] as $missingJobs
 | ($all | map(select(.notable))) as $notable
 | ($all | map(select(.notable | not))) as $quiet
-| def rank: if .near then 0 elif .up then 1 elif .early then 2 elif .nodata then 3 elif .new then 4 elif .removed then 5 else 6 end;
+  # The rows compared with the baseline come first, the largest increase of the heap after GC first, in MiB and then
+  # in percent; then the rows without a baseline value, those near their limit first.
+| def order: if .delta != null then [0, -.delta, -(.deltaPct // 0)] else [1, (if .near then 0 else 1 end), -(.limitPct // 0)] end;
+  def ordered: sort_by(order, .job, .build, .task);
   def marker: [if .near then "🔴" else empty end, if .up then "📈" else empty end, if .down then "📉" else empty end,
                if .early then "⚠️" else empty end, if .nodata then "❔" else empty end, if .new then "🆕" else empty end,
                if .removed then "➖" else empty end] | join(" ");
-  def task_cell: (if .build == "root" then "`\(.task)`" else "`\(.build) \(.task)`" end)
-    + (if .early then " ⚠️ \(.workers - .exited) of \(plural(.workers; "JVM")) ended without their exit record" else "" end);
+  def where: if .build == "root" then "" else "\(.build) " end;
+  def task_cell:
+    if compiler then
+      (if .build == "root" then "" else "`\(.build)` " end) + "\(if .task == "groovyc" then "Groovy" else "Java" end) compiler"
+      + (if .removed then "" else ", \(plural(.workers; "daemon")), \(plural(.compiles; "compile"))" end)
+      + (if (.during | length) > 0 then ", at its highest while " + (.during | map("`\(.)`") | join(", ")) + " ran" else "" end)
+    else
+      "`\(where)\(.task)`"
+      + (if .early then " ⚠️ \(.workers - .exited) of \(plural(.workers; "JVM")) ended without their exit record" else "" end)
+    end;
   def after_cell:
     if .removed then "–"
     elif .nodata then (if .workers == 0 then "no test JVM started" else "no data (worker exited)" end)
     elif .peakAfterGc == null then "no collection"
     else "\(.peakAfterGc | mib) (\(.limitPct) %)" + (if .fullPauses > 0 then ", \(plural(.fullPauses; "full GC"))" else "" end) end;
+  def end_cell:
+    if (compiler | not) or .removed or .lastAfterGc == null then "–"
+    else "\(.lastAfterGc | mib) in use, \((if .heapMax == null then null else .heapMax - .lastAfterGc end) | mib) free" end;
   def footprint_cell:
     (.footprint | mib) + (if compared and .footDelta != null then " (\(((.footDelta / 1024) | round) | signed))" else "" end);
   def change_cell:
@@ -199,29 +273,32 @@ rows($cur) as $rows
     elif .delta == null then "–"
     else "\(((.delta / 1024) | round) | signed) MiB (\(.deltaPct // 0 | signed) %)" end;
   def cells($withJob):
-    [marker] + (if $withJob then [.job] else [] end)
+    [marker, (if compiler then "compile" else "test" end)] + (if $withJob then [.job] else [] end)
     + [task_cell, ((if .removed then .baseline else . end).heapMax | mib), after_cell,
        (if .removed then "–" else .peakUsed | mib end), (if .removed then "–" else .metaspaceCommitted | mib end),
-       (if .removed then "–" else footprint_cell end)]
+       (if .removed then "–" else footprint_cell end), end_cell]
     + (if compared then [(.baseline.peakAfterGc | mib), change_cell] else [] end)
     | "| " + join(" | ") + " |";
   def header($withJob):
-    ([""] + (if $withJob then ["Job"] else [] end) + ["Task", "Heap limit", "After GC", "Peak", "Metaspace", "Footprint"]
+    (["", "Kind"] + (if $withJob then ["Job"] else [] end)
+      + ["Task", "Heap limit", "After GC", "Peak", "Metaspace", "Footprint", "At the end"]
       + (if compared then ["Baseline", "Change"] else [] end) | "| " + join(" | ") + " |"),
-    (["---"] + (if $withJob then ["---"] else [] end) + ["---", "--:", "--:", "--:", "--:", "--:"]
+    (["---", "---"] + (if $withJob then ["---"] else [] end) + ["---", "--:", "--:", "--:", "--:", "--:", "--:"]
       + (if compared then ["--:", "--:"] else [] end) | "|" + join("|") + "|");
   def count_of(f): $all | map(select(f)) | length;
-  ($notable + $removed | sort_by(rank, -(.limitPct // 0), -(.delta // 0), .job, .build, .task)) as $listed
+  def short: "\(.job) · `\(where)\(.task)` · \(.peakAfterGc | mib) of \(.heapMax | mib) (\(.limitPct) %)";
+  ($notable + $removed | ordered) as $listed
   | ($listed | length) as $count
   | ($o.maxRows // $count) as $max
-  | ($all | map(.workers - .exited) | add // 0) as $ended
+  | ($listed[$max:] | map(select(.near))) as $cutNear
+  | ($all | map(select(compiler | not) | .workers - .exited) | add // 0) as $ended
   | [
       "\($o.heading) \($o.title)",
       "",
       if $o.state == "pending" then "⏳ The run has not finished yet\(link)."
       elif $o.state == "nodata" then "No memory report\(link): the tests did not run, or the run's memory report job did not finish."
       else
-        ([ "**\(plural($rows | length; "task"))** in \(plural($cur | length; "job"))",
+        ([ "**\(plural(count_of(compiler | not); "test task"))** and **\(plural(count_of(compiler); "compiler"))** in \(plural($cur | length; "job"))",
            if compared then "📈 \(count_of(.up)) grew by ≥ \($o.notablePercent) % and ≥ \($o.notableKib / 1024 | round) MiB" else empty end,
            if compared and count_of(.down) > 0 then "📉 \(count_of(.down)) shrank as much" else empty end,
            "🔴 \(count_of(.near)) at ≥ \($o.near) % of the heap limit after GC",
@@ -240,23 +317,27 @@ rows($cur) as $rows
         (if ($missingJobs | length) > 0 then "", "No report in this run from these jobs of the baseline: \($missingJobs | join(", "))." else empty end),
         (if $o.dropped > 0 then "", "\(plural($o.dropped; "record")) of the report did not pass its checks and are left out." else empty end),
         "",
-        (if $count == 0 then "No task has a notable change."
+        (if $count == 0 then "No task or compiler has a notable change."
          else
            header(true),
            ($listed[:$max][] | cells(true)),
-           (if $count > $max then "", "… and \($count - $max) more tasks with a notable change, listed in the step summary of the run's Test Memory Report job." else empty end)
+           (if ($cutNear | length) > 0 then
+              "", "Also at ≥ \($o.near) % of the heap limit after GC, beyond the rows above:", "",
+              ($cutNear[] | "- " + short)
+            else empty end),
+           (if $count > $max then "", "… and \($count - $max) more rows with a notable change, listed in the step summary of the run's Test Memory Report job." else empty end)
          end),
         (if ($quiet | length) == 0 then empty
          elif $o.tail == "omit" then
-           "", "<details><summary>The tasks closest to their heap limit, of \(plural($quiet | length; "task")) without a notable change</summary>", "",
+           "", "<details><summary>The rows closest to their heap limit, of \(plural($quiet | length; "row")) without a notable change</summary>", "",
            header(true),
            ($quiet | sort_by(-(.limitPct // 0), .job, .build, .task)[:10][] | cells(true)),
-           "", "The step summary of the run's Test Memory Report job lists every task.", "", "</details>"
+           "", "The step summary of the run's Test Memory Report job lists every row.", "", "</details>"
          else
            ($quiet | group_by(.job)[] | . as $g
-             | "", "<details><summary>\($g[0].job): \(plural($g | length; "task")) without a notable change</summary>", "",
+             | "", "<details><summary>\($g[0].job): \(plural($g | length; "row")) without a notable change</summary>", "",
                header(false),
-               ($g | sort_by(-(.limitPct // 0), .build, .task)[] | cells(false)),
+               ($g | ordered[] | cells(false)),
                "", "</details>")
          end)
       end
@@ -267,17 +348,19 @@ EOF
 read -r -d '' LEGEND << EOF || true
 <details><summary>How to read this report</summary>
 
-Every test JVM that a Gradle \`Test\` task starts logs its garbage collections; a row is one \`Test\` task of one CI job, with the highest value over the JVMs it started (with \`maxParallelForks\` and \`forkEvery\` a task starts several).
+Every test JVM that a Gradle \`Test\` task starts, and every compiler daemon that compiles Groovy or forked Java, logs its garbage collections. A row of kind **test** is one \`Test\` task of one CI job, with the highest value over the JVMs it started (with \`maxParallelForks\` and \`forkEvery\` a task starts several). A row of kind **compile** is the Groovy or the Java compiler of one build in one CI job: the highest values over the daemons its compile tasks shared, how many daemons and compiles there were, and the compile tasks that ran when the daemon that came closest to its limit was at its highest. That names several compiles when they ran in parallel, as a log does not say which compile a collection belonged to; and a daemon serves one compile after another, so a compile starts from what the compiles before it left in the daemon.
 
-- **Heap limit**: the maximum heap of the test JVM (\`maxHeapSize\`, \`-Xmx\`).
-- **After GC**: the most heap still in use right after a young or full collection, its share of the limit, and the full collections the heap needed (not those a test asked for with \`System.gc()\`). This is what has to fit below the limit: a test JVM runs out of memory when its collections cannot bring it down. 🔴 marks a task at ≥ ${NEAR_LIMIT_PERCENT} % of its limit.
+- **Heap limit**: the maximum heap of the JVM, its \`-Xmx\` (\`maxHeapSize\` of a test task; for a compiler, its fork options).
+- **After GC**: the most heap still in use right after a young or full collection, its share of the limit, and the full collections the heap needed (not those asked for with \`System.gc()\`). This is what has to fit below the limit: a JVM runs out of memory when its collections cannot bring it down. 🔴 marks a row at ≥ ${NEAR_LIMIT_PERCENT} % of its limit.
 - **Peak**: the most heap in use at any time, garbage included. It follows how large the collector lets the young generation grow, so it is often close to the limit without any risk, and it varies a lot between runs.
 - **Metaspace**: the memory the JVM took for the classes it loaded. The heap limit does not bound it, so classes that are never unloaded make it grow for as long as the JVM runs.
 - **Footprint**: the heap the JVM had taken from the system at its peak plus its metaspace, with its change since the baseline in MiB. It leaves out the code cache, thread stacks, direct buffers and the collector's own structures, so the process is larger still.
-- **Baseline** and **Change**: the *After GC* of the same task in the same job of the baseline run, and how much it changed. 📈 and 📉 mark a change of the *After GC* or of the *Footprint* of ≥ ${NOTABLE_PERCENT} % and ≥ $(( NOTABLE_KIB / 1024 )) MiB; smaller differences are usual between two runs of the same code. 🆕 is a task the baseline job did not have, ➖ one it had that this run does not.
-- ⚠️ counts the JVMs that ended without the summary a JVM logs when it exits: killed (by the system for lack of memory, or at a timeout) or crashed. Their values reach up to the point they ended. ❔ is a task that started no test JVM.
+- **At the end**, for a compiler: the heap in use after the last collection of that daemon in the build, and how much of the limit was then free. A log has values only at collections, so this is the value after the last one, and "–" when there was none; nothing forces a collection.
+- **Baseline** and **Change**: the *After GC* of the same row in the same job of the baseline run, and how much it changed. 📈 and 📉 mark a change of the *After GC* or of the *Footprint* of ≥ ${NOTABLE_PERCENT} % and ≥ $(( NOTABLE_KIB / 1024 )) MiB; smaller differences are usual between two runs of the same code. 🆕 is a test task the baseline job did not have, ➖ one it had that this run does not; a compiler is neither, as its compiles may come from the build cache in one run and not in the other.
+- ⚠️ counts the test JVMs that ended without the summary a JVM logs when it exits: killed (by the system for lack of memory, or at a timeout) or crashed. Their values reach up to the point they ended. A compiler daemon may live on after the build, as a Java compiler daemon does, so it is not counted. ❔ is a task that started no test JVM.
+- **Order**: the rows compared with the baseline come first, the largest increase of the *After GC* first, in MiB and then in percent, so the decreases come last among them; then the rows without a baseline value, those near their limit first. A table cut to fit a comment keeps this order, and lists below it the rows near their limit that the cut left out.
 
-The baseline is the latest run of the same workflow on the target branch that has a memory report. Values are in MiB of 1024 KiB, as the JVM logs them. To measure locally, run a test task with \`-PtestMemoryReport\`, then \`.github/scripts/test-memory-report.sh collect local build/test-memory.json\` and \`.github/scripts/test-memory-report.sh render build/test-memory.json\`.
+The baseline is the latest run of the same workflow on the target branch that has a memory report. Values are in MiB of 1024 KiB, as the JVM logs them. To measure locally, run a test or compile task with \`-PtestMemoryReport\`, then \`.github/scripts/test-memory-report.sh collect local build/test-memory.json\` and \`.github/scripts/test-memory-report.sh render build/test-memory.json\`.
 
 </details>
 EOF
@@ -290,18 +373,42 @@ collect() {
     work=$(mktemp -d)
     # shellcheck disable=SC2064
     trap "rm -rf '$work'" RETURN
-    # A build directory holds many files, and only its test-memory directory is of interest.
+    # A build directory holds many files, and only its test-memory and compile-memory directories are of interest.
     find "$@" \( -name .git -o -name node_modules -o -name .gradle \) -prune -o \
-        -type d -path '*/build/*' ! -path '*/build/test-memory*' -prune -o \
-        -type f -name task.json -path '*/build/test-memory/*' -print | LC_ALL=C sort > "$work/tasks"
+        -type d -path '*/build/*' ! -path '*/build/test-memory*' ! -path '*/build/compile-memory*' -prune -o \
+        -type f \( -path '*/build/test-memory/*/task.json' -o -path '*/build/compile-memory/build.json' \) -print \
+        | LC_ALL=C sort > "$work/found"
+    grep '/test-memory/' "$work/found" > "$work/tasks" || true
+    grep '/compile-memory/' "$work/found" > "$work/compilers" || true
     while IFS= read -r task_json; do
         : > "$work/workers"
         for log in "$(dirname "$task_json")"/gc-*.log; do
             [[ -f "$log" ]] || continue
-            jq -nRc "$WORKER_JQ" "$log" >> "$work/workers"
+            jq -nRc --argjson since null "$WORKER_JQ" "$log" >> "$work/workers"
         done
         jq -c --slurpfile workers "$work/workers" "$TASK_JQ" "$task_json"
     done < "$work/tasks" > "$work/records"
+    local build_json dir build compiler window since
+    while IFS= read -r build_json; do
+        dir=$(dirname "$build_json")
+        build=$(jq -r '.build // empty' "$build_json")
+        for compiler in groovyc javac; do
+            : > "$work/windows"
+            for window in "$dir/tasks/$compiler"_*.json; do
+                [[ -f "$window" ]] && jq -c . "$window" >> "$work/windows"
+            done
+            # The windows name the start of their build; the latest build is the one reported.
+            since=$(jq -s '[.[].build | numbers] | max' "$work/windows")
+            [[ "$since" =~ ^[0-9]+$ ]] || continue
+            : > "$work/workers"
+            for log in "$dir/$compiler"-*.log; do
+                [[ -f "$log" ]] || continue
+                jq -nRc --argjson since "$since" "$WORKER_JQ" "$log" >> "$work/workers"
+            done
+            jq -nc --arg build "$build" --arg compiler "$compiler" --argjson since "$since" \
+                --slurpfile daemons "$work/workers" --slurpfile windows "$work/windows" "$COMPILE_JQ"
+        done
+    done < "$work/compilers" >> "$work/records"
     jq -s --arg job "$job" '{format: 1, job: $job, tasks: .}' "$work/records" > "$out"
 }
 
@@ -357,7 +464,7 @@ render() {
     jq -nr --slurpfile cur "$work/cur.json" --slurpfile base "$work/base.json" \
         --argjson o "$(jq -c --argjson near "$NEAR_LIMIT_PERCENT" --argjson pct "$NOTABLE_PERCENT" \
             --argjson kib "$NOTABLE_KIB" --argjson dropped "$dropped" \
-            '{heading: "###", title: "Test memory"} + . + {near: $near, notablePercent: $pct, notableKib: $kib, dropped: (if $dropped > 0 then $dropped else 0 end)}
+            '{heading: "###", title: "Test and compiler memory"} + . + {near: $near, notablePercent: $pct, notableKib: $kib, dropped: (if $dropped > 0 then $dropped else 0 end)}
              | .baselineMissing = (.baselineMissing == "true")' <<< "$opts")" \
         '$cur[0] as $cur | $base[0] as $base | '"$RENDER_JQ"
 }

@@ -203,9 +203,9 @@ comment_on() {
     for level in full omit 50 20 5; do
         {
             echo "$MARKER"
-            echo "## 🧠 Test memory"
+            echo "## 🧠 Test and compiler memory"
             echo
-            echo "The heap of the test JVMs of commit \`${HEAD_SHA:0:10}\`, for each workflow compared with its latest run on \`$base\` that has a memory report. This comment is updated as the workflows finish."
+            echo "The heap of the test JVMs and the compiler daemons of commit \`${HEAD_SHA:0:10}\`, for each workflow compared with its latest run on \`$base\` that has a memory report. This comment is updated as the workflows finish."
             for i in "${sections[@]}"; do
                 local section_args=()
                 while IFS= read -r -d '' value; do section_args+=("$value"); done < "$dir/args-$i"
