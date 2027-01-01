@@ -62,6 +62,7 @@ import org.springframework.jdbc.support.SQLExceptionTranslator;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.util.Assert;
 
+import org.grails.orm.hibernate.cfg.BackgroundSessionFactory;
 import org.grails.orm.hibernate.support.hibernate7.DefaultTransactionResources;
 import org.grails.orm.hibernate.support.hibernate7.SessionFactoryUtils;
 import org.grails.orm.hibernate.support.hibernate7.SessionHolder;
@@ -156,10 +157,16 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
         Assert.notNull(sessionFactory, "Property 'sessionFactory' is required");
         this.sessionFactory = sessionFactory;
 
-        ConnectionProvider connectionProvider = ((SessionFactoryImplementor) sessionFactory)
-                .getServiceRegistry()
-                .getService(ConnectionProvider.class);
-        this.dataSource = connectionProvider != null ? connectionProvider.unwrap(DataSource.class) : null;
+        BackgroundSessionFactory background = BackgroundSessionFactory.of(sessionFactory);
+        if (background != null && background.getDataSource() != null) {
+            // the data source its connection provider will hand out, without waiting for the session factory
+            this.dataSource = background.getDataSource();
+        } else {
+            ConnectionProvider connectionProvider = ((SessionFactoryImplementor) sessionFactory)
+                    .getServiceRegistry()
+                    .getService(ConnectionProvider.class);
+            this.dataSource = connectionProvider != null ? connectionProvider.unwrap(DataSource.class) : null;
+        }
         if (this.dataSource != null) {
             if (this.dataSource instanceof TransactionAwareDataSourceProxy) {
                 DataSource target = ((TransactionAwareDataSourceProxy) this.dataSource).getTargetDataSource();

@@ -86,6 +86,15 @@ class HibernateConnectionSourceSettings extends ConnectionSourceSettings {
         boolean readOnly = false
 
         /**
+         * Whether the session factory is built in the background: the mapping metadata on the thread that creates
+         * the datastore, and the session factory from it, including the schema management of
+         * {@code hibernate.hbm2ddl.auto}, on another thread while that thread goes on.
+         *
+         * @since 10.0
+         */
+        boolean backgroundBootstrap = false
+
+        /**
          * Whether to use Hibernate's dirty checking instead of Grails'
          */
         boolean hibernateDirtyChecking = false
