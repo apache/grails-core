@@ -19,6 +19,7 @@
 package org.grails.gradle.plugin.core
 
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
 import groovy.transform.CompileStatic
@@ -28,7 +29,6 @@ import org.gradle.api.Project
 import org.gradle.api.Task
 import org.gradle.api.file.Directory
 import org.gradle.api.file.FileCollection
-import org.gradle.api.file.FileSystemLocation
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.GroovySourceDirectorySet
 import org.gradle.api.tasks.Input
@@ -103,10 +103,12 @@ class ReconcilePluginDescriptors implements Action<Task> {
     }
 
     private static FileCollection autoConfigImportsFiles(Project project, SourceSet source) {
-        project.files(source.resources.sourceDirectories.elements.map { Set<FileSystemLocation> dirs ->
-            dirs.collect { FileSystemLocation dir ->
-                new File(dir.asFile, PluginDescriptorWriter.AUTO_CONFIG_IMPORTS_PATH)
-            }
+        Provider<Directory> buildDirectory = project.layout.buildDirectory
+        project.files(project.provider {
+            Path buildPath = buildDirectory.get().asFile.toPath().toAbsolutePath().normalize()
+            source.resources.srcDirs
+                    .findAll { File dir -> !dir.toPath().toAbsolutePath().normalize().startsWith(buildPath) }
+                    .collect { File dir -> new File(dir, PluginDescriptorWriter.AUTO_CONFIG_IMPORTS_PATH) }
         })
     }
 

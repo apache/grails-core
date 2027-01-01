@@ -233,6 +233,59 @@ class ReconcilePluginDescriptorsFunctionalSpec extends GradleSpecification {
         new File(projectDir, 'build/classes/java/main/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports').isFile()
     }
 
+    void 'generated resource directories under build do not create implicit or circular compile dependencies'() {
+        given: 'a plugin project with generated build resources (both unlinked and post-compile) and a custom hand-authored resource dir'
+        File projectDir = setupTestResourceProject('plugin-descriptor-reconcile').projectDir
+        File extraImports = new File(projectDir,
+                'src/extra-resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports')
+        extraImports.parentFile.mkdirs()
+        extraImports.text = 'example.CustomAutoConfiguration\n'
+        File transform = new File(projectDir, 'registrar/src/main/groovy/registrar/DescribePlugins.groovy')
+        transform.text = transform.text.replace('"schemaVersion": 1', '"autoConfigurations": ["example.GeneratedAutoConfiguration"], "schemaVersion": 1')
+        new File(projectDir, 'build.gradle') << '''
+            def generatedDir = layout.buildDirectory.dir('version-info')
+            def writeGenerated = tasks.register('writeGeneratedInfo') {
+                outputs.dir(generatedDir)
+                doLast {
+                    File dir = generatedDir.get().asFile
+                    dir.mkdirs()
+                    new File(dir, 'info.properties').text = 'version=1.0\\n'
+                }
+            }
+            def postCompileGenerated = tasks.register('writePostCompileInfo') {
+                dependsOn('compileGroovy')
+                def outDir = layout.buildDirectory.dir('post-compile-info')
+                outputs.dir(outDir)
+                doLast {
+                    File dir = outDir.get().asFile
+                    dir.mkdirs()
+                    new File(dir, 'post.properties').text = 'post=true\\n'
+                }
+            }
+            sourceSets.main.resources.srcDir('src/extra-resources')
+            sourceSets.main.resources.srcDir(generatedDir)
+            sourceSets.main.resources.srcDir(postCompileGenerated)
+            tasks.named('processResources') { dependsOn(writeGenerated) }
+        '''
+
+        when: 'building the plugin jar (running compileGroovy, both generated resource tasks, and jar)'
+        BuildResult first = executeTask('jar', ['-PpluginProject'])
+
+        then: 'compilation succeeds without implicit or circular dependencies, and the custom hand-authored imports file is honored'
+        first.task(':compileGroovy').outcome == TaskOutcome.SUCCESS
+        first.task(':writeGeneratedInfo').outcome == TaskOutcome.SUCCESS
+        first.task(':writePostCompileInfo').outcome == TaskOutcome.SUCCESS
+        first.task(':jar').outcome == TaskOutcome.SUCCESS
+        !new File(projectDir, 'build/classes/groovy/main/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports').exists()
+
+        when: 'running jar again to verify configuration cache reuse'
+        BuildResult second = executeTask('jar', ['-PpluginProject'])
+
+        then:
+        second.output.contains('Reusing configuration cache.')
+        second.task(':jar').outcome == TaskOutcome.UP_TO_DATE
+    }
+
     private static PluginDefinition descriptor(File projectDir) {
         new File(projectDir, "$GENERATED/plugins/probe/plugin.json").withReader('UTF-8') { Reader reader ->
             PluginDefinition.read('probe', reader)
