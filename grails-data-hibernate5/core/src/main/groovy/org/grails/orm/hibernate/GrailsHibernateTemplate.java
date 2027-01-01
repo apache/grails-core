@@ -68,6 +68,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.Assert;
 
+import org.grails.orm.hibernate.cfg.BackgroundSessionFactory;
 import org.grails.orm.hibernate.support.hibernate5.SessionFactoryUtils;
 import org.grails.orm.hibernate.support.hibernate5.SessionHolder;
 
@@ -98,10 +99,19 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
         Assert.notNull(sessionFactory, "Property 'sessionFactory' is required");
         this.sessionFactory = sessionFactory;
 
-        ConnectionProvider connectionProvider = ((SessionFactoryImplementor) sessionFactory).getServiceRegistry().getService(ConnectionProvider.class);
-        // unwrapped rather than cast, as a provider that decorates another, such as that of query-tail capture, hands out its data source
-        if (connectionProvider != null && connectionProvider.isUnwrappableAs(DataSource.class)) {
-            this.dataSource = connectionProvider.unwrap(DataSource.class);
+        // the data source a session factory being built in the background is configured with is the one its connection
+        // provider will hand out, and asking for it does not wait for the session factory
+        BackgroundSessionFactory background = BackgroundSessionFactory.of(sessionFactory);
+        DataSource configuredDataSource = background != null ? background.getDataSource() : null;
+        if (configuredDataSource == null) {
+            ConnectionProvider connectionProvider = ((SessionFactoryImplementor) sessionFactory).getServiceRegistry().getService(ConnectionProvider.class);
+            // unwrapped rather than cast, as a provider that decorates another, such as that of query-tail capture, hands out its data source
+            if (connectionProvider != null && connectionProvider.isUnwrappableAs(DataSource.class)) {
+                configuredDataSource = connectionProvider.unwrap(DataSource.class);
+            }
+        }
+        if (configuredDataSource != null) {
+            this.dataSource = configuredDataSource;
             if (dataSource instanceof TransactionAwareDataSourceProxy) {
                 this.dataSource = ((TransactionAwareDataSourceProxy) dataSource).getTargetDataSource();
             }

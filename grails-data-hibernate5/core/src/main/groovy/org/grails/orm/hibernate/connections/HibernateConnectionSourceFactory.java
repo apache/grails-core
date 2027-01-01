@@ -22,6 +22,7 @@ package org.grails.orm.hibernate.connections;
 import java.io.File;
 import java.io.IOException;
 import java.util.Properties;
+import java.util.concurrent.Executor;
 
 import javax.sql.DataSource;
 
@@ -39,6 +40,7 @@ import org.springframework.context.ApplicationContextAware;
 import org.springframework.context.MessageSource;
 import org.springframework.context.MessageSourceAware;
 import org.springframework.context.support.StaticMessageSource;
+import org.springframework.core.env.PropertyResolver;
 import org.springframework.core.io.Resource;
 
 import org.apache.grails.data.hibernate5.core.querytail.QueryTailSessionFactoryObserver;
@@ -50,6 +52,7 @@ import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.reflect.ClassUtils;
 import org.grails.datastore.mapping.validation.ValidatorRegistry;
 import org.grails.orm.hibernate.HibernateEventListeners;
+import org.grails.orm.hibernate.cfg.BackgroundSessionFactory;
 import org.grails.orm.hibernate.cfg.GrailsDomainBinder;
 import org.grails.orm.hibernate.cfg.HibernateMappingContext;
 import org.grails.orm.hibernate.cfg.HibernateMappingContextConfiguration;
@@ -76,6 +79,8 @@ public class HibernateConnectionSourceFactory extends AbstractHibernateConnectio
     protected Interceptor interceptor;
     protected MetadataContributor metadataContributor;
     protected MessageSource messageSource = new StaticMessageSource();
+
+    private static final String BOOTSTRAP_EXECUTOR_BEAN_NAME = "bootstrapExecutor";
 
     public HibernateConnectionSourceFactory(Class... classes) {
         this.persistentClasses = classes;
@@ -269,7 +274,39 @@ public class HibernateConnectionSourceFactory extends AbstractHibernateConnectio
         Properties hibernateProperties = settings.toProperties();
         configuration.addProperties(hibernateProperties);
         QueryTailSessionFactoryObserver.install(settings.getQueryTail(), configuration);
+        if (hibernateSettings.isBackgroundBootstrap()) {
+            configuration.setBootstrapExecutor(resolveBootstrapExecutor(name));
+        }
         return configuration;
+    }
+
+    /**
+     * The executor that builds a session factory in the background: the {@code bootstrapExecutor} bean of the
+     * application context, the executor Spring creates its own background beans with, when the context has one,
+     * and otherwise a daemon thread of its own for each session factory, which ends with the build.
+     */
+    private Executor resolveBootstrapExecutor(String name) {
+        if (applicationContext != null &&
+                applicationContext.containsBean(BOOTSTRAP_EXECUTOR_BEAN_NAME) &&
+                applicationContext.isTypeMatch(BOOTSTRAP_EXECUTOR_BEAN_NAME, Executor.class)) {
+            return applicationContext.getBean(BOOTSTRAP_EXECUTOR_BEAN_NAME, Executor.class);
+        }
+        return build -> {
+            Thread thread = new Thread(build, "hibernate-bootstrap-" + name);
+            thread.setDaemon(true);
+            thread.start();
+        };
+    }
+
+    /**
+     * A connection source added to a running datastore is returned with its session factory built, also when
+     * session factories are built in the background, so that a failure is thrown to the caller that added it.
+     */
+    @Override
+    public ConnectionSource<SessionFactory, HibernateConnectionSourceSettings> createRuntime(String name, PropertyResolver configuration, HibernateConnectionSourceSettings fallbackSettings) {
+        ConnectionSource<SessionFactory, HibernateConnectionSourceSettings> connectionSource = super.createRuntime(name, configuration, fallbackSettings);
+        BackgroundSessionFactory.await(connectionSource.getSource());
+        return connectionSource;
     }
 
     @Override

@@ -47,6 +47,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.springframework.beans.BeansException;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -91,6 +92,7 @@ import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.multitenancy.AllTenantsResolver;
 import org.grails.datastore.mapping.multitenancy.MultiTenancySettings;
 import org.grails.datastore.mapping.validation.ValidatorRegistry;
+import org.grails.orm.hibernate.cfg.BackgroundSessionFactory;
 import org.grails.orm.hibernate.cfg.GrailsDomainBinder;
 import org.grails.orm.hibernate.cfg.HibernateMappingContext;
 import org.grails.orm.hibernate.cfg.Settings;
@@ -108,7 +110,7 @@ import org.grails.orm.hibernate.support.ClosureEventTriggeringInterceptor;
  * @author Graeme Rocher
  * @since 2.0
  */
-public class HibernateDatastore extends AbstractHibernateDatastore implements MessageSourceAware {
+public class HibernateDatastore extends AbstractHibernateDatastore implements MessageSourceAware, SmartInitializingSingleton {
     private static final Logger LOG = LoggerFactory.getLogger(HibernateDatastore.class);
 
     protected final GrailsHibernateTransactionManager transactionManager;
@@ -645,6 +647,21 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
         return metadata;
     }
 
+    /**
+     * Waits for the session factories of this datastore that are built in the background, so that an application
+     * context does not start with a session factory that failed to build, and has its schema managed before the
+     * context is refreshed. Without {@code hibernate.backgroundBootstrap} there is nothing to wait for.
+     *
+     * @throws RuntimeException what the build of a session factory threw
+     * @since 10.0
+     */
+    @Override
+    public void afterSingletonsInstantiated() {
+        for (ConnectionSource<SessionFactory, HibernateConnectionSourceSettings> connectionSource : connectionSources.getAllConnectionSources()) {
+            BackgroundSessionFactory.await(connectionSource.getSource());
+        }
+    }
+
     protected void registerAllEntitiesWithEnhancer() {
         for (PersistentEntity persistentEntity : mappingContext.getPersistentEntities()) {
             gormEnhancer.registerEntity(persistentEntity);
@@ -664,6 +681,9 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
             throw new ConfigurationException("Couldn't clone default Hibernate settings! " + e.getMessage(), e);
         }
         tenantSettings.getHibernate().put(Environment.DEFAULT_SCHEMA, schemaName);
+        // the schemas of the tenants are created and managed on the database of the default session factory, so one
+        // after the other and after it, also when session factories are built in the background
+        BackgroundSessionFactory.await(defaultConnectionSource.getSource());
 
         String dbCreate = tenantSettings.getDataSource().getDbCreate();
 
@@ -715,6 +735,7 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
         ConnectionSource<SessionFactory, HibernateConnectionSourceSettings> connectionSource;
         try {
             connectionSource = factory.create(schemaName, dataSourceConnectionSource, tenantSettings);
+            BackgroundSessionFactory.await(connectionSource.getSource());
         }
         catch (org.hibernate.MappingException e) {
             if (e.getMessage() == null || !e.getMessage().contains("unmapped class")) {
@@ -738,6 +759,11 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
     }
 
     private Metadata getMetadataInternal() {
+        BackgroundSessionFactory background = BackgroundSessionFactory.of(sessionFactory);
+        if (background != null) {
+            // the metadata a session factory still being built is built from, which is what its integrator is given
+            return background.getMetadata();
+        }
         Metadata metadata = null;
         ServiceRegistry bootstrapServiceRegistry = ((SessionFactoryImplementor) sessionFactory).getServiceRegistry().getParentServiceRegistry();
         Iterable<Integrator> integrators = bootstrapServiceRegistry.getService(IntegratorService.class).getIntegrators();

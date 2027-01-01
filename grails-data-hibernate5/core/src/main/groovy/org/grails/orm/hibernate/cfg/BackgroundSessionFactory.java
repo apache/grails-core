@@ -1,0 +1,301 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package org.grails.orm.hibernate.cfg;
+
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.RejectedExecutionException;
+
+import javax.sql.DataSource;
+
+import org.hibernate.HibernateException;
+import org.hibernate.SessionFactory;
+import org.hibernate.boot.Metadata;
+import org.hibernate.boot.SessionFactoryBuilder;
+import org.hibernate.boot.spi.AbstractDelegatingSessionFactoryBuilder;
+import org.hibernate.boot.spi.SessionFactoryBuilderFactory;
+import org.hibernate.boot.spi.SessionFactoryBuilderImplementor;
+import org.hibernate.boot.spi.SessionFactoryOptions;
+import org.hibernate.engine.spi.SessionFactoryImplementor;
+
+import org.springframework.core.InfrastructureProxy;
+
+/**
+ * The state of a Hibernate {@link SessionFactory} that is built on another thread, behind the
+ * {@code SessionFactory} a {@link HibernateMappingContextConfiguration} with a
+ * {@link HibernateMappingContextConfiguration#setBootstrapExecutor(Executor) bootstrap executor} returns.
+ *
+ * <p>The mapping metadata is built on the thread that asks for the session factory, so everything GORM binds
+ * from the mapping context is bound before that thread goes on. Only the step Hibernate takes from the complete
+ * metadata, the construction of the session factory itself with its persisters and the schema management of
+ * {@code hibernate.hbm2ddl.auto}, runs on the executor. The session factory returned is a proxy: the first call
+ * of one of its methods waits for the build, and throws what the build threw.</p>
+ *
+ * @since 10.0
+ */
+public final class BackgroundSessionFactory implements InvocationHandler {
+
+    private final String dataSourceName;
+    private final Metadata metadata;
+    private final DataSource dataSource;
+    private final SessionFactoryOptions options;
+    private final FutureTask<SessionFactory> build;
+
+    private BackgroundSessionFactory(
+            String dataSourceName,
+            Metadata metadata,
+            DataSource dataSource,
+            SessionFactoryOptions options,
+            FutureTask<SessionFactory> build) {
+        this.dataSourceName = dataSourceName;
+        this.metadata = metadata;
+        this.dataSource = dataSource;
+        this.options = options;
+        this.build = build;
+    }
+
+    /**
+     * @param sessionFactory a session factory
+     * @return the state of its build when it is one built on another thread, otherwise {@code null}
+     */
+    public static BackgroundSessionFactory of(SessionFactory sessionFactory) {
+        if (sessionFactory != null &&
+                Proxy.isProxyClass(sessionFactory.getClass()) &&
+                Proxy.getInvocationHandler(sessionFactory) instanceof BackgroundSessionFactory background) {
+            return background;
+        }
+        return null;
+    }
+
+    /**
+     * Waits until the given session factory is built, when it is one built on another thread.
+     *
+     * @param sessionFactory a session factory
+     * @throws RuntimeException what the build threw, when it failed
+     */
+    public static void await(SessionFactory sessionFactory) {
+        BackgroundSessionFactory background = of(sessionFactory);
+        if (background != null) {
+            background.await();
+        }
+    }
+
+    /**
+     * Wraps the session factory builder Hibernate would build with in one that builds on the executor.
+     *
+     * @param discovered the builder factories Hibernate would have asked, at most one of which may return a builder
+     * @param executor runs the build
+     * @param classLoader the context class loader of the build
+     * @param dataSourceName the name of the data source of the session factory
+     * @param dataSource the data source of the session factory, if known
+     * @return the only builder factory to hand to Hibernate
+     */
+    static SessionFactoryBuilderFactory builderFactory(
+            Collection<SessionFactoryBuilderFactory> discovered,
+            Executor executor,
+            ClassLoader classLoader,
+            String dataSourceName,
+            DataSource dataSource) {
+        return (metadata, defaultBuilder) -> {
+            SessionFactoryBuilder builder = null;
+            List<String> active = new ArrayList<>();
+            for (SessionFactoryBuilderFactory factory : discovered) {
+                SessionFactoryBuilder returned = factory.getSessionFactoryBuilder(metadata, defaultBuilder);
+                if (returned != null) {
+                    active.add(factory.getClass().getName());
+                    builder = returned;
+                }
+            }
+            if (active.size() > 1) {
+                throw new HibernateException(
+                        "Multiple active SessionFactoryBuilderFactory definitions were discovered: " +
+                                String.join(", ", active));
+            }
+            return new BackgroundBuilder(
+                    builder != null ? builder : defaultBuilder,
+                    defaultBuilder,
+                    metadata,
+                    executor,
+                    classLoader,
+                    dataSourceName,
+                    dataSource);
+        };
+    }
+
+    /**
+     * @return the mapping metadata the session factory is built from
+     */
+    public Metadata getMetadata() {
+        return metadata;
+    }
+
+    /**
+     * @return the data source the session factory is configured with, or {@code null} if it is configured with none
+     */
+    public DataSource getDataSource() {
+        return dataSource;
+    }
+
+    /**
+     * @return whether the build has ended, with a session factory or with a failure
+     */
+    public boolean isDone() {
+        return build.isDone();
+    }
+
+    /**
+     * Waits until the session factory is built.
+     *
+     * @return the session factory
+     * @throws RuntimeException what the build threw, when it failed
+     */
+    public SessionFactory await() {
+        try {
+            return build.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(
+                    "Interrupted while the Hibernate SessionFactory of data source [" + dataSourceName +
+                            "] was being built",
+                    e);
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof RuntimeException runtimeException) {
+                throw runtimeException;
+            }
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            throw new IllegalStateException(
+                    "Failed to build the Hibernate SessionFactory of data source [" + dataSourceName + "]", cause);
+        }
+    }
+
+    @Override
+    public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+        if (method.getParameterCount() == 0) {
+            switch (method.getName()) {
+                case "hashCode":
+                    return System.identityHashCode(proxy);
+                case "getWrappedObject":
+                    // the key Spring binds the session of this session factory to a thread under
+                    return await();
+                case "getSessionFactoryOptions":
+                    // the options the session factory is built with, which the transaction manager reads
+                    return options;
+                case "toString":
+                    if (!build.isDone()) {
+                        return "SessionFactory of data source [" + dataSourceName + "], being built";
+                    }
+                    break;
+                case "close":
+                    if (failed()) {
+                        // nothing was built, and the failure has been or will be thrown by the call that needed it
+                        return null;
+                    }
+                    break;
+                default:
+                    break;
+            }
+        } else if (method.getParameterCount() == 1 && "equals".equals(method.getName())) {
+            return proxy == args[0];
+        }
+        try {
+            return method.invoke(await(), args);
+        } catch (InvocationTargetException e) {
+            throw e.getTargetException();
+        }
+    }
+
+    private boolean failed() {
+        try {
+            build.get();
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return true;
+        } catch (ExecutionException e) {
+            return true;
+        }
+    }
+
+    private static final class BackgroundBuilder extends AbstractDelegatingSessionFactoryBuilder<BackgroundBuilder> {
+
+        private final SessionFactoryBuilderImplementor defaultBuilder;
+        private final Metadata metadata;
+        private final Executor executor;
+        private final ClassLoader classLoader;
+        private final String dataSourceName;
+        private final DataSource dataSource;
+
+        BackgroundBuilder(
+                SessionFactoryBuilder delegate,
+                SessionFactoryBuilderImplementor defaultBuilder,
+                Metadata metadata,
+                Executor executor,
+                ClassLoader classLoader,
+                String dataSourceName,
+                DataSource dataSource) {
+            super(delegate);
+            this.defaultBuilder = defaultBuilder;
+            this.metadata = metadata;
+            this.executor = executor;
+            this.classLoader = classLoader;
+            this.dataSourceName = dataSourceName;
+            this.dataSource = dataSource;
+        }
+
+        @Override
+        protected BackgroundBuilder getThis() {
+            return this;
+        }
+
+        @Override
+        public SessionFactory build() {
+            SessionFactoryOptions options = defaultBuilder.buildSessionFactoryOptions();
+            FutureTask<SessionFactory> build = new FutureTask<>(() -> {
+                Thread thread = Thread.currentThread();
+                ClassLoader previous = thread.getContextClassLoader();
+                thread.setContextClassLoader(classLoader);
+                try {
+                    return delegate().build();
+                } finally {
+                    thread.setContextClassLoader(previous);
+                }
+            });
+            try {
+                executor.execute(build);
+            } catch (RejectedExecutionException e) {
+                build.run();
+            }
+            return (SessionFactory) Proxy.newProxyInstance(
+                    BackgroundSessionFactory.class.getClassLoader(),
+                    new Class<?>[] {SessionFactoryImplementor.class, InfrastructureProxy.class},
+                    new BackgroundSessionFactory(dataSourceName, metadata, dataSource, options, build));
+        }
+    }
+}

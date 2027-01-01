@@ -1,0 +1,387 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package org.grails.orm.hibernate.connections
+
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import java.util.function.Supplier
+
+import org.hibernate.SessionFactory
+import org.hibernate.SessionFactoryObserver
+import org.hibernate.dialect.H2Dialect
+import org.hibernate.tool.schema.spi.SchemaManagementException
+import spock.lang.AutoCleanup
+import spock.lang.Specification
+import spock.util.environment.RestoreSystemProperties
+
+import org.springframework.context.support.GenericApplicationContext
+
+import grails.gorm.MultiTenant
+import grails.gorm.annotation.Entity
+import grails.gorm.multitenancy.Tenants
+import org.grails.datastore.gorm.GormEntity
+import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher
+import org.grails.datastore.mapping.core.DatastoreUtils
+import org.grails.datastore.mapping.multitenancy.AllTenantsResolver
+import org.grails.datastore.mapping.multitenancy.MultiTenancySettings
+import org.grails.datastore.mapping.multitenancy.resolvers.SystemPropertyTenantResolver
+import org.grails.orm.hibernate.HibernateDatastore
+import org.grails.orm.hibernate.cfg.HibernateMappingContextConfiguration
+
+/**
+ * The {@code hibernate.backgroundBootstrap} setting: the session factory is built on another thread while the
+ * thread that creates the datastore goes on, and a failure of the build is thrown to whoever waits for it.
+ */
+@RestoreSystemProperties
+class BackgroundBootstrapSpec extends Specification {
+
+    @AutoCleanup
+    HibernateDatastore datastore
+
+    @AutoCleanup
+    GenericApplicationContext applicationContext
+
+    void setup() {
+        BuildThreads.names.clear()
+        BuildThreads.hold = null
+    }
+
+    void cleanup() {
+        BuildThreads.hold?.countDown()
+    }
+
+    void 'without the setting the session factory is built on the thread that creates the datastore'() {
+        when:
+        datastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver(config('plain')), BackgroundBook)
+
+        then:
+        BuildThreads.names == [Thread.currentThread().name]
+    }
+
+    void 'with the setting the session factory is built on a thread of its own and the datastore is usable'() {
+        when:
+        datastore = new HibernateDatastore(
+                DatastoreUtils.createPropertyResolver(config('background') + ['hibernate.backgroundBootstrap': true]),
+                BackgroundBook)
+        Long count = BackgroundBook.withTransaction {
+            new BackgroundBook(title: 'The Stand').save(flush: true)
+            BackgroundBook.count()
+        }
+
+        then: 'the session factory was built on a thread named after its data source'
+        BuildThreads.names == ['hibernate-bootstrap-default']
+
+        and: 'the datastore works as one whose session factory was built before it'
+        count == 1
+        datastore.metadata.getEntityBinding(BackgroundBook.name) != null
+        !datastore.sessionFactory.closed
+        BackgroundBook.withNewSession { BackgroundBook.findByTitle('The Stand') } != null
+    }
+
+    void 'the datastore is created while its session factory is still being built'() {
+        given: 'a session factory whose build does not end until the latch is released'
+        BuildThreads.hold = new CountDownLatch(1)
+
+        when:
+        datastore = new HibernateDatastore(
+                DatastoreUtils.createPropertyResolver(config('held') + ['hibernate.backgroundBootstrap': true]),
+                BackgroundBook)
+
+        then: 'the constructor returned with the mapping metadata, the transaction manager and the GORM API in place'
+        BuildThreads.names.empty
+        datastore.metadata.getEntityBinding(BackgroundBook.name) != null
+        datastore.transactionManager != null
+        datastore.mappingContext.getPersistentEntity(BackgroundBook.name) != null
+        datastore.sessionFactory.toString().contains('being built')
+
+        when: 'the build ends'
+        BuildThreads.hold.countDown()
+        Long count = BackgroundBook.withTransaction { BackgroundBook.count() }
+
+        then: 'the first use of the session factory waited for it'
+        count == 0
+        BuildThreads.names == ['hibernate-bootstrap-default']
+    }
+
+    void 'a failure of the build is thrown to the first use of the session factory and to the wait for it'() {
+        given: 'a schema that does not match the mapping, which Hibernate finds as it builds the session factory'
+        Map settings = config('failing') + [
+                'hibernate.backgroundBootstrap': true,
+                'dataSource.dbCreate'          : 'validate',
+                'hibernate.hbm2ddl.auto'       : 'validate',
+        ]
+
+        when:
+        datastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver(settings), BackgroundBook)
+
+        then: 'the datastore is created, since the build runs in the background'
+        datastore != null
+
+        when:
+        datastore.afterSingletonsInstantiated()
+
+        then: 'the wait throws what Hibernate threw'
+        SchemaManagementException waited = thrown()
+        waited.message.contains('missing table')
+
+        when:
+        datastore.sessionFactory.openSession()
+
+        then: 'and so does each use of the session factory'
+        SchemaManagementException used = thrown()
+        used.is(waited)
+
+        when: 'the datastore is closed'
+        datastore.close()
+        datastore = null
+
+        then: 'there is no session factory to close, and nothing is thrown'
+        noExceptionThrown()
+    }
+
+    void 'an application context does not start when the build of a session factory fails'() {
+        given:
+        Map settings = config('context') + [
+                'hibernate.backgroundBootstrap': true,
+                'dataSource.dbCreate'          : 'validate',
+                'hibernate.hbm2ddl.auto'       : 'validate',
+        ]
+        applicationContext = new GenericApplicationContext()
+        applicationContext.registerBean('hibernateDatastore', HibernateDatastore, {
+            new HibernateDatastore(DatastoreUtils.createPropertyResolver(settings), BackgroundBook)
+        } as Supplier<HibernateDatastore>)
+
+        when:
+        applicationContext.refresh()
+
+        then: 'the refresh fails with what Hibernate threw'
+        SchemaManagementException e = thrown()
+        e.message.contains('missing table')
+        !applicationContext.active
+    }
+
+    void 'the bootstrapExecutor bean of the application context runs the build'() {
+        given:
+        List<Runnable> submitted = new CopyOnWriteArrayList<>()
+        Executor bootstrapExecutor = { Runnable build ->
+            submitted << build
+            new Thread(build, 'context-bootstrap-executor').start()
+        } as Executor
+        applicationContext = new GenericApplicationContext()
+        applicationContext.registerBean('bootstrapExecutor', Executor, { bootstrapExecutor } as Supplier<Executor>)
+        applicationContext.registerBean('hibernateConnectionSourceFactory', HibernateConnectionSourceFactory, {
+            new HibernateConnectionSourceFactory(BackgroundBook)
+        } as Supplier<HibernateConnectionSourceFactory>)
+        applicationContext.registerBean('hibernateDatastore', HibernateDatastore, {
+            new HibernateDatastore(
+                    DatastoreUtils.createPropertyResolver(config('executor') + ['hibernate.backgroundBootstrap': true]),
+                    applicationContext.getBean(HibernateConnectionSourceFactory),
+                    new ConfigurableApplicationContextEventPublisher(applicationContext))
+        } as Supplier<HibernateDatastore>)
+
+        when:
+        applicationContext.refresh()
+
+        then: 'the context started with the session factory built on the thread of that executor'
+        submitted.size() == 1
+        BuildThreads.names == ['context-bootstrap-executor']
+        BackgroundBook.withTransaction { BackgroundBook.count() } == 0
+    }
+
+    void 'each data source has its session factory built on a thread of its own'() {
+        given:
+        Map settings = config('multiple') + [
+                'hibernate.backgroundBootstrap': true,
+                'dataSources.archive.url'      : "jdbc:h2:mem:backgroundBootstrapArchive;LOCK_TIMEOUT=10000",
+        ]
+
+        when:
+        datastore = new HibernateDatastore(
+                DatastoreUtils.createPropertyResolver(settings), BackgroundBook, BackgroundArchivedBook)
+        Long books = BackgroundBook.withTransaction {
+            new BackgroundBook(title: 'It').save(flush: true)
+            BackgroundBook.count()
+        }
+        Long archived = BackgroundArchivedBook.withTransaction {
+            new BackgroundArchivedBook(title: 'Carrie').save(flush: true)
+            BackgroundArchivedBook.count()
+        }
+
+        then:
+        BuildThreads.names as Set == ['hibernate-bootstrap-default', 'hibernate-bootstrap-archive'] as Set
+        books == 1
+        archived == 1
+        BackgroundArchivedBook.withNewSession { session ->
+            session.doReturningWork { it.metaData.URL }
+        } == 'jdbc:h2:mem:backgroundBootstrapArchive'
+    }
+
+    void 'multi-tenancy in #mode mode works with session factories built in the background'() {
+        given:
+        BackgroundTenantResolver.tenantIds = tenants
+        Map settings = config("tenancy${mode}") + [
+                'hibernate.backgroundBootstrap'               : true,
+                'grails.gorm.multiTenancy.mode'               : mode,
+                'grails.gorm.multiTenancy.tenantResolverClass': BackgroundTenantResolver,
+        ] + extra
+
+        when:
+        datastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver(settings), entity)
+        datastore.afterSingletonsInstantiated()
+        Tenants.withId('one') {
+            entity.withTransaction { entity.newInstance(title: 'Misery').save(flush: true) }
+        }
+
+        then: 'each tenant sees its own rows'
+        Tenants.withId('one') { entity.withTransaction { entity.count() } } == 1
+        Tenants.withId('two') { entity.withTransaction { entity.count() } } == 0
+
+        and: 'every session factory was built on a thread of its own'
+        BuildThreads.names.size() == sessionFactories
+        BuildThreads.names.every { it.startsWith('hibernate-bootstrap-') }
+
+        where:
+        mode                                                | entity                    | tenants        | sessionFactories | extra
+        MultiTenancySettings.MultiTenancyMode.DISCRIMINATOR | BackgroundPartitionedBook | []             | 1                | [:]
+        MultiTenancySettings.MultiTenancyMode.SCHEMA        | BackgroundTenantBook      | ['one', 'two'] | 3                | [:]
+        MultiTenancySettings.MultiTenancyMode.DATABASE      | BackgroundTenantBook      | []             | 3                | [
+                'dataSources.one.url': 'jdbc:h2:mem:backgroundBootstrapOne;LOCK_TIMEOUT=10000',
+                'dataSources.two.url': 'jdbc:h2:mem:backgroundBootstrapTwo;LOCK_TIMEOUT=10000',
+        ]
+    }
+
+    void 'a tenant schema added to a running datastore is built before the method returns'() {
+        given:
+        BackgroundTenantResolver.tenantIds = ['one']
+        Map settings = config('addTenant') + [
+                'hibernate.backgroundBootstrap'               : true,
+                'grails.gorm.multiTenancy.mode'               : MultiTenancySettings.MultiTenancyMode.SCHEMA,
+                'grails.gorm.multiTenancy.tenantResolverClass': BackgroundTenantResolver,
+        ]
+        datastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver(settings), BackgroundTenantBook)
+        datastore.afterSingletonsInstantiated()
+        BuildThreads.names.clear()
+
+        when:
+        datastore.addTenantForSchema('three')
+
+        then:
+        BuildThreads.names == ['hibernate-bootstrap-three']
+        Tenants.withId('three') { BackgroundTenantBook.withTransaction { BackgroundTenantBook.count() } } == 0
+    }
+
+    void 'the setting is a setting of the Hibernate connection source and is off by default'() {
+        when:
+        HibernateConnectionSourceSettings settings = new HibernateConnectionSourceSettingsBuilder(
+                DatastoreUtils.createPropertyResolver(['hibernate.backgroundBootstrap': 'true'])).build()
+
+        then:
+        settings.hibernate.backgroundBootstrap
+
+        and: 'it is off unless set'
+        !new HibernateConnectionSourceSettings().hibernate.backgroundBootstrap
+    }
+
+    private static Map config(String database) {
+        [
+                'dataSource.url'                    : "jdbc:h2:mem:backgroundBootstrap_${database};LOCK_TIMEOUT=10000".toString(),
+                'dataSource.dbCreate'               : 'create-drop',
+                'dataSource.dialect'                : H2Dialect.name,
+                'hibernate.hbm2ddl.auto'            : 'create-drop',
+                'hibernate.configClass'             : ObservedConfiguration,
+        ]
+    }
+}
+
+/**
+ * The configuration of the spec, whose session factories report the thread they are built on.
+ */
+class ObservedConfiguration extends HibernateMappingContextConfiguration {
+
+    ObservedConfiguration() {
+        sessionFactoryObserver = new BuildThreads()
+    }
+}
+
+/**
+ * Records the thread each session factory of the spec is built on, and holds the build while a latch is set.
+ */
+class BuildThreads implements SessionFactoryObserver {
+
+    static final List<String> names = new CopyOnWriteArrayList<>()
+    static volatile CountDownLatch hold
+
+    @Override
+    void sessionFactoryCreated(SessionFactory factory) {
+        CountDownLatch latch = hold
+        if (latch != null && !latch.await(60, TimeUnit.SECONDS)) {
+            throw new IllegalStateException('The build of the session factory was not released')
+        }
+        names << Thread.currentThread().name
+    }
+}
+
+class BackgroundTenantResolver extends SystemPropertyTenantResolver implements AllTenantsResolver {
+
+    static List<Serializable> tenantIds = []
+
+    @Override
+    Iterable<Serializable> resolveTenantIds() {
+        tenantIds
+    }
+}
+
+@Entity
+class BackgroundBook implements GormEntity<BackgroundBook> {
+
+    Long id
+    Long version
+    String title
+}
+
+@Entity
+class BackgroundArchivedBook implements GormEntity<BackgroundArchivedBook> {
+
+    Long id
+    Long version
+    String title
+
+    static mapping = {
+        datasource 'archive'
+    }
+}
+
+@Entity
+class BackgroundTenantBook implements GormEntity<BackgroundTenantBook>, MultiTenant<BackgroundTenantBook> {
+
+    Long id
+    Long version
+    String title
+}
+
+@Entity
+class BackgroundPartitionedBook implements GormEntity<BackgroundPartitionedBook>, MultiTenant<BackgroundPartitionedBook> {
+
+    Long id
+    Long version
+    String title
+    String tenantId
+}

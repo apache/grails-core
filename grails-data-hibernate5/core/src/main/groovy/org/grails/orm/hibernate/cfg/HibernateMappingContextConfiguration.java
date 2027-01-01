@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.Executor;
 
 import javax.sql.DataSource;
 
@@ -126,6 +127,7 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
     private MetadataContributor metadataContributor;
     private Set<Class> additionalClasses = new HashSet<>();
     private transient File queryTailFile;
+    private transient Executor bootstrapExecutor;
 
     public void setHibernateMappingContext(HibernateMappingContext hibernateMappingContext) {
         this.hibernateMappingContext = hibernateMappingContext;
@@ -293,6 +295,9 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
         ServiceRegistryClosingObserver closing = new ServiceRegistryClosingObserver();
         QueryTailSessionFactoryObserver queryTail = queryTailFile != null ?
                 new QueryTailSessionFactoryObserver(dataSourceName, queryTailFile) : null;
+        final Executor executor = bootstrapExecutor;
+        final DataSource backgroundDataSource =
+                getProperties().get(Environment.DATASOURCE) instanceof DataSource ds ? ds : null;
         ClassLoaderService classLoaderService = new ClassLoaderServiceImpl(appClassLoader) {
             @Override
             public <S> Collection<S> loadJavaServices(Class<S> serviceContract) {
@@ -311,7 +316,14 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
                     if (queryTail != null) {
                         factories.add(serviceContract.cast(queryTail.getSessionFactoryBuilderFactory()));
                     }
-                    return factories;
+                    if (executor == null) {
+                        return factories;
+                    }
+                    // Hibernate builds the metadata on this thread and the session factory from it on the executor.
+                    @SuppressWarnings("unchecked")
+                    Collection<SessionFactoryBuilderFactory> discovered = (Collection<SessionFactoryBuilderFactory>) factories;
+                    return Collections.singletonList(serviceContract.cast(BackgroundSessionFactory.builderFactory(
+                            discovered, executor, appClassLoader, dataSourceName, backgroundDataSource)));
                 }
                 else if (queryTail != null && SessionFactoryServiceContributor.class.isAssignableFrom(serviceContract)) {
                     // The capture records the connections of the session factory, whatever provider hands them out.
@@ -412,6 +424,21 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
      */
     public void setHibernateEventListeners(HibernateEventListeners listeners) {
         hibernateEventListeners = listeners;
+    }
+
+    /**
+     * Sets the executor that builds the session factories of this configuration in the background. With one,
+     * {@link #buildSessionFactory()} builds the mapping metadata on the calling thread, hands the construction of
+     * the session factory from that metadata, including the schema management of {@code hibernate.hbm2ddl.auto},
+     * to the executor, and returns a session factory whose first use waits for the build and throws what the
+     * build threw. Without one, the default, the session factory is built on the calling thread.
+     *
+     * @param bootstrapExecutor the executor, or null to build on the calling thread
+     * @since 10.0
+     * @see BackgroundSessionFactory
+     */
+    public void setBootstrapExecutor(Executor bootstrapExecutor) {
+        this.bootstrapExecutor = bootstrapExecutor;
     }
 
     public ServiceRegistry getServiceRegistry() {
