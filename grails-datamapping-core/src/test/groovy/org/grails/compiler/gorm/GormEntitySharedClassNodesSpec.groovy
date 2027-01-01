@@ -20,6 +20,9 @@ package org.grails.compiler.gorm
 
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.CodeVisitorSupport
+import org.codehaus.groovy.ast.MethodNode
+import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.CompilerConfiguration
 import org.codehaus.groovy.control.Phases
@@ -28,10 +31,14 @@ import spock.lang.Shared
 import spock.lang.Specification
 import spock.lang.Unroll
 
+import org.grails.datastore.gorm.GormEntityDirtyCheckable
+import org.grails.datastore.mapping.dirty.checking.DirtyCheckable
+
 /**
  * A compilation keeps the trees of all the classes it compiles until it ends, so what the entity transformations give each
- * entity adds up over the entities of a project. The injected id and version refer to the node the compiler has for
- * {@code Long}. A node of their own for each entity held the members of {@code Long} once more for every entity.
+ * entity adds up over the entities of a project. The injected id and version, and the dirty checking of an entity, refer to
+ * the nodes the compiler has for {@code Long} and {@code DirtyCheckable}. A node of their own for each entity held the
+ * members of these types once more for every entity.
  */
 class GormEntitySharedClassNodesSpec extends Specification {
 
@@ -55,6 +62,17 @@ class GormEntitySharedClassNodesSpec extends Specification {
                 }
             """)
         }
+        unit.addSource('Tracked.groovy', '''
+            @grails.gorm.dirty.checking.DirtyCheck
+            class Tracked {
+                String name
+                String code
+
+                String getCode() { code }
+
+                void setCode(String code) { this.code = code }
+            }
+        ''')
         unit.compile(Phases.CLASS_GENERATION)
     }
 
@@ -86,9 +104,62 @@ class GormEntitySharedClassNodesSpec extends Specification {
         !longNode.fields.any { it.name in ['id', 'version'] }
     }
 
+    @Unroll
+    void 'the setters of #entity mark a property dirty with the method of the node of DirtyCheckable'() {
+        when:
+        List<MethodNode> written = markDirtyTargets(classNode(entity), 'setCode')
+        List<MethodNode> generated = markDirtyTargets(classNode(entity), 'setName')
+
+        then: 'the setter written in the class calls the method of the one node the compiler has for DirtyCheckable'
+        written.size() == 1
+        written[0].declaringClass.is(ClassHelper.make(DirtyCheckable))
+
+        and: 'the generated setter calls the same method, or the one the trait gave the class'
+        generated.size() == 1
+        generated[0].declaringClass.is(ClassHelper.make(DirtyCheckable)) || generated[0].declaringClass.is(classNode(entity))
+
+        where:
+        entity << ENTITIES + ['Tracked']
+    }
+
+    @Unroll
+    void 'the dirty checking trait of #entity refers to no node of DirtyCheckable of its own'() {
+        when:
+        ClassNode trait = classNode(entity).interfaces.find { it.name == GormEntityDirtyCheckable.name }
+
+        then:
+        trait != null
+        sharedOrNone(trait.superClass)
+        sharedOrNone(trait.getUnresolvedSuperClass(false))
+
+        where:
+        entity << ENTITIES
+    }
+
     private ClassNode classNode(String name) {
         ClassNode classNode = unit.AST.getClass(name)
         assert classNode != null: "${name} was not compiled"
         classNode
+    }
+
+    private static boolean sharedOrNone(ClassNode superClass) {
+        superClass == null || superClass.redirect().is(ClassHelper.make(DirtyCheckable))
+    }
+
+    private static List<MethodNode> markDirtyTargets(ClassNode classNode, String setter) {
+        List<MethodNode> targets = []
+        CodeVisitorSupport visitor = new CodeVisitorSupport() {
+            @Override
+            void visitMethodCallExpression(MethodCallExpression call) {
+                if (call.methodAsString == 'markDirty' && call.methodTarget != null) {
+                    targets << call.methodTarget
+                }
+                super.visitMethodCallExpression(call)
+            }
+        }
+        for (MethodNode method in classNode.getMethods(setter)) {
+            method.code?.visit(visitor)
+        }
+        targets
     }
 }
