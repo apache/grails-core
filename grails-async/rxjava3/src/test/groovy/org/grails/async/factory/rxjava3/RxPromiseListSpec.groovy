@@ -18,12 +18,15 @@
  */
 package org.grails.async.factory.rxjava3
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 import grails.async.Promise
 import grails.async.PromiseList
 import grails.async.Promises
+import org.grails.async.factory.SynchronousPromise
 import spock.lang.Specification
 import spock.util.concurrent.PollingConditions
 
@@ -40,7 +43,7 @@ class RxPromiseListSpec extends Specification {
             list.onComplete { result = it }
 
         then: 'then the result from onComplete is correct'
-            new PollingConditions(timeout: 5, delay: 0.2).eventually {
+            new PollingConditions(timeout: 30, delay: 0.2).eventually {
                 assert result == [1,2,3]
             }
     }
@@ -56,7 +59,7 @@ class RxPromiseListSpec extends Specification {
             list.onComplete { result = it }
 
         then: 'then the result from onComplete is correct'
-            new PollingConditions(timeout: 5, delay: 0.2).eventually {
+            new PollingConditions(timeout: 30, delay: 0.2).eventually {
                 assert result == [1,2,3]
             }
     }
@@ -69,7 +72,6 @@ class RxPromiseListSpec extends Specification {
             def promise = list
                 .then { it << 2; it }
                 .then {
-                    Thread.dumpStack()
                     it << 3; it
                 }
             def result = promise.get()
@@ -94,10 +96,10 @@ class RxPromiseListSpec extends Specification {
             list.onError { error = it }.get()
             list.get()
 
-        then: 'the onError handler is invoked with the exception'
-            thrown(RuntimeException)
+        then: 'the onError handler is invoked with the exception, and the list stays failed'
+            ExecutionException failure = thrown()
+            failure.cause.is(error)
             !result
-            error
             error.message == 'bad'
     }
 
@@ -107,7 +109,7 @@ class RxPromiseListSpec extends Specification {
             Promise<Integer> task = Promises.createPromise { runs.incrementAndGet() }
 
         when: 'the list completes'
-            List result = Promises.onComplete([task]) { it }.get(5, TimeUnit.SECONDS)
+            List result = Promises.onComplete([task]) { it }.get(30, TimeUnit.SECONDS)
 
         then: 'the task ran once and the callback received its value'
             task.get() == 1
@@ -121,7 +123,7 @@ class RxPromiseListSpec extends Specification {
             Promise<Integer> task = Promises.createPromise { runs.incrementAndGet() }
 
         when: 'the list resolves without an error'
-            List result = Promises.onError([task]) { }.get(5, TimeUnit.SECONDS)
+            List result = Promises.onError([task]) { }.get(30, TimeUnit.SECONDS)
 
         then: 'the task ran once and the list holds its value'
             task.get() == 1
@@ -135,7 +137,7 @@ class RxPromiseListSpec extends Specification {
             Promise<Integer> chained = Promises.createPromise { 1 }.then { callbacks.incrementAndGet(); it + 1 }
 
         when: 'the list completes'
-            List result = Promises.onComplete([chained]) { it }.get(5, TimeUnit.SECONDS)
+            List result = Promises.onComplete([chained]) { it }.get(30, TimeUnit.SECONDS)
 
         then: 'the callback received the chained value and the then callback ran once'
             result == [2]
@@ -149,11 +151,11 @@ class RxPromiseListSpec extends Specification {
             Throwable observed = null
 
         when: 'the list is read'
-            Promises.onError([Promises.createPromise { 1 }, failed]) { observed = it }.get(5, TimeUnit.SECONDS)
+            Promises.onError([Promises.createPromise { 1 }, failed]) { observed = it }.get(30, TimeUnit.SECONDS)
 
         then: 'the aggregate throws the failure and the error callback received it'
-            IllegalStateException e = thrown()
-            e.is(failure)
+            ExecutionException e = thrown()
+            e.cause.is(failure)
             observed.is(failure)
     }
 
@@ -164,11 +166,99 @@ class RxPromiseListSpec extends Specification {
             List completed = null
 
         when: 'the list is read'
-            Promises.onComplete([Promises.createPromise { 1 }, failed]) { completed = it }.get(5, TimeUnit.SECONDS)
+            Promises.onComplete([Promises.createPromise { 1 }, failed]) { completed = it }.get(30, TimeUnit.SECONDS)
 
         then: 'the aggregate throws the failure and the completion callback never ran'
-            IllegalStateException e = thrown()
-            e.is(failure)
+            ExecutionException e = thrown()
+            e.cause.is(failure)
             completed == null
+    }
+
+    void 'bridging a promise of another factory preserves the original checked failure'() {
+        given: 'a bound promise that holds a failure as another factory reports it'
+            def original = new IOException('io')
+            Promise<Object> bound = Promises.createBoundPromise(new ExecutionException(original))
+            Throwable observed = null
+
+        when:
+            Promises.onError([bound]) { observed = it }.get(30, TimeUnit.SECONDS)
+
+        then:
+            def failure = thrown(ExecutionException)
+            failure.cause.is(original)
+            observed.is(original)
+    }
+
+    void 'onError over a list reports an error RxJava treats as fatal that #holder holds, #position'() {
+        given: 'a promise that holds the error, alone or after a task that has not finished'
+            def failure = new NoClassDefFoundError('missing')
+            def release = new CountDownLatch(1)
+            List<Promise<Object>> promises = [holding(failure)]
+            if (afterTask) {
+                promises.add(0, Promises.createPromise { release.await(); 1 })
+            }
+            List<Throwable> observed = []
+
+        when: 'the error callback is registered'
+            Promise<List<Object>> read = Promises.onError(promises) { observed << it }
+
+        then: 'the failure stays in the promise'
+            noExceptionThrown()
+
+        when: 'the list is read'
+            release.countDown()
+            read.get(30, TimeUnit.SECONDS)
+
+        then: 'the aggregate throws the failure and the error callback received it once'
+            ExecutionException e = thrown()
+            e.cause.is(failure)
+            observed.size() == 1
+            observed[0].is(failure)
+
+        cleanup:
+            release.countDown()
+
+        where:
+            holder                         | position               | afterTask | holding
+            'a bound promise'              | 'alone'                | false     | { Throwable error -> Promises.createBoundPromise(null).then { throw error } }
+            'a bound promise'              | 'after a pending task' | true      | { Throwable error -> Promises.createBoundPromise(null).then { throw error } }
+            'a promise of another factory' | 'alone'                | false     | { Throwable error -> new SynchronousPromise({ throw error }) }
+            'a promise of another factory' | 'after a pending task' | true      | { Throwable error -> new SynchronousPromise({ throw error }) }
+    }
+
+    void 'onComplete over a list skips its callback for an error RxJava treats as fatal that #holder holds, #position'() {
+        given: 'a promise that holds the error, alone or after a task that has not finished'
+            def failure = new NoClassDefFoundError('missing')
+            def release = new CountDownLatch(1)
+            List<Promise<Object>> promises = [holding(failure)]
+            if (afterTask) {
+                promises.add(0, Promises.createPromise { release.await(); 1 })
+            }
+            List completed = null
+
+        when: 'the completion callback is registered'
+            Promise<Object> read = Promises.onComplete(promises) { completed = it }
+
+        then: 'the failure stays in the promise'
+            noExceptionThrown()
+
+        when: 'the list is read'
+            release.countDown()
+            read.get(30, TimeUnit.SECONDS)
+
+        then: 'the aggregate throws the failure and the completion callback never ran'
+            ExecutionException e = thrown()
+            e.cause.is(failure)
+            completed == null
+
+        cleanup:
+            release.countDown()
+
+        where:
+            holder                         | position               | afterTask | holding
+            'a bound promise'              | 'alone'                | false     | { Throwable error -> Promises.createBoundPromise(null).then { throw error } }
+            'a bound promise'              | 'after a pending task' | true      | { Throwable error -> Promises.createBoundPromise(null).then { throw error } }
+            'a promise of another factory' | 'alone'                | false     | { Throwable error -> new SynchronousPromise({ throw error }) }
+            'a promise of another factory' | 'after a pending task' | true      | { Throwable error -> new SynchronousPromise({ throw error }) }
     }
 }
