@@ -116,6 +116,46 @@ class SelfReferencingSubquerySpec extends HibernateGormDatastoreSpec {
         'ne'       | 'updateAll' || 'I,S,T'
     }
 
+    @Unroll
+    void "#operation with an instance comparison #place is not run, and writes nothing"() {
+        given:
+        def root = new SelfReferencingNode(name: 'A').save()
+        def middle = new SelfReferencingNode(name: 'B', parent: root).save()
+        new SelfReferencingNode(name: 'C', parent: middle).save(flush: true)
+        session.clear()
+
+        and:
+        DetachedCriteria<SelfReferencingNode> named = new DetachedCriteria<>(SelfReferencingNode).build { eq('name', 'B') }
+        DetachedCriteria<SelfReferencingNode> children = new DetachedCriteria<>(SelfReferencingNode).build {
+            projections { property('name') }
+            eq('parent', named)
+        }
+        DetachedCriteria<SelfReferencingNode> criteria = new DetachedCriteria<>(SelfReferencingNode).build {
+            if (place == 'in a subquery') {
+                'in'('name', children)
+            }
+            else {
+                parent { eq('parent', named) }
+            }
+        }
+
+        when:
+        operation == 'updateAll' ? criteria.updateAll(touched: true) : criteria.deleteAll()
+
+        then:
+        thrown(RuntimeException)
+
+        when:
+        session.clear()
+
+        then:
+        SelfReferencingNode.list()*.name.sort() == ['A', 'B', 'C']
+        SelfReferencingNode.findAllByTouched(true).isEmpty()
+
+        where:
+        [operation, place] << [['updateAll', 'deleteAll'], ['in a subquery', 'in an association block']].combinations()
+    }
+
     private String outcome(DetachedCriteria<SelfReferencingNode> criteria, String operation,
             List<String> names = ['A', 'B', 'C', 'D', 'E']) {
         try {
