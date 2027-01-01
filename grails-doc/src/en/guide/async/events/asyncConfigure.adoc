@@ -17,9 +17,9 @@ specific language governing permissions and limitations
 under the License.
 ////
 
-If you include one of the aforementioned concrete `EventBus` implementations for RxJava, Reactor, Groovy actors or the deprecated GPars bus then it is a matter of configuring the appropriate implementation.
+If you include one of the aforementioned concrete `EventBus` implementations then it is a matter of configuring that implementation, which its own section describes: <<rxjava,RxJava Support>>, <<reactor,Reactor Support>> or <<groovyConcurrent,Groovy Concurrency Support>>.
 
-TIP: With RxJava 3.x this is done with link:{rxjava3docs}/io/reactivex/rxjava3/plugins/RxJavaPlugins.html[RxJavaPlugins], with Reactor through link:{reactordocs}/reactor/core/scheduler/Schedulers.html[Schedulers], whose bounded elastic scheduler the bus calls its subscribers on, with the Groovy actor event bus by setting the executor Groovy uses for `async` work through link:{groovyapi}groovy/concurrent/Awaitable.html[Awaitable.setExecutor], which also hosts the actor's processing loop, and with the deprecated GPars bus with link:{gparsdocs}/groovyx/gpars/GParsConfig.html[GParsConfig].
+TIP: The deprecated GPars bus is configured with link:{gparsdocs}/groovyx/gpars/GParsConfig.html[GParsConfig].
 
 If you use the default implementation then you can override the thread pool used by the `EventBus` by registering the appropriate bean in `grails-app/conf/spring/resources.groovy`:
 

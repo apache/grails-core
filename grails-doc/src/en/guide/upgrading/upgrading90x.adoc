@@ -240,6 +240,7 @@ runtimeOnly 'org.apache.grails.events:grails-events-groovy-concurrent'
 ----
 
 Do not keep both the GPars and the Groovy module on the classpath: only the first service-loaded `PromiseFactory` is used, and the event bus builder refuses to start when more than one `EventBus` implementation is found.
+<<groovyConcurrent,Groovy Concurrency Support>> describes what the two modules do and which threads they use.
 
 The Groovy promise factory follows the failure contract of the default `CompletableFuture` factory rather than the GPars one: direct and chained `get()` calls throw `ExecutionException` with the original failure as the cause, a single-promise `onError` recovers with its callback result, and the aggregate `onError` observes the failure and leaves the returned promise failed. `onComplete` and `then` return a new promise instead of the receiver. Promises created by this factory are also Groovy `Awaitable` instances and can be passed to `await` directly.
 

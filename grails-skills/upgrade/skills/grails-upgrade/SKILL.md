@@ -64,7 +64,7 @@ Use the published Grails documentation as the source of truth before changing an
 | `https://grails.apache.org/docs/<version>/guide/theWebLayer.html` | Controllers, JSON and XML rendering, the converters, Spring MVC responses and exception handlers, command objects |
 | `https://grails.apache.org/docs/<version>/guide/REST.html` | `respond`, renderers, content negotiation, and validation errors as problems |
 | `https://grails.apache.org/docs/<version>/guide/testing.html#unitTesting` | Web unit test traits |
-| `https://grails.apache.org/docs/<version>/guide/async.html` | Promises and events, including the RxJava 3 and Reactor modules |
+| `https://grails.apache.org/docs/<version>/guide/async.html` | Promises and events, with a section on each of the RxJava 3, Reactor and Groovy concurrency (`groovy.concurrent`) modules |
 | `https://groovy-lang.org/releasenotes/groovy-6.0.html#concurrency-toolkit` | The `groovy.concurrent` toolkit that replaces GPars |
 | `https://grails.apache.org/docs/<version>/ref/Versions/Grails%20BOM.html` | Dependency versions of the Grails BOM |
 | `https://groovy-lang.org/releasenotes/groovy-6.0.html` | Groovy 6 language and runtime changes |

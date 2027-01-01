@@ -139,7 +139,7 @@ However, the design of the Grails promises framework is such that you can swap o
 runtimeOnly 'org.apache.grails.async:grails-async-rxjava3'
 ----
 
-With the above in place RxJava 3 will be used to create `Promise` instances. https://projectreactor.io[Project Reactor] is selected the same way, with `grails-async-reactor`; see <<reactor,Reactor Support>>.
+With the above in place RxJava 3 will be used to create `Promise` instances. The other implementations in the table below are selected the same way, and each library has a section that describes its factory: <<rxjava,RxJava Support>>, <<reactor,Reactor Support>> and <<groovyConcurrent,Groovy Concurrency Support>>.
 
 NOTE: Since Grails 8, an opt-in Java 21 virtual-thread promise factory is also available.
 To use it, set the JVM system property `grails.async.promiseFactory=virtual-thread`.
@@ -172,9 +172,9 @@ The following table summarizes the available implementation and the dependency t
 
 |===
 
-The `grails-async-groovy-concurrent` dependency selects a factory built on Groovy's own https://groovy-lang.org/releasenotes/groovy-6.0.html#concurrency-toolkit[`groovy.concurrent`] API, the toolkit that replaces GPars in Groovy 6. Every promise it creates is also a Groovy `Awaitable`, and its tasks run on the executor Groovy uses for `async` blocks; see <<groovyConcurrent,Groovy Concurrency Support>>.
+The `grails-async-groovy-concurrent` dependency selects a factory built on Groovy's own https://groovy-lang.org/releasenotes/groovy-6.0.html#concurrency-toolkit[`groovy.concurrent`] API, the toolkit that replaces GPars in Groovy 6; see <<groovyConcurrent,Groovy Concurrency Support>>.
 
-NOTE: Like the GPars, RxJava and Reactor factories, a service-loaded factory is created by the framework, so in a Grails application it does not use Boot's `applicationTaskExecutor` or the `TaskDecorator` beans that the default factory receives. `Awaitable.setExecutor` is the supported way to change where its tasks run.
+NOTE: A service-loaded factory, which each of the factories in the table is, is created by the framework, so in a Grails application it does not use Boot's `applicationTaskExecutor` or the `TaskDecorator` beans that the default factory receives. The section of each library says where its tasks run and how to change that.
 
 The GPars integration in `grails-async-gpars` is deprecated and will be removed in a future release, because Groovy 6 folds the GPars patterns into `groovy.concurrent`. It logs a warning when it is selected. Replace the dependency with `grails-async-groovy-concurrent`; do not add both, since only one service-loaded `PromiseFactory` is used.
 
