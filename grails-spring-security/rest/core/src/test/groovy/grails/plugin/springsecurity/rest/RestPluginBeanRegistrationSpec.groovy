@@ -20,11 +20,18 @@ package grails.plugin.springsecurity.rest
 
 import com.nimbusds.jose.JWEAlgorithm
 
+import org.springframework.beans.factory.annotation.AnnotatedBeanDefinition
 import org.springframework.beans.factory.config.BeanDefinition
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.config.RuntimeBeanReference
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.DeferredImportSelector
+import org.springframework.context.annotation.Import
 import org.springframework.core.env.MapPropertySource
+import org.springframework.core.type.AnnotationMetadata
 import org.springframework.security.crypto.password.DelegatingPasswordEncoder
 import org.springframework.security.crypto.password.NoOpPasswordEncoder
 import org.springframework.security.web.access.AccessDeniedHandlerImpl
@@ -162,6 +169,16 @@ class RestPluginBeanRegistrationSpec extends Specification {
         description        | config                                                                                       || jwtSecret | encrypted
         'signed tokens'    | ['rest.token.storage.jwt.secret': SECRET]                                                     || SECRET    | false
         'encrypted tokens' | ENCRYPTED + ['rest.token.generation.jwt.jweAlgorithm': JWEAlgorithm.RSA_OAEP_256.name]       || null      | true
+    }
+
+    void 'the services plugin registers jwtService before a bean that backs off when the name is taken is read'() {
+        when: 'the REST plugin registers nothing, and a configuration read with the auto-configurations declares jwtService as a beans block does'
+        start(['rest.active': false], [ServicesGrailsPlugin], false, BackingOffJwtServiceApplication)
+
+        then: 'the JWT service is the service the services plugin registers, which has no secret'
+        context.getBeanNamesForType(JwtService) == ['jwtService'] as String[]
+        context.getBean('jwtService', JwtService).jwtSecret == null
+        !(context.beanFactory.getBeanDefinition('jwtService') instanceof AnnotatedBeanDefinition)
     }
 
     @Unroll
@@ -412,6 +429,30 @@ class ServiceArtefactsApplication extends RestSecurityApplication {
     @Override
     Collection<Class> classes() {
         [JwtService, RestOauthService]
+    }
+}
+
+/** Imports the configuration with the conditional jwtService the way the auto-configurations are imported, after the application's own. */
+@Import(BackingOffJwtServiceImports)
+class BackingOffJwtServiceApplication extends ServiceArtefactsApplication {
+}
+
+class BackingOffJwtServiceImports implements DeferredImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata metadata) {
+        [BackingOffJwtServiceConfiguration.name] as String[]
+    }
+}
+
+/** What {@code bean('jwtService', JwtService).conditionalOnMissingBeanName()} in a beans block compiles to. */
+@Configuration(proxyBeanMethods = false)
+class BackingOffJwtServiceConfiguration {
+
+    @Bean('jwtService')
+    @ConditionalOnMissingBean(name = 'jwtService')
+    JwtService jwtService() {
+        new JwtService(jwtSecret: 'the secret of the configuration')
     }
 }
 
