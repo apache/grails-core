@@ -36,13 +36,15 @@ runs:
       env:
         JOB: ${{ inputs.job }}
         ARTIFACT: ${{ inputs.artifact }}
+      # Run from the checkout, the working directory of the step, with paths relative to it, as Git Bash on Windows
+      # takes them.
       run: |
-        report="$GITHUB_WORKSPACE/.github/scripts/test-memory-report.sh"
+        report=.github/scripts/test-memory-report.sh
         out="$RUNNER_TEMP/test-memory-job/$ARTIFACT.json"
         mkdir -p "$(dirname "$out")"
-        if "$report" collect "$JOB" "$out" "$GITHUB_WORKSPACE"; then
+        if bash "$report" collect "$JOB" "$out" .; then
           echo "Measured $(jq '.tasks | length' "$out") test tasks"
-          "$report" render "$out" >> "$GITHUB_STEP_SUMMARY" || echo "::warning title=Test memory report::Could not render the memory report of this job"
+          bash "$report" render "$out" >> "$GITHUB_STEP_SUMMARY" || echo "::warning title=Test memory report::Could not render the memory report of this job"
         else
           rm -f "$out"
           echo "::warning title=Test memory report::Could not read the memory of the test JVMs of this job"

@@ -172,8 +172,8 @@ rows($cur) as $rows
     | def grew($d; $was): $d != null and $d >= $o.notableKib and $d * 100 >= $o.notablePercent * $was;
       . + {near: (.limitPct != null and .limitPct >= $o.near),
            up: (grew(.delta; .baseline.peakAfterGc) or grew(.footDelta; .baseline.footprint)),
-           down: ((grew(.delta; .baseline.peakAfterGc) or grew(.footDelta; .baseline.footprint)) | not)
-                 and ((.delta != null and grew(-.delta; .baseline.peakAfterGc)) or (.footDelta != null and grew(-.footDelta; .baseline.footprint)))}
+           down: (((grew(.delta; .baseline.peakAfterGc) or grew(.footDelta; .baseline.footprint)) | not)
+                  and ((.delta != null and grew(-.delta; .baseline.peakAfterGc)) or (.footDelta != null and grew(-.footDelta; .baseline.footprint))))}
     | .notable = (.near or .up or .down or .early or .nodata or .new)
   ] as $all
 | [$brows[] | select($cjobs[.job] == true and $cidx[key] != true) | {job, build, task, removed: true, notable: true, baseline: .}] as $removed
@@ -340,20 +340,26 @@ render() {
             *) report=$1; shift ;;
         esac
     done
-    local cur='[]' base=null dropped=0 state
+    local work dropped=0 state
+    work=$(mktemp -d)
+    # shellcheck disable=SC2064
+    trap "rm -rf '$work'" RETURN
+    # The reports go to jq as files: a report can be larger than one command line argument may be.
+    echo '[]' > "$work/cur.json"
+    echo 'null' > "$work/base.json"
     state=$(jq -r '.state // "report"' <<< "$opts")
     if [[ "$state" == report ]]; then
         [[ -n "$report" ]] || { echo "render needs a report" >&2; return 2; }
-        cur=$(report_jobs "$report")
-        dropped=$(( $(raw_count "$report") - $(jq '[.[].tasks | length] | add // 0' <<< "$cur") ))
-        if [[ -n "$baseline" ]]; then base=$(report_jobs "$baseline"); fi
+        report_jobs "$report" > "$work/cur.json"
+        dropped=$(( $(raw_count "$report") - $(jq '[.[].tasks | length] | add // 0' "$work/cur.json") ))
+        if [[ -n "$baseline" ]]; then report_jobs "$baseline" > "$work/base.json"; fi
     fi
-    jq -nr --argjson cur "$cur" --argjson base "$base" \
+    jq -nr --slurpfile cur "$work/cur.json" --slurpfile base "$work/base.json" \
         --argjson o "$(jq -c --argjson near "$NEAR_LIMIT_PERCENT" --argjson pct "$NOTABLE_PERCENT" \
             --argjson kib "$NOTABLE_KIB" --argjson dropped "$dropped" \
             '{heading: "###", title: "Test memory"} + . + {near: $near, notablePercent: $pct, notableKib: $kib, dropped: (if $dropped > 0 then $dropped else 0 end)}
              | .baselineMissing = (.baselineMissing == "true")' <<< "$opts")" \
-        "$RENDER_JQ"
+        '$cur[0] as $cur | $base[0] as $base | '"$RENDER_JQ"
 }
 
 # The jobs of a report that pass the checks; an unreadable report has none.

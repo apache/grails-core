@@ -64,6 +64,6 @@ jobs:
           HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
-          if ! .github/scripts/test-memory-github.sh comment; then
+          if ! bash .github/scripts/test-memory-github.sh comment; then
             echo "::warning title=Test memory report::Could not write the memory comment"
           fi
