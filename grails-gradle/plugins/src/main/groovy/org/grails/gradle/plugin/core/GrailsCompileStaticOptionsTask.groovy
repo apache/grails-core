@@ -98,21 +98,59 @@ abstract class GrailsCompileStaticOptionsTask extends DefaultTask {
     @OutputFile
     abstract RegularFileProperty getOutputFile()
 
+    /**
+     * A relocatable properties file containing only the effective artefact opt-ins (without machine-specific
+     * project or classes directory paths), wired as a {@code PathSensitivity.NONE} input of {@code compileGroovy}.
+     */
+    @Optional
+    @OutputFile
+    abstract RegularFileProperty getOptInsFile()
+
     @TaskAction
     void writeOptions() {
-        outputFile.get().asFile.setText(renderOptions(), 'UTF-8')
+        Map<String, Boolean> effectiveOptIns = resolveEffectiveOptIns()
+        outputFile.get().asFile.setText(renderOptions(effectiveOptIns), 'UTF-8')
+        File relocatableFile = optInsFile.getOrNull()?.asFile
+        if (relocatableFile != null) {
+            relocatableFile.parentFile?.mkdirs()
+            relocatableFile.setText(renderOptIns(effectiveOptIns), 'UTF-8')
+        }
     }
 
     String renderOptions() {
+        renderOptions(resolveEffectiveOptIns())
+    }
+
+    String renderOptions(Map<String, Boolean> effectiveOptIns) {
         List<String> lines = ["${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=${projectDirectory.get()}".toString()]
         String classesDir = classesDirectory.getOrNull()
         if (classesDir) {
             lines.add("${BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES}=${classesDir}".toString())
         }
-        resolveEffectiveOptIns().each { String property, Boolean optedIn ->
+        effectiveOptIns.each { String property, Boolean optedIn ->
             lines.add("${property}=${optedIn}".toString())
         }
         lines.join('\n') + '\n'
+    }
+
+    String renderOptIns(Map<String, Boolean> effectiveOptIns) {
+        if (!effectiveOptIns) {
+            return ''
+        }
+        effectiveOptIns.collect { String property, Boolean optedIn ->
+            "${property}=${optedIn}".toString()
+        }.join('\n') + '\n'
+    }
+
+    boolean matchesCurrentOutputs() {
+        Map<String, Boolean> effectiveOptIns = resolveEffectiveOptIns()
+        File file = outputFile.get().asFile
+        if (!file.file || file.getText('UTF-8') != renderOptions(effectiveOptIns)) {
+            return false
+        }
+        File relocatableFile = optInsFile.getOrNull()?.asFile
+        relocatableFile == null ||
+                (relocatableFile.file && relocatableFile.getText('UTF-8') == renderOptIns(effectiveOptIns))
     }
 
     private Map<String, Boolean> resolveEffectiveOptIns() {
@@ -160,35 +198,12 @@ abstract class GrailsCompileStaticOptionsTask extends DefaultTask {
         optIns
     }
 
-    /**
-     * Reads only the recorded artefact opt-in entries from the generated options file, excluding
-     * machine-specific project and classes directory paths so callers can track the effective
-     * compileStatic settings as a relocatable task input.
-     */
-    static Map<String, Boolean> readRecordedOptIns(File file) {
-        Map<String, Boolean> optIns = new LinkedHashMap<>()
-        if (file == null || !file.file) {
-            return optIns
-        }
-        Properties properties = new Properties()
-        file.withReader('UTF-8') { Reader reader -> properties.load(reader) }
-        for (String property : COMPILE_STATIC_ARTEFACT_PROPERTIES) {
-            String value = properties.getProperty(property)
-            if (value != null) {
-                optIns.put(property, Boolean.valueOf(Boolean.parseBoolean(value)))
-            }
-        }
-        optIns
-    }
-
     @CompileStatic
     private static final class OutputMatchesEffectiveOptionsSpec implements Spec<Task> {
 
         @Override
         boolean isSatisfiedBy(Task task) {
-            GrailsCompileStaticOptionsTask optionsTask = (GrailsCompileStaticOptionsTask) task
-            File file = optionsTask.outputFile.get().asFile
-            file.file && file.getText('UTF-8') == optionsTask.renderOptions()
+            ((GrailsCompileStaticOptionsTask) task).matchesCurrentOutputs()
         }
     }
 }

@@ -169,11 +169,17 @@ class GrailsCompileStaticFunctionalSpec extends GradleSpecification {
             }
         '''.stripIndent()
 
-        when: 'a non-compiling task and a dry-run of compileGroovy execute'
+        when: 'a non-compiling task, input-property inspection, and a dry-run of compileGroovy execute'
         executeTask('help', ['-PfixtureAll=true', '-PfixtureProviderInterceptors=false', '-PfixtureProviderMarker=provider-evaluated.txt'])
+        def inputInspection = executeTask('inspectCompileGroovyInputProperties', [
+                '-PfixtureAll=true',
+                '-PfixtureProviderInterceptors=false',
+                '-PfixtureProviderMarker=provider-evaluated.txt'
+        ])
         executeTask(':compileGroovy', ['--dry-run', '-PfixtureAll=true', '-PfixtureProviderInterceptors=false', '-PfixtureProviderMarker=provider-evaluated.txt'])
 
-        then: 'the compiler argument provider was not evaluated during configuration or task-graph setup'
+        then: 'compileGroovy input properties can be inspected without running generateCompileStaticOptions or evaluating providers'
+        inputInspection.output.contains('COMPILE_INPUT_PROPERTY_KEYS=')
         !new File(projectDir, 'build/provider-evaluated.txt').exists()
 
         when: 'compileGroovy runs with compileStatic.all = true and a later provider setting interceptors = false'
@@ -191,6 +197,11 @@ class GrailsCompileStaticFunctionalSpec extends GradleSpecification {
         recordedFalse.getProperty('grails.compile.artefacts.services.static') == 'true'
         recordedFalse.getProperty('grails.compile.artefacts.controllers.static') == 'true'
         recordedFalse.getProperty('grails.compile.artefacts.taglibs.static') == 'true'
+        Properties relocatableOptIns = loadProperties(
+                new File(projectDir, 'build/tmp/generateCompileStaticOptions/compile-static-optins.properties'))
+        relocatableOptIns.getProperty('grails.compile.artefacts.interceptors.static') == 'false'
+        relocatableOptIns.getProperty('project.directory') == null
+        relocatableOptIns.getProperty('classes.directory') == null
 
         when: 'only the provider value changes to true'
         def failed = runner.withArguments([

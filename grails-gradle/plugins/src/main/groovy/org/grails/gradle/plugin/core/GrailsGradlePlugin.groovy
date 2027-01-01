@@ -62,6 +62,7 @@ import org.gradle.api.provider.ProviderFactory
 import org.gradle.api.tasks.AbstractCopyTask
 import org.gradle.api.tasks.GroovySourceDirectorySet
 import org.gradle.api.tasks.JavaExec
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.TaskContainer
@@ -427,18 +428,19 @@ class GrailsGradlePlugin implements Plugin<Project> {
                 mainGroovyClassesDir(project).get().asFile.absolutePath.replace(File.separator, '/')
             })
             t.outputFile.set(project.layout.buildDirectory.file(BuildSettings.COMPILE_STATIC_OPTIONS_FILE))
+            t.optInsFile.set(project.layout.buildDirectory.file('tmp/generateCompileStaticOptions/compile-static-optins.properties'))
             t.outputs.upToDateWhen(GrailsCompileStaticOptionsTask.OUTPUT_MATCHES_EFFECTIVE_OPTIONS)
         }
         project.tasks.withType(GroovyCompile).configureEach { GroovyCompile c ->
             if (c.name == 'compileGroovy') {
                 c.dependsOn(optionsTask)
-                // Track only the recorded artefact opt-ins (without machine-specific project/classes paths)
-                // derived lazily from the options task output so dynamic providers invalidate compileGroovy too.
-                c.inputs.property('grailsCompileStaticOptIns', optionsTask.flatMap { GrailsCompileStaticOptionsTask task ->
-                    task.outputFile
-                }.map { RegularFile file ->
-                    GrailsCompileStaticOptionsTask.readRecordedOptIns(file.asFile)
-                })
+                // Track only the relocatable opt-ins file (without machine-specific project/classes paths)
+                // so dynamic providers invalidate compileGroovy without evaluating task outputs when
+                // compileGroovy.inputs.properties is inspected before generateCompileStaticOptions runs.
+                c.inputs.file(optionsTask.flatMap { GrailsCompileStaticOptionsTask task -> task.optInsFile })
+                        .withPropertyName('grailsCompileStaticOptIns')
+                        .withPathSensitivity(PathSensitivity.NONE)
+                        .normalizeLineEndings()
             }
         }
     }

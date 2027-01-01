@@ -88,6 +88,13 @@ tasks.register('runsTheApplication', JavaExec) {
     mainClass = 'does.not.Matter'
 }
 
+tasks.register('inspectCompileGroovyInputProperties') {
+    def inputKeys = providers.provider { tasks.named('compileGroovy', GroovyCompile).get().inputs.properties.keySet().sort() }
+    doLast {
+        println "COMPILE_INPUT_PROPERTY_KEYS=${inputKeys.get()}"
+    }
+}
+
 tasks.register('inspectCompileStatic') {
     dependsOn 'generateCompileStaticOptions', ':plugin:generateCompileStaticOptions'
     def files = [
