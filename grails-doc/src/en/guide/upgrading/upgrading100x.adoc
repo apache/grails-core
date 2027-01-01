@@ -126,7 +126,27 @@ grails:
             spring: false
 ----
 
-==== 4. Open Hibernate Sessions on Demand (Optional)
+==== 4. Unit Tests of URL Mappings, Interceptors, Services and Domain Classes No Longer Need Bean Definition Overriding
+
+A `UrlMappingsUnitTest` now removes the URL mappings holder before it registers its own for each feature, where it
+registered its own over it. A service or interceptor a test mocks again, as `ServiceUnitTest` and `InterceptorUnitTest`
+mock the class they test in each feature, is now created from the definition registered when it was first mocked, where
+the traits registered the definition again, and a domain class mocked again, as a test that calls `mockDomain` in
+`setup()` does, has its beans registered in place of the earlier ones rather than over them.
+
+Each feature still gets a new URL mappings holder, service, interceptor and domain class validator, a URL mappings
+holder the test registers is still replaced with one of the URL mappings it tests, and a bean the test registers under
+the name of a service or interceptor it mocks is still replaced with the mock. So these tests now start with
+`spring.main.allow-bean-definition-overriding` set to `false`, as other unit tests whose own beans define no name twice
+do (see <<unitTestingCommonFunctionality,Beans the testing traits register>>), where they failed with a
+`BeanDefinitionOverrideException` on Grails 9.
+
+===== Required Actions
+
+None. A test that set `spring.main.allow-bean-definition-overriding` to `true` only for these traits can remove the
+setting.
+
+==== 5. Open Hibernate Sessions on Demand (Optional)
 
 With Hibernate 7, Open Session in View (OSIV) still opens a session for each datasource at the start of request handling by default.
 If many requests use only some datasources or serve cached responses, you can defer opening each session until the request first needs it.
