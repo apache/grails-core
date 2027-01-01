@@ -108,11 +108,24 @@ dependencies {
     }
     testImplementation 'org.spockframework:spock-core'
     testImplementation 'org.slf4j:slf4j-nop' // Prevents warning about missing slf4j implementation during tests
-    testImplementation project(':grails-data-mongodb-embedded'), {
-        // test: the in-memory MongoDB server the datastore of the specs connects to
+    testImplementation "de.bwaldvogel:mongo-java-server-core:$mongoJavaServerVersion", {
+        // test: MongoServer, the in-memory MongoDB server the datastore of the specs connects to, at the version
+        // grails-data-mongodb-embedded runs it at
     }
-    testImplementation 'jakarta.servlet:jakarta.servlet-api', {
-        // test: the web application context of the open-session-in-view specs
+    testImplementation "de.bwaldvogel:mongo-java-server-memory-backend:$mongoJavaServerVersion", {
+        // test: MemoryBackend
+    }
+    testImplementation 'org.springframework:spring-web', {
+        // test: GenericWebApplicationContext, the web application context of the open-session-in-view specs
+    }
+    testRuntimeOnly 'jakarta.servlet:jakarta.servlet-api', {
+        // test: ServletContext, which a web application context loads
+    }
+    testImplementation project(':grails-data-hibernate5-core'), {
+        // test: HibernateDatastore
+    }
+    testImplementation 'org.hibernate:hibernate-core-jakarta', {
+        // test: H2Dialect
     }
     testImplementation project(':grails-data-hibernate5'), {
         // test: GORM for Hibernate beside GORM for MongoDB, whose beans keep the names both register. Hibernate 5 is

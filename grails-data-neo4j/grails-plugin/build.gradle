@@ -92,6 +92,9 @@ dependencies {
     // GORM for Hibernate beside GORM for Neo4j, whose beans keep the names both register: Hibernate 5, which the
     // Grails BOM this module selects manages, as the Hibernate 7 BOM does not manage the Neo4j driver and harness
     testImplementation project(':grails-data-hibernate5')
+    testImplementation project(':grails-data-hibernate5-core') // HibernateDatastore
+    testImplementation 'org.hibernate:hibernate-core-jakarta' // H2Dialect
+    testImplementation 'org.springframework:spring-web' // GenericWebApplicationContext, of the open-session-in-view specs
     testRuntimeOnly 'com.h2database:h2'
     testRuntimeOnly 'org.apache.tomcat:tomcat-jdbc'
     testRuntimeOnly 'org.springframework:spring-expression'
