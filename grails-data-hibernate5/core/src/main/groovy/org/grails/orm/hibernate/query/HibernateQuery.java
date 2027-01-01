@@ -211,6 +211,8 @@ public class HibernateQuery extends AbstractHibernateQuery implements QueryArgum
         copy.applyDeferredJoins();
         // Listener orders can introduce joins that affect the total; keep the joins, not the ordering.
         removeOrders(criteria);
+        criteria.setFirstResult(0);
+        criteria.setMaxResults(-1);
         SessionImplementor implementor = (SessionImplementor) criteria.getSession();
         OuterJoinLoadable persister = (OuterJoinLoadable) implementor.getFactory().getMetamodel().entityPersister(criteria.getEntityOrClassName());
         int total = ProjectedRowCount.count(implementor, criteria, persister, flushMode);

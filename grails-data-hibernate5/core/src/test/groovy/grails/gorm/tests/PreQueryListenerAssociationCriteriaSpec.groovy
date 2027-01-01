@@ -63,6 +63,23 @@ class PreQueryListenerAssociationCriteriaSpec extends Specification {
         listener.active = false
         listener.sortProperty = null
         listener.projectedQueries = null
+        listener.paginate = null
+    }
+
+    void 'listener pagination affects the grouped page but not its total: #kind'() {
+        given:
+        listener.paginate = paginate
+
+        expect:
+        ListenerTeam.withTransaction {
+            def page = ListenerTeam.where { league == 'Premier' }.projections { groupProperty('name') }.list(max: 2, sort: 'name')
+            [page.toList(), page.totalCount]
+        } == [names, 3]
+
+        where:
+        kind     | paginate         | names
+        'offset' | { it.offset(1) } | ['Chelsea First Team', 'Unattached First Team']
+        'max'    | { it.max(1) }    | ['Arsenal First Team']
     }
 
     void 'the #kind page and its unordered total expose projections to the listener'() {
@@ -130,9 +147,13 @@ class PreQueryListenerAssociationCriteriaSpec extends Specification {
         volatile boolean active
         volatile String sortProperty
         List<Boolean> projectedQueries
+        Closure paginate
 
         @Override
         void onApplicationEvent(ApplicationEvent event) {
+            if (paginate != null && event instanceof PreQueryEvent && event.query.entity.javaClass == ListenerTeam) {
+                paginate.call(event.query)
+            }
             if (projectedQueries != null && event instanceof PreQueryEvent && event.query.entity.javaClass == ListenerTeam) {
                 boolean projected = !event.query.projections().isEmpty()
                 projectedQueries.add(projected)
