@@ -1909,6 +1909,20 @@ GORM for Hibernate 5, GORM for Hibernate 7, GORM for MongoDB and GORM for Neo4j 
 
 None for a plugin that replaces one of these beans from its `doWithSpring`: its bean is the one the application gets, and it no longer has to load after the GORM plugin for that. A plugin that defined one of these beans so that the GORM plugin, loading after it, would replace it, defines its bean under a name of its own instead.
 
+==== The Spring Security REST Plugins Register Their Beans From `beanRegistrar()`
+
+The Spring Security REST plugin and its GORM, Redis, Memcached and Grails cache token storage plugins register their beans from the `beanRegistrar()` of their plugin instead of `doWithSpring`, and load their default settings and register the REST authentication provider and filters there too. The beans have the same names, classes and settings as before, but a name that already has a bean when the plugin registers its own keeps that bean. The beans of every plugin's `doWithSpring` are registered before those of any plugin's `beanRegistrar()`, so:
+
+* A bean that a plugin defines in `doWithSpring` under one of the names these plugins use, such as `tokenStorageService`, `tokenGenerator`, `jwtService` or `passwordEncoder`, is the one the application gets, whatever order the plugins load in. In Grails 8 the bean of the plugin that loaded last was the one the application got.
+* The `tokenStorageService` and `tokenGenerator` of a token storage plugin are the only definitions of those names. In Grails 8 the REST plugin defined them first and the token storage plugin replaced them.
+* An application that uses the Spring Security ACL plugin together with the REST plugin gets the `passwordEncoder` of the ACL plugin, which has no encoder for the `argon2` id. In Grails 8 it got the one of the plugin that loaded last, which was the REST plugin's, with an `argon2` encoder, when the REST plugin loaded after the ACL plugin.
+* The beans of `grails-app/conf/spring/resources.groovy` and of the application's `doWithSpring` are registered after those of the plugins and replace them, as before.
+* While plugins run their `doWithSpring`, the REST plugin has not yet loaded its default settings, so a plugin reading `grails.plugin.springsecurity.rest` settings there sees only the ones the application sets.
+
+===== Required Actions
+
+None for a plugin that replaces one of these beans from its `doWithSpring`: its bean is the one the application gets, and it no longer has to load after the REST plugin or a token storage plugin for that. A plugin that reads the settings of the REST plugin from its `doWithSpring` loads the defaults first, with `SpringSecurityUtils.loadSecondaryConfig('DefaultRestSecurityConfig')`, or reads them from its own `beanRegistrar()`, which runs after the REST plugin's when the plugin loads after the REST plugin. An application with the ACL and REST plugins that encodes passwords with `argon2` defines its own `passwordEncoder` in `grails-app/conf/spring/resources.groovy`.
+
 ==== The Documentation Engine Is Published Without a Template
 
 The engine Grails renders its user guide with is published as `org.apache.grails:grails-docs-core`. It carries none of the look of the Grails guide: a build that publishes a guide with its `grails.doc.gradle.PublishGuideTask` sets the task's `template` to a directory holding the `css`, `fonts`, `img`, `js` and `style` directories, with the page templates `guideItem.html`, `section.html`, `referenceItem.html` and `layout.html` under `style`. Images, stylesheets, fonts, scripts and page templates in the task's `resourcesDir` are copied over the template.

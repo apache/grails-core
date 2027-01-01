@@ -122,6 +122,7 @@ dependencies {
         // impl: CasOAuthWrapperClient
     }
     testImplementation project(':grails-testing-support-datamapping')
+    testImplementation project(':grails-services')
     testImplementation project(':grails-testing-support-web')
     testImplementation 'org.spockframework:spock-core'
 
