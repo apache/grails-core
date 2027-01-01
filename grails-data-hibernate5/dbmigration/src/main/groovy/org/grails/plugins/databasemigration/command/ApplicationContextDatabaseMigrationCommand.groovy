@@ -57,7 +57,7 @@ trait ApplicationContextDatabaseMigrationCommand implements DatabaseMigrationCom
     }
 
     void setExecutionContext(ExecutionContext executionContext) {
-        initializeOptions(executionContext.commandLine)
+        MigrationCommandOptions.initialize(this, executionContext.commandLine)
     }
 
     abstract void handle()

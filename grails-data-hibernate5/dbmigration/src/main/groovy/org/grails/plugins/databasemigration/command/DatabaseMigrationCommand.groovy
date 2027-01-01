@@ -82,7 +82,6 @@ import static org.grails.plugins.databasemigration.DatabaseMigrationGrailsPlugin
 import static org.grails.plugins.databasemigration.DatabaseMigrationGrailsPlugin.isDefaultDataSource
 import static org.grails.plugins.databasemigration.PluginConstants.DATA_SOURCE_NAME_KEY
 import static org.grails.plugins.databasemigration.PluginConstants.DEFAULT_CHANGE_LOG_LOCATION
-import static org.grails.plugins.databasemigration.PluginConstants.DEFAULT_DATASOURCE_NAME
 
 @CompileStatic
 trait DatabaseMigrationCommand {
@@ -97,23 +96,6 @@ trait DatabaseMigrationCommand {
 
     String optionValue(String name) {
         commandLine.optionValue(name)?.toString()
-    }
-
-    void initializeOptions(CommandLine commandLine) {
-        this.commandLine = commandLine
-        requireNonEmptyOption('add')
-        requireNonEmptyOption('force')
-        setContexts(requireNonEmptyOption('contexts'))
-        setDefaultSchema(requireNonEmptyOption('defaultSchema'))
-        dataSource = requireNonEmptyOption('dataSource') ?: DEFAULT_DATASOURCE_NAME
-    }
-
-    private String requireNonEmptyOption(String name) {
-        String value = optionValue(name)
-        if (value == '') {
-            throw new DatabaseMigrationException("The --${name} option must not be empty")
-        }
-        return value
     }
 
     boolean hasOption(String name) {

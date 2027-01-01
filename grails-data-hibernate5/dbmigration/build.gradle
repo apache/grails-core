@@ -37,7 +37,17 @@ ext {
     pomDescription = 'The Database Migration plugin helps you manage database changes, via Liquibase, while developing Grails applications for Hibernate 5'
 }
 
+// Only the two command binaries are test fixtures; their trait implementations must come from this build.
+configurations {
+    legacyMigrationCommands {
+        canBeConsumed = false
+        transitive = false
+    }
+}
+
 dependencies {
+    legacyMigrationCommands 'org.apache.grails:grails-data-hibernate5-dbmigration:7.0.18@jar'
+
     // TODO: Clarify and clean up dependencies
     implementation platform(project(':grails-hibernate5-bom'))
 
@@ -78,6 +88,13 @@ dependencies {
     // Liquibase uses JUL for logging -> redirect it to SLF4J to reliably capture its output
     testRuntimeOnly 'org.slf4j:jul-to-slf4j'
     testRuntimeOnly 'org.slf4j:slf4j-simple'
+}
+
+tasks.named('processTestResources', ProcessResources) {
+    from({ zipTree(configurations.legacyMigrationCommands.singleFile) }) {
+        include '**/DbmCreateChangelog.class', '**/DbmPreviousChangesetSqlCommand.class'
+        into 'legacy'
+    }
 }
 
 tasks.named('test', Test) {

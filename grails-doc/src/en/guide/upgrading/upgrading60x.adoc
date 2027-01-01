@@ -1670,6 +1670,10 @@ Database migration commands reject `--dataSource=`. Omit the option to use the d
 
 They also reject `--contexts=` and `--force=` before running migrations or writing changelogs. Omit `--contexts` to use the configured contexts, or pass a selector such as `--contexts=test`. Use bare `--force` to replace an existing changelog intentionally. Use bare `--add` to include the child in the main changelog, or omit it to leave the main changelog unchanged. Both `--add=` and `--defaultSchema=` are rejected; omit `--defaultSchema` or supply a schema name.
 
+For `dbm-previous-changeset-sql`, omit `--skip` or pass `--skip=0` to start with the last change set. An empty `--skip=` is rejected without replacing the SQL file.
+
+The Hibernate 5 `schema-export` command uses the lowercase `--datasource` option. Omit it for the default data source or pass a name; `--datasource=` is rejected without writing DDL.
+
 For `create-app`, use bare `--inplace` to generate in the current directory. `--inplace=` is rejected.
 
 ==== Saving a detached MongoDB instance with an assigned identifier

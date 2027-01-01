@@ -61,6 +61,9 @@ class SchemaExportCommand implements ApplicationCommand {
         }
 
         def argsMap = commandLine.undeclaredOptions
+        if (argsMap.datasource == '') {
+            throw new IllegalArgumentException('The --datasource option must not be empty')
+        }
         String dataSourceName = argsMap.datasource ? argsMap.datasource : ConnectionSource.DEFAULT
 
         def file = new File(filename)

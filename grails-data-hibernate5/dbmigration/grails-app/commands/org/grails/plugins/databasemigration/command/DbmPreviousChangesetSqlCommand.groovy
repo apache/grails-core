@@ -44,10 +44,10 @@ class DbmPreviousChangesetSqlCommand implements ApplicationCommand, ApplicationC
 
         def filename = args[1]
 
-        String skip = optionValue('skip') ?: '0'
+        String skip = hasOption('skip') ? optionValue('skip') : '0'
 
         if (!skip.isNumber()) {
-            throw new DatabaseMigrationException("The change set skip argument '$count' isn't a number")
+            throw new DatabaseMigrationException("The change set skip argument '$skip' isn't a number")
         }
 
         configureLiquibase()
