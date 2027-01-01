@@ -40,6 +40,12 @@ By default no events are fired since the `AuthenticationEventPublisher` instance
 `grails.plugin.springsecurity.rest.authentication.NullRestAuthenticationEventPublisher`. But you can enable event
 publishing by setting `grails.plugin.springsecurity.useSecurityEventListener = true` in `grails-app/conf/application.[groovy|yml]`.
 
+With `useSecurityEventListener` enabled the registered instance is a
+`grails.plugin.springsecurity.rest.authentication.DefaultRestAuthenticationEventPublisher`. To use your own class, set
+`grails.plugin.springsecurity.authenticationEventPublisherBeanClass` to a class that implements
+`grails.plugin.springsecurity.rest.authentication.RestAuthenticationEventPublisher`, which the plugin needs to publish the
+creation of a token. A class that does not implement it is ignored with a warning, and the default is used.
+
 You can use the `useSecurityEventListener` setting to temporarily disable and enable the callbacks, or enable them
 per-environment.
 
