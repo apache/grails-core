@@ -1,6 +1,6 @@
 ---
 name: grails-upgrade
-description: Guide for upgrading Grails applications from Grails 9.x to Grails 10 and from one Grails 10 release to a later one, covering the changes of each Grails 10 release, Grails formats resolved with Spring MVC content negotiation, and the defaults that Grails 9 announced for Grails 10 for Spring JSON rendering, the JSON converter, Jackson request binding, Spring MVC exception handlers, response bodies, and the grails-xml module
+description: Guide for upgrading Grails applications from Grails 9.x to Grails 10 and from one Grails 10 release to a later one, covering the changes of each Grails 10 release, Grails formats resolved with Spring MVC content negotiation, circular references between beans disallowed by default, and the defaults that Grails 9 announced for Grails 10 for Spring JSON rendering, the JSON converter, Jackson request binding, Spring MVC exception handlers, response bodies, and the grails-xml module
 license: Apache-2.0
 ---
 
@@ -29,6 +29,7 @@ Activate this skill when:
 - Fixing a request answered `406 Not Acceptable`, or in another format than on Grails 9, now that `grails.mime.negotiation.spring` resolves Grails formats with Spring MVC's content negotiation by default.
 - Setting `grails.web.rendering.json.spring`, `grails.converters.json.legacy`, `grails.databinding.json.jackson`, `grails.exceptionresolver.springHandlers` or `grails.controllers.responseBody` explicitly ahead of the upgrade.
 - Deciding whether an application declares `grails-xml` itself.
+- Fixing an application that fails to start, or a bean that cannot be created, because its beans depend on one another in a cycle, now that circular references are disallowed by default.
 
 ## Which Parts Apply
 
@@ -137,7 +138,7 @@ GORM for Hibernate 7 registers its beans (`hibernateDatastore`, `sessionFactory`
 
 ## Auto-Timestamp Listener Factories and Bean Names
 
-The datastores of GORM for Hibernate, MongoDB and Neo4j are given a factory bean that creates the `AutoTimestampEventListener` of each of their data sources and tenants: `hibernateAutoTimestampEventListenerFactory`, `mongoAutoTimestampEventListenerFactory` and `neo4jAutoTimestampEventListenerFactory`, each a `DefaultAutoTimestampEventListenerFactory` unless the application registers its own. The listener of the default Hibernate data source is the `hibernateAutoTimestampEventListener` bean, and `autoTimestampEventListener` is a name of it. GORM for Hibernate publishes `DatastoreInitializedEvent` once every singleton of the context exists, no longer while the datastore bean is created, so the datastores start with `spring.main.allow-circular-references: false`.
+The datastores of GORM for Hibernate, MongoDB and Neo4j are given a factory bean that creates the `AutoTimestampEventListener` of each of their data sources and tenants: `hibernateAutoTimestampEventListenerFactory`, `mongoAutoTimestampEventListenerFactory` and `neo4jAutoTimestampEventListenerFactory`, each a `DefaultAutoTimestampEventListenerFactory` unless the application registers its own. The listener of the default Hibernate data source is the `hibernateAutoTimestampEventListener` bean, and `autoTimestampEventListener` is a name of it. GORM for Hibernate publishes `DatastoreInitializedEvent` once every singleton of the context exists, no longer while the datastore bean is created, so the datastores start with circular references disallowed, the Grails 10 default (see [Circular References Disallowed by Default](#circular-references-disallowed-by-default)).
 
 - Search `application.yml` and `application.groovy` for a `beans` block that sets a property of `autoTimestampEventListener`, such as its `timestampProvider`. A property override names a bean, not an alias, so it no longer applies: set it on `hibernateAutoTimestampEventListener`, or give the provider to every data source with a `hibernateAutoTimestampEventListenerFactory` bean:
 
@@ -152,6 +153,39 @@ The datastores of GORM for Hibernate, MongoDB and Neo4j are given a factory bean
 
 - Code that looks up or injects `autoTimestampEventListener` needs no change. A bean of the application named `autoTimestampEventListener` is kept, as before; to have the datastore use a listener class of the application's own, register a factory that creates it under the datastore's factory name.
 - A listener of `DatastoreInitializedEvent` hears it once every singleton exists. A datastore that the application creates and gives the context itself, rather than registering it as a bean, publishes no such event.
+
+## Circular References Disallowed by Default
+
+Grails no longer sets `spring.main.allow-circular-references` to `true`; it is `false` unless the application sets it, as in Spring Boot, in the application and in its unit tests. The framework's and the shipped plugins' beans form no cycle, so only a cycle among the application's own beans, or those of a third-party plugin, is affected.
+
+- Run the application and its tests. A cycle stops startup with Spring Boot's `APPLICATION FAILED TO START` report, `The dependencies of some of the beans in the application context form a cycle:`, followed by the bean names. Services and controllers are created when first needed, so a cycle between them can instead surface on first use as a `BeanCurrentlyInCreationException`: `Requested bean is currently in creation: Is there an unresolvable circular reference or an asynchronous initialization dependency?`.
+- Search the services for pairs (or rings) that each declare the other as a property. Break the cycle by having one bean look the other up when it first needs it, through an `ObjectProvider`:
+
+  ```groovy
+  import org.springframework.beans.factory.ObjectProvider
+  import org.springframework.beans.factory.annotation.Autowired
+
+  class InvoiceService {
+
+      @Autowired
+      ObjectProvider<OrderService> orderServiceProvider
+
+      void invoice(Order order) {
+          orderServiceProvider.getObject().markInvoiced(order)
+      }
+  }
+  ```
+
+- Where the cycle cannot be removed yet, allow circular references again; this also applies to the unit tests:
+
+  ```yaml
+  spring:
+      main:
+          allow-circular-references: true
+  ```
+
+  `setAllowCircularReferences(true)` on the `GrailsApp`, or `allowCircularReferences(true)` on a `GrailsAppBuilder`, does the same in code; the property wins when both are set.
+- An application that already sets the property keeps its setting; `allow-circular-references: false` can be removed.
 
 ## MongoDB Subqueries Carried Forward from Grails 9
 
@@ -176,6 +210,7 @@ Grails 10 includes the Spring Security Core X.509 entry-point change carried by 
 - [ ] Requests answered `406` or in another format than on Grails 9 have been checked against Spring MVC content negotiation, or `grails.mime.negotiation.spring: false` keeps the Grails rules.
 - [ ] An `@Bean` method or `beans` block bean named like a GORM for Hibernate 7 bean is meant to replace it.
 - [ ] No `beans` block of the configuration sets a property of `autoTimestampEventListener`; it names `hibernateAutoTimestampEventListener` or the factory bean instead.
+- [ ] The application and its tests start with circular references disallowed, or the application sets `spring.main.allow-circular-references: true` for a cycle it cannot remove yet.
 - [ ] The test suite passes on the target Grails 10 version.
 - [ ] The upgrade guide of the target version has been read section by section.
 
