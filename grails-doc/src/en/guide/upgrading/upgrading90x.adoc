@@ -2012,3 +2012,7 @@ The `org.apache.grails:grails-wrapper` jar is the Grails wrapper, the executable
 ===== Required Actions
 
 None for a project that runs the wrapper through `grailsw`, `grailsw.bat` or `java -jar grails-wrapper.jar`. A build or tool that calls the classes of the wrapper jar runs the wrapper instead.
+
+==== The Chained Transaction Manager Accepts a `transactionManager` an `@Bean` Method Declares
+
+With `grails.transaction.chainedTransactionManager.enabled` set, an application whose `transactionManager` is declared by an `@Bean` method, or by a factory method of another bean without a bean class, starts and has its transaction managers chained, where it failed at startup with `IllegalArgumentException: Name must not be null`.
