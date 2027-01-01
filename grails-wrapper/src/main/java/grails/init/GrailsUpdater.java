@@ -28,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -611,24 +612,32 @@ public class GrailsUpdater {
             throw unwritableHome(jarFile.getParent().toFile(), e);
         }
         System.err.println("...Moved " + (isLocal ? "local" : "remotely") + " downloaded jar to: " + jarFile.toAbsolutePath());
-        removeStaleParts(jarFile.getParent().toFile());
+        removeStaleParts(jarFile);
         return true;
     }
 
     /**
      * A wrapper that was killed while it downloaded leaves its file. One that is a day old is no download in
-     * progress.
+     * progress. Only a file as {@link #createPart} makes it is removed: a regular file, not a link, whose name is
+     * the name of the jar, a dot, a name of its own and {@code .part}. The directory of the version can be a link
+     * to a directory of the user, and anything else in it is not the wrapper's.
      */
-    private static void removeStaleParts(File directory) {
-        File[] parts = directory.listFiles((dir, name) -> name.endsWith(PART_SUFFIX));
+    private static void removeStaleParts(Path jarFile) {
+        String prefix = jarFile.getFileName() + ".";
+        File[] parts = jarFile.getParent().toFile().listFiles((dir, name) ->
+                name.startsWith(prefix) && name.endsWith(PART_SUFFIX) && name.length() > prefix.length() + PART_SUFFIX.length());
         if (parts == null) {
             return;
         }
         long now = System.currentTimeMillis();
-        for (File stale : parts) {
-            long modified = stale.lastModified();
-            if (modified > 0 && now - modified > STALE_PART_MILLIS) {
-                stale.delete();
+        for (File part : parts) {
+            try {
+                BasicFileAttributes attributes = Files.readAttributes(part.toPath(), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                if (attributes.isRegularFile() && now - attributes.lastModifiedTime().toMillis() > STALE_PART_MILLIS) {
+                    deleteQuietly(part.toPath());
+                }
+            } catch (IOException ignored) {
+                // another wrapper removed it in the meantime
             }
         }
     }

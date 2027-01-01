@@ -685,25 +685,87 @@ class GrailsUpdaterRepositoriesSpec extends Specification {
         System.clearProperty('grails.repo.url')
     }
 
-    def "the file of a download that a killed wrapper left a day ago is removed, one of today is not"() {
-        given:
+    /**
+     * After an install the wrapper removes what a wrapper that was killed while it downloaded left: a file that has
+     * the name of the jar, then a name of its own, then {@code .part}, and that is more than a day old. The directory
+     * of the version can be a link to a directory of the user, so everything else in it is kept.
+     */
+    @IgnoreIf({ os.windows && (data.linked || data.kind.startsWith('a link')) })
+    @Unroll
+    def "after an install, #kind named #name, #age, in a directory of the version that #place, is #outcome"() {
+        given: 'a repository that has the command line, and the directory of the version with the entry in it'
         File named = repository('named')
         publishRelease(named, '9.0.0', 'the command line')
         File versionDirectory = installed('9.0.0').parentFile
-        versionDirectory.mkdirs()
-        File old = new File(versionDirectory, 'grails-cli-9.0.0-all.jar.1.part')
-        old.text = 'part of a jar'
-        assert old.setLastModified(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(2))
-        File inProgress = new File(versionDirectory, 'grails-cli-9.0.0-all.jar.2.part')
-        inProgress.text = 'part of a jar'
+        File holder = versionDirectory
+        if (linked) {
+            holder = new File(dir, 'elsewhere/9.0.0')
+            holder.mkdirs()
+            versionDirectory.parentFile.mkdirs()
+            Files.createSymbolicLink(versionDirectory.toPath(), holder.toPath())
+        } else {
+            versionDirectory.mkdirs()
+        }
+        File entry = new File(holder, name)
+        File pointedTo = new File(dir, "kept by the user/${name}")
+        byte[] content = 'what was written there'.bytes
+        switch (kind) {
+            case 'a file':
+                entry.bytes = content
+                break
+            case 'a directory':
+                entry.mkdirs()
+                break
+            case 'a link to a file':
+                pointedTo.parentFile.mkdirs()
+                pointedTo.bytes = content
+                Files.createSymbolicLink(entry.toPath(), pointedTo.toPath())
+                break
+            case 'a link to a directory':
+                pointedTo.mkdirs()
+                Files.createSymbolicLink(entry.toPath(), pointedTo.toPath())
+                break
+        }
+        if (daysOld) {
+            // of a link, what it points to has the age a look through the link finds
+            File aged = kind.startsWith('a link') ? pointedTo : entry
+            assert aged.setLastModified(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(daysOld))
+        }
 
         when:
         Map result = update([named], [GrailsReleaseType.RELEASE], '9.0.0')
 
-        then:
+        then: 'the jar is installed, and the directory holds it and the entry unless the entry is removed'
         result.updated
-        !old.exists()
-        inProgress.exists()
+        CliJars.marker(installed('9.0.0')) == 'the command line'
+        holder.list().toList().sort() == (removed ? ['grails-cli-9.0.0-all.jar'] : ['grails-cli-9.0.0-all.jar', name].sort())
+
+        and: 'a link in the place of the directory of the version is kept'
+        !linked || Files.isSymbolicLink(versionDirectory.toPath())
+
+        and: 'an entry that is kept is as it was, and what a link points to is kept either way'
+        removed || kind != 'a file' || entry.bytes == content
+        kind != 'a directory' || removed || entry.isDirectory()
+        !kind.startsWith('a link') || Files.isSymbolicLink(entry.toPath())
+        kind != 'a link to a file' || pointedTo.bytes == content
+        kind != 'a link to a directory' || pointedTo.isDirectory()
+
+        where:
+        linked | name                              | kind                    | daysOld || removed
+        true   | 'archive.zip.part'                | 'a file'                | 2       || false
+        true   | 'grails-cli-9.0.0-all.jar.1.part' | 'a file'                | 2       || true
+        false  | 'archive.zip.part'                | 'a file'                | 2       || false
+        false  | 'grails-cli-9.0.0-all.jar.1.part' | 'a file'                | 2       || true
+        false  | 'grails-cli-9.0.0-all.jar.2.part' | 'a file'                | 0       || false
+        false  | 'grails-cli-9.0.0-all.jar.part'   | 'a file'                | 2       || false
+        false  | 'grails-cli-8.0.0-all.jar.3.part' | 'a file'                | 2       || false
+        false  | 'grails-cli-9.0.0-all.jar.4.part' | 'a directory'           | 2       || false
+        false  | 'grails-cli-9.0.0-all.jar.5.part' | 'a link to a file'      | 2       || false
+        false  | 'grails-cli-9.0.0-all.jar.6.part' | 'a link to a directory' | 2       || false
+
+        age = daysOld ? "${daysOld} days old" : 'of today'
+        place = linked ? 'is a link to a directory of the user' : 'the wrapper made'
+        outcome = removed ? 'removed' : 'kept'
     }
 
     def "the user and the password of a repository URL are in no message"() {
