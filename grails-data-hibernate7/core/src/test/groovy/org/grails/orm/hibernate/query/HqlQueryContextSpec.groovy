@@ -316,6 +316,50 @@ class HqlQueryContextSpec extends Specification {
         then:
         ctx.targetClass() == HqlQueryContextSpecBook
     }
+
+    void "prepare skips IN expansion when parameter is reused outside IN, in tuple IN, or in position()"() {
+        when:
+        def reusedCtx = HqlQueryContext.prepare(bookEntity,
+                "from HqlQueryContextSpecBook b where :ids is null or b.id in (:ids)",
+                [ids: [1L, 2L]], null, [:], [:], false, false)
+        def tupleCtx = HqlQueryContext.prepare(bookEntity,
+                "from HqlQueryContextSpecBook b where (b.title, b.pages) in (:pairs)",
+                [pairs: [['a', 1] as Object[], ['b', 2] as Object[]]], null, [:], [:], false, false)
+        def tupleSimpleCtx = HqlQueryContext.prepare(bookEntity,
+                "from HqlQueryContextSpecBook b where (b.title, b.pages) in (:pairs)",
+                [pairs: ['a', 'b']], null, [:], [:], false, false)
+        def positionCtx = HqlQueryContext.prepare(bookEntity,
+                "from HqlQueryContextSpecBook b where position('a' in :vals) > 0",
+                [vals: ['a', 'b']], null, [:], [:], false, false)
+        def nativeCtx = HqlQueryContext.prepare(bookEntity,
+                "select * from hql_query_context_spec_book where id in (:ids)",
+                [ids: [1L, 2L, 3L]], null, [:], [:], true, false)
+
+        then:
+        reusedCtx.hql() == "from HqlQueryContextSpecBook b where :ids is null or b.id in (:ids)"
+        reusedCtx.parameters().named().containsKey('ids')
+        tupleCtx.hql() == "from HqlQueryContextSpecBook b where (b.title, b.pages) in (:pairs)"
+        tupleSimpleCtx.hql() == "from HqlQueryContextSpecBook b where (b.title, b.pages) in (:pairs)"
+        positionCtx.hql() == "from HqlQueryContextSpecBook b where position('a' in :vals) > 0"
+        nativeCtx.hql() == "select * from hql_query_context_spec_book where id in (:ids)"
+        nativeCtx.parameters().named() == [ids: [1L, 2L, 3L]]
+    }
+
+    void "prepare expands eligible IN parameter with power-of-2 padding and preserves literal/comment text"() {
+        when:
+        def ctx = HqlQueryContext.prepare(bookEntity,
+                "/* in (:ids) */ from HqlQueryContextSpecBook b where b.title = 'in (:ids)' and b.id in (:ids)",
+                [ids: [10L, 20L, 30L]], null, [:], [:], false, false)
+
+        then:
+        ctx.hql() == "/* in (:ids) */ from HqlQueryContextSpecBook b where b.title = 'in (:ids)' and b.id in (:__gorm_in_0_0, :__gorm_in_0_1, :__gorm_in_0_2, :__gorm_in_0_3)"
+        ctx.parameters().named() == [
+                __gorm_in_0_0: 10L,
+                __gorm_in_0_1: 20L,
+                __gorm_in_0_2: 30L,
+                __gorm_in_0_3: 30L
+        ]
+    }
 }
 
 @Entity

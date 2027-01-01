@@ -101,7 +101,7 @@ public interface HqlQueryMethods {
                 Object val = convertValue(value);
                 if (val instanceof Collection) {
                     d.setParameterList(key, (Collection<?>) val);
-                } else if (val != null && val.getClass().isArray()) {
+                } else if (val instanceof Object[]) {
                     d.setParameterList(key, (Object[]) val);
                 } else {
                     d.setParameter(key, val);

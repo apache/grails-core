@@ -19,13 +19,17 @@
 package org.grails.orm.hibernate.query;
 
 import java.lang.reflect.Array;
+import java.util.AbstractList;
+import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.RandomAccess;
+import java.util.Set;
+import java.util.function.BiConsumer;
 
 import groovy.lang.GString;
 
@@ -41,33 +45,51 @@ public record QueryParameters(
         Map<String, Object> namedParams,
         List<Object> positionalParams) {
 
+    private static final Class<?> SINGLETON_MAP_CLASS = Collections.singletonMap("", null).getClass();
+    private static final Class<?> SINGLETON_LIST_CLASS = Collections.singletonList(null).getClass();
+    private static final QueryParameters EMPTY = new QueryParameters(Collections.emptyMap(), Collections.emptyList());
+
     public record Expanded(String query, QueryParameters parameters) {}
 
     public QueryParameters {
-        namedParams = namedParams == null ?
-                Collections.emptyMap() :
-                Collections.unmodifiableMap(new HashMap<>(namedParams));
-        positionalParams = positionalParams == null ?
-                Collections.emptyList() :
-                Collections.unmodifiableList(new ArrayList<>(positionalParams));
+        if (namedParams == null || namedParams.isEmpty()) {
+            namedParams = Collections.emptyMap();
+        } else if (namedParams.getClass() != SINGLETON_MAP_CLASS && !(namedParams instanceof OwnedUnmodifiableMap)) {
+            namedParams = Collections.unmodifiableMap(new HashMap<>(namedParams));
+        }
+
+        if (positionalParams == null || positionalParams.isEmpty()) {
+            positionalParams = Collections.emptyList();
+        } else if (positionalParams.getClass() != SINGLETON_LIST_CLASS && !(positionalParams instanceof OwnedUnmodifiableList)) {
+            positionalParams = Collections.unmodifiableList(new ArrayList<>(positionalParams));
+        }
     }
 
     public static QueryParameters of(Map<String, Object> named, Collection<Object> positional) {
-        var namedCopy = Optional.ofNullable(named)
-                .map(HashMap::new)
-                .orElseGet(HashMap::new);
-        var positionalCopy = Optional.ofNullable(positional)
-                .map(ArrayList::new)
-                .orElseGet(ArrayList::new);
-
-        namedCopy.replaceAll((k, v) -> convertValue(v));
-        positionalCopy.replaceAll(QueryParameters::convertValue);
-
+        boolean hasNamed = named != null && !named.isEmpty();
+        boolean hasPositional = positional != null && !positional.isEmpty();
+        if (!hasNamed && !hasPositional) {
+            return EMPTY;
+        }
+        Map<String, Object> namedCopy = hasNamed ? copyAndConvertNamed(named) : Collections.emptyMap();
+        List<Object> positionalCopy = hasPositional ? copyAndConvertPositional(positional) : Collections.emptyList();
         return new QueryParameters(namedCopy, positionalCopy);
     }
 
+    static QueryParameters ofOwned(Map<String, Object> ownedNamed, List<Object> positional) {
+        Map<String, Object> wrappedNamed;
+        if (ownedNamed == null || ownedNamed.isEmpty()) {
+            wrappedNamed = Collections.emptyMap();
+        } else if (ownedNamed.getClass() == SINGLETON_MAP_CLASS || ownedNamed instanceof OwnedUnmodifiableMap) {
+            wrappedNamed = ownedNamed;
+        } else {
+            wrappedNamed = new OwnedUnmodifiableMap(ownedNamed);
+        }
+        return new QueryParameters(wrappedNamed, positional);
+    }
+
     public static QueryParameters empty() {
-        return new QueryParameters(Collections.emptyMap(), Collections.emptyList());
+        return EMPTY;
     }
 
     public Map<String, Object> named() {
@@ -90,6 +112,26 @@ public record QueryParameters(
         return namedParams.isEmpty() && positionalParams.isEmpty();
     }
 
+    boolean hasMultiValuedNamed() {
+        if (namedParams.isEmpty()) {
+            return false;
+        }
+        if (namedParams instanceof OwnedUnmodifiableMap owned) {
+            for (Object value : owned.delegate.values()) {
+                if (value instanceof Collection<?> || value instanceof Object[]) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        for (Object value : namedParams.values()) {
+            if (value instanceof Collection<?> || value instanceof Object[]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Expands any {@link GString} expressions in the query into bound parameters and converts all
      * parameter values.
@@ -100,22 +142,58 @@ public record QueryParameters(
             Collection<Object> positionalParams,
             boolean isNative) {
 
-        var namedCopy = Optional.ofNullable(namedParams)
-                .map(HashMap::new)
-                .orElseGet(HashMap::new);
+        if (!(queryCharseq instanceof GString)) {
+            String raw = queryCharseq instanceof String s ?
+                    s :
+                    (queryCharseq != null ? queryCharseq.toString() : "");
+            String resolved = normalizeMultiLineQueryString(raw);
+            return new Expanded(resolved, of(namedParams, positionalParams));
+        }
 
-        var positionalCopy = Optional.ofNullable(positionalParams)
-                .map(ArrayList::new)
-                .orElseGet(ArrayList::new);
+        boolean hasPositional = positionalParams != null && !positionalParams.isEmpty();
+        if (!hasPositional) {
+            Map<String, Object> namedCopy = namedParams != null && !namedParams.isEmpty() ?
+                    new HashMap<>(namedParams) :
+                    new HashMap<>(4);
+            String resolved = resolveHql(queryCharseq, namedCopy);
+            namedCopy.replaceAll((k, v) -> convertValue(v));
+            Map<String, Object> finalNamed = namedCopy.isEmpty() ?
+                    Collections.emptyMap() :
+                    new OwnedUnmodifiableMap(namedCopy);
+            return new Expanded(resolved, new QueryParameters(finalNamed, Collections.emptyList()));
+        }
 
-        String resolved = positionalCopy.isEmpty() ?
-                resolveHql(queryCharseq, namedCopy) :
-                resolveHql(queryCharseq, isNative, positionalCopy);
-
-        namedCopy.replaceAll((k, v) -> convertValue(v));
+        List<Object> positionalCopy = new ArrayList<>(positionalParams);
+        String resolved = resolveHql(queryCharseq, isNative, positionalCopy);
         positionalCopy.replaceAll(QueryParameters::convertValue);
+        Map<String, Object> finalNamed = namedParams != null && !namedParams.isEmpty() ?
+                copyAndConvertNamed(namedParams) :
+                Collections.emptyMap();
+        return new Expanded(resolved, new QueryParameters(finalNamed, new OwnedUnmodifiableList(positionalCopy)));
+    }
 
-        return new Expanded(resolved, new QueryParameters(namedCopy, positionalCopy));
+    private static Map<String, Object> copyAndConvertNamed(Map<String, Object> named) {
+        if (named.size() == 1) {
+            Map.Entry<String, Object> entry = named.entrySet().iterator().next();
+            return Collections.singletonMap(entry.getKey(), convertValue(entry.getValue()));
+        }
+        Map<String, Object> copy = HashMap.newHashMap(named.size());
+        for (Map.Entry<String, Object> entry : named.entrySet()) {
+            copy.put(entry.getKey(), convertValue(entry.getValue()));
+        }
+        return new OwnedUnmodifiableMap(copy);
+    }
+
+    private static List<Object> copyAndConvertPositional(Collection<Object> positional) {
+        if (positional.size() == 1) {
+            Object single = positional instanceof List<Object> list ? list.get(0) : positional.iterator().next();
+            return Collections.singletonList(convertValue(single));
+        }
+        List<Object> copy = new ArrayList<>(positional.size());
+        for (Object item : positional) {
+            copy.add(convertValue(item));
+        }
+        return new OwnedUnmodifiableList(copy);
     }
 
     static @Nullable String resolveHql(CharSequence queryCharseq, Map<String, Object> namedParams) {
@@ -182,27 +260,144 @@ public record QueryParameters(
     }
 
     public static Object convertValue(Object value) {
+        if (value == null || value instanceof String || value instanceof Number || value instanceof Boolean) {
+            return value;
+        }
         if (value instanceof CharSequence) {
             return value.toString();
         }
         if (value instanceof Collection<?> coll) {
-            List<Object> newList = new ArrayList<>(coll.size());
-            for (Object o : coll) {
-                newList.add(convertValue(o));
+            if (coll.isEmpty()) {
+                return coll;
             }
-            return newList;
+            if (coll instanceof List<?> list) {
+                int size = list.size();
+                List<Object> converted = null;
+                for (int i = 0; i < size; i++) {
+                    Object elem = list.get(i);
+                    Object conv = convertValue(elem);
+                    if (converted == null && conv != elem) {
+                        converted = new ArrayList<>(size);
+                        for (int j = 0; j < i; j++) {
+                            converted.add(list.get(j));
+                        }
+                    }
+                    if (converted != null) {
+                        converted.add(conv);
+                    }
+                }
+                return converted != null ? converted : coll;
+            }
+            List<Object> converted = null;
+            int index = 0;
+            for (Object elem : coll) {
+                Object conv = convertValue(elem);
+                if (converted == null && conv != elem) {
+                    converted = new ArrayList<>(coll.size());
+                    int j = 0;
+                    for (Object prev : coll) {
+                        if (j++ == index) {
+                            break;
+                        }
+                        converted.add(prev);
+                    }
+                }
+                if (converted != null) {
+                    converted.add(conv);
+                }
+                index++;
+            }
+            return converted != null ? converted : coll;
         }
-        if (value != null && value.getClass().isArray()) {
-            int length = Array.getLength(value);
+        if (value.getClass().isArray()) {
             Class<?> componentType = value.getClass().getComponentType();
-            Class<?> targetComponent = (componentType == CharSequence.class || CharSequence.class.isAssignableFrom(componentType)) ?
-                    String.class : componentType;
-            Object newArray = Array.newInstance(targetComponent, length);
-            for (int i = 0; i < length; i++) {
-                Array.set(newArray, i, convertValue(Array.get(value, i)));
+            if (componentType.isPrimitive() || componentType == String.class) {
+                return value;
             }
-            return newArray;
+            Object[] arr = (Object[]) value;
+            boolean narrowToString = CharSequence.class.isAssignableFrom(componentType);
+            Class<?> targetComponent = narrowToString ? String.class : componentType;
+            Object[] converted = narrowToString ? (Object[]) Array.newInstance(targetComponent, arr.length) : null;
+            for (int i = 0; i < arr.length; i++) {
+                Object elem = arr[i];
+                Object conv = convertValue(elem);
+                if (converted == null && conv != elem) {
+                    converted = (Object[]) Array.newInstance(targetComponent, arr.length);
+                    System.arraycopy(arr, 0, converted, 0, i);
+                }
+                if (converted != null) {
+                    converted[i] = conv;
+                }
+            }
+            return converted != null ? converted : value;
         }
         return value;
+    }
+
+    private static final class OwnedUnmodifiableMap extends AbstractMap<String, Object> {
+
+        private final Map<String, Object> delegate;
+        private transient Set<Entry<String, Object>> entrySetView;
+
+        OwnedUnmodifiableMap(Map<String, Object> owned) {
+            this.delegate = owned;
+        }
+
+        @Override
+        public int size() {
+            return delegate.size();
+        }
+
+        @Override
+        public boolean isEmpty() {
+            return delegate.isEmpty();
+        }
+
+        @Override
+        public boolean containsKey(Object key) {
+            return delegate.containsKey(key);
+        }
+
+        @Override
+        public boolean containsValue(Object value) {
+            return delegate.containsValue(value);
+        }
+
+        @Override
+        public Object get(Object key) {
+            return delegate.get(key);
+        }
+
+        @Override
+        public Set<Entry<String, Object>> entrySet() {
+            if (entrySetView == null) {
+                entrySetView = Collections.unmodifiableMap(delegate).entrySet();
+            }
+            return entrySetView;
+        }
+
+        @Override
+        public void forEach(BiConsumer<? super String, ? super Object> action) {
+            delegate.forEach(action);
+        }
+    }
+
+    private static final class OwnedUnmodifiableList extends AbstractList<Object> implements RandomAccess {
+
+        private final List<Object> delegate;
+
+        OwnedUnmodifiableList(List<Object> owned) {
+            this.delegate = owned;
+        }
+
+        @Override
+        public Object get(int index) {
+            return delegate.get(index);
+        }
+
+        @Override
+        public int size() {
+            return delegate.size();
+        }
     }
 }

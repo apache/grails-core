@@ -22,7 +22,6 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 import jakarta.annotation.Nullable;
 
@@ -113,9 +112,17 @@ public record HqlQueryContext(
         QueryParameters parameters = expanded.parameters();
 
         HqlText reading = isNative ? null : HqlText.of(resolved);
-        var hql = Optional.ofNullable(isNative || isUpdate ? resolved : reading.normalized())
-                .filter(s -> !s.trim().isEmpty())
-                .orElseGet(() -> "from %s".formatted(entity.getName()));
+        String candidate = isNative || isUpdate ? resolved : reading.normalized();
+        boolean defaulted = candidate == null || isEmptyOrAsciiWhitespace(candidate);
+        String hql = defaulted ? "from " + entity.getName() : candidate;
+
+        if (!isNative && !defaulted && parameters.hasMultiValuedNamed()) {
+            HqlInClausePlan.Expansion inExpansion = reading.inClausePlan(hql).expand(parameters);
+            if (inExpansion != null) {
+                hql = inExpansion.hql();
+                parameters = inExpansion.parameters();
+            }
+        }
 
         Class<?> targetClass = targetClassOverride != null ? targetClassOverride :
                 isNative ? entity.getJavaClass() : reading.target(entity.getJavaClass());
@@ -129,6 +136,15 @@ public record HqlQueryContext(
                 settings,
                 isUpdate,
                 isNative);
+    }
+
+    private static boolean isEmptyOrAsciiWhitespace(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) > ' ') {
+                return false;
+            }
+        }
+        return true;
     }
 
     // ─── Backwards Compatibility Accessors ────────────────────────────────────

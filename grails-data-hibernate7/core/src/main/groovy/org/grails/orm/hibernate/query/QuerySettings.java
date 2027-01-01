@@ -21,7 +21,7 @@ package org.grails.orm.hibernate.query;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.stream.Collectors;
+import java.util.Set;
 
 import org.hibernate.jpa.AvailableHints;
 
@@ -35,19 +35,24 @@ public record QuerySettings(
         Map<String, Object> querySettings,
         Map<String, Object> hints) {
 
+    private static final QuerySettings EMPTY = new QuerySettings(Collections.emptyMap(), Collections.emptyMap());
+
     public QuerySettings {
-        querySettings = querySettings == null ?
+        querySettings = (querySettings == null || querySettings.isEmpty()) ?
                 Collections.emptyMap() :
                 Collections.unmodifiableMap(new HashMap<>(querySettings));
         hints = filterHints(hints);
     }
 
     public static QuerySettings of(Map<String, Object> settings, Map<String, Object> hints) {
+        if ((settings == null || settings.isEmpty()) && (hints == null || hints.isEmpty())) {
+            return EMPTY;
+        }
         return new QuerySettings(settings, hints);
     }
 
     public static QuerySettings empty() {
-        return new QuerySettings(Collections.emptyMap(), Collections.emptyMap());
+        return EMPTY;
     }
 
     public Map<String, Object> settings() {
@@ -78,8 +83,16 @@ public record QuerySettings(
         if (hints == null || hints.isEmpty()) {
             return Collections.emptyMap();
         }
-        return hints.entrySet().stream()
-                .filter(e -> AvailableHints.getDefinedHints().contains(e.getKey()))
-                .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
+        Set<String> definedHints = AvailableHints.getDefinedHints();
+        Map<String, Object> filtered = null;
+        for (Map.Entry<String, Object> entry : hints.entrySet()) {
+            if (definedHints.contains(entry.getKey())) {
+                if (filtered == null) {
+                    filtered = HashMap.newHashMap(hints.size());
+                }
+                filtered.put(entry.getKey(), entry.getValue());
+            }
+        }
+        return filtered == null ? Collections.emptyMap() : Collections.unmodifiableMap(filtered);
     }
 }

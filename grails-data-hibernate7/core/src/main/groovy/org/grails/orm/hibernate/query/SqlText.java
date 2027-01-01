@@ -100,6 +100,26 @@ final class SqlText {
         return new SqlText(text, SqlSyntax.HQL);
     }
 
+    /** Returns whether the character at {@code index} is plain text (outside quotes and comments). */
+    boolean isPlain(int index) {
+        return kind[index] == PLAIN;
+    }
+
+    /** Returns whether the character at {@code index} is inside a comment. */
+    boolean isComment(int index) {
+        return kind[index] >= BLOCK_COMMENT;
+    }
+
+    /** Returns the parenthesis/bracket nesting depth at {@code index}. */
+    int depthAt(int index) {
+        return depth[index];
+    }
+
+    /** Returns the length of the scanned text. */
+    int length() {
+        return text.length();
+    }
+
     /**
      * Returns the index of {@code keyword} at or after {@code fromIndex}, outside string literals, quoted identifiers,
      * comments and parentheses, where it starts a word: {@code select} in {@code preselect} or in {@code b.select} is

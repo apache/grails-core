@@ -20,6 +20,7 @@
 package org.grails.orm.hibernate.query;
 
 import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
 
 import jakarta.annotation.Nullable;
 
@@ -42,6 +43,17 @@ final class HqlText {
     private static final String NEW = HqlKeyword.NEW.text();
     private static final String SYNTHETIC_ALIAS = "e";
 
+    private static final int MAX_CACHE_SIZE = 2048;
+    private static final int MAX_CACHED_HQL_LENGTH = 8192;
+    private static final ConcurrentHashMap<String, HqlText> CACHE = new ConcurrentHashMap<>(256);
+
+    private static final int TARGET_ENTITY = 0;
+    private static final int TARGET_NULL = 1;
+    private static final int TARGET_OBJECT = 2;
+    private static final int TARGET_OBJECT_ARRAY = 3;
+
+    private static final HqlText EMPTY = new HqlText("");
+
     private final String text;
     private final int selectIndex;
     private final int fromIndex;
@@ -53,6 +65,9 @@ final class HqlText {
     /** The select clause the normalized query has, in lower case, and the alias of its root. */
     private final @Nullable String normalizedClause;
     private final @Nullable String normalizedRootAlias;
+    private final int targetKind;
+    private volatile @Nullable HqlInClausePlan normalizedInClausePlan;
+    private volatile @Nullable HqlInClausePlan rawInClausePlan;
 
     private HqlText(String hql) {
         text = hql.trim();
@@ -106,6 +121,28 @@ final class HqlText {
         normalized = rewritten;
         normalizedClause = rewrittenClause;
         normalizedRootAlias = rewrittenRootAlias;
+        targetKind = computeTargetKind(projectionCount, normalizedClause, normalizedRootAlias);
+    }
+
+    private static int computeTargetKind(
+            int projectionCount, @Nullable String normalizedClause, @Nullable String normalizedRootAlias) {
+        return switch (projectionCount) {
+            case 0 -> TARGET_ENTITY;
+            case 1 -> {
+                if (normalizedClause != null && (normalizedClause.startsWith("count(") ||
+                        normalizedClause.startsWith("sum(") ||
+                        normalizedClause.startsWith("avg(") ||
+                        normalizedClause.startsWith("min(") ||
+                        normalizedClause.startsWith("max("))) {
+                    yield TARGET_NULL;
+                }
+                boolean root = normalizedClause == null ||
+                        (normalizedRootAlias != null &&
+                        normalizedClause.equals(normalizedRootAlias.toLowerCase(Locale.ROOT)));
+                yield root ? TARGET_ENTITY : TARGET_OBJECT;
+            }
+            default -> TARGET_OBJECT_ARRAY;
+        };
     }
 
     /**
@@ -121,9 +158,45 @@ final class HqlText {
         return new String(chars);
     }
 
-    /** Reads the HQL once; {@code null} reads as an empty query. */
+    /** Reads the HQL once (cached up to {@link #MAX_CACHE_SIZE} distinct queries); {@code null} reads as an empty query. */
     static HqlText of(@Nullable CharSequence hql) {
-        return new HqlText(hql == null ? "" : hql.toString());
+        if (hql == null || hql.isEmpty()) {
+            return EMPTY;
+        }
+        String raw = hql instanceof String s ? s : hql.toString();
+        HqlText cached = CACHE.get(raw);
+        if (cached != null) {
+            return cached;
+        }
+        HqlText parsed = new HqlText(raw);
+        if (raw.length() <= MAX_CACHED_HQL_LENGTH) {
+            if (CACHE.size() >= MAX_CACHE_SIZE) {
+                CACHE.clear();
+            }
+            HqlText existing = CACHE.putIfAbsent(raw, parsed);
+            if (existing != null) {
+                return existing;
+            }
+        }
+        return parsed;
+    }
+
+    /** Returns the cached {@link HqlInClausePlan} for the given HQL form of this reading. */
+    HqlInClausePlan inClausePlan(String targetHql) {
+        if (targetHql.equals(normalized)) {
+            HqlInClausePlan plan = normalizedInClausePlan;
+            if (plan == null) {
+                plan = HqlInClausePlan.analyze(normalized);
+                normalizedInClausePlan = plan;
+            }
+            return plan;
+        }
+        HqlInClausePlan plan = rawInClausePlan;
+        if (plan == null) {
+            plan = HqlInClausePlan.analyze(targetHql);
+            rawInClausePlan = plan;
+        }
+        return plan;
     }
 
     /** The HQL as given, trimmed. */
@@ -168,18 +241,10 @@ final class HqlText {
      * projection and {@code Object[]} for several.
      */
     @Nullable Class<?> target(Class<?> entityClass) {
-        return switch (projectionCount) {
-            case 0 -> entityClass;
-            case 1 -> {
-                String clause = normalizedClause;
-                if (clause != null && (clause.startsWith("count(") || clause.startsWith("sum(") ||
-                        clause.startsWith("avg(") || clause.startsWith("min(") || clause.startsWith("max("))) {
-                    yield null;
-                }
-                boolean root = clause == null ||
-                        (normalizedRootAlias != null && clause.equals(normalizedRootAlias.toLowerCase(Locale.ROOT)));
-                yield root ? entityClass : Object.class;
-            }
+        return switch (targetKind) {
+            case TARGET_ENTITY -> entityClass;
+            case TARGET_NULL -> null;
+            case TARGET_OBJECT -> Object.class;
             default -> Object[].class;
         };
     }
