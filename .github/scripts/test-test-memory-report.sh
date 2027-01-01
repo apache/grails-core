@@ -1,0 +1,573 @@
+#!/bin/bash
+
+#
+#  Licensed to the Apache Software Foundation (ASF) under one
+#  or more contributor license agreements.  See the NOTICE file
+#  distributed with this work for additional information
+#  regarding copyright ownership.  The ASF licenses this file
+#  to you under the Apache License, Version 2.0 (the
+#  "License"); you may not use this file except in compliance
+#  with the License.  You may obtain a copy of the License at
+#
+#    https://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing,
+#  software distributed under the License is distributed on an
+#  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+#  KIND, either express or implied.  See the License for the
+#  specific language governing permissions and limitations
+#  under the License.
+#
+
+# Tests test-memory-report.sh (reading the garbage collection logs of test JVMs, merging, rendering) and
+# test-memory-github.sh (finding the baseline, writing the pull request comment), the second with a stand-in for gh
+# that answers from files and records what it is asked. The garbage collection logs are lines the JVMs of JDK 17 and
+# JDK 25 wrote. Needs bash, jq, zip and unzip.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+report="$here/test-memory-report.sh"
+github="$here/test-memory-github.sh"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+failures=0 checks=0
+pass() { checks=$((checks + 1)); echo "ok   $1"; }
+fail() { checks=$((checks + 1)); failures=$((failures + 1)); echo "FAIL $1"; }
+# check <name> <command...>: the command succeeds.
+check() { local name=$1; shift; if "$@"; then pass "$name"; else fail "$name"; fi; }
+# has <file> <text>: the file holds the text, literally.
+has() { grep -qF -- "$2" "$1"; }
+lacks() { ! grep -qF -- "$2" "$1"; }
+# field <json file> <jq path> <expected>
+field() { [[ "$(jq -r "$2" "$1")" == "$3" ]] || { echo "     $2 is $(jq -r "$2" "$1"), not $3" >&2; return 1; }; }
+
+# The garbage collection logs, as the JVMs write them with -Xlog:gc,gc+init,gc+metaspace,gc+exit*.
+g1_jdk17() {
+    cat << 'EOF'
+[0.006s][info][gc] Using G1
+[0.007s][info][gc,init] Version: 17.0.18+10-LTS (release)
+[0.007s][info][gc,init] Heap Max Capacity: 768M
+[0.009s][info][gc,metaspace] CDS archive(s) mapped at: [0x0000009000000000-0x0000009000bc4000-0x0000009000bc4000), size 12337152, SharedBaseAddress: 0x0000009000000000, ArchiveRelocationMode: 1.
+[0.477s][info][gc,metaspace] GC(0) Metaspace: 11522K(11776K)->11522K(11776K) NonClass: 10083K(10240K)->10083K(10240K) Class: 1438K(1536K)->1438K(1536K)
+[0.477s][info][gc          ] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 51M->9M(256M) 3.231ms
+[0.964s][info][gc          ] GC(3) Concurrent Mark Cycle
+[0.967s][info][gc          ] GC(3) Pause Remark 300M->290M(512M) 0.892ms
+[0.968s][info][gc          ] GC(3) Pause Cleanup 291M->291M(512M) 0.036ms
+[0.969s][info][gc          ] GC(3) Concurrent Mark Cycle 4.679ms
+[1.099s][info][gc,metaspace] GC(4) Metaspace: 24852K(25344K)->24852K(25344K) NonClass: 21296K(21568K)->21296K(21568K) Class: 3556K(3776K)->3556K(3776K)
+[1.099s][info][gc          ] GC(4) Pause Young (Normal) (G1 Preventive Collection) 244M->117M(512M) 1.791ms
+[1.200s][info][gc          ] GC(5) Pause Full (System.gc()) 200M->100M(512M) 30.123ms
+[1.394s][info][gc,heap,exit] Heap
+[1.394s][info][gc,heap,exit]  garbage-first heap   total 524288K, used 203776K [0x0000007000800000, 0x0000007040800000)
+[1.394s][info][gc,heap,exit]   region size 1024K, 24 young (24576K), 3 survivors (3072K)
+[1.394s][info][gc,heap,exit]  Metaspace       used 28094K, committed 28736K, reserved 1114112K
+[1.394s][info][gc,heap,exit]   class space    used 3954K, committed 4224K, reserved 1048576K
+EOF
+}
+g1_jdk25() {
+    cat << 'EOF'
+[0.007s][info][gc,init] CardTable entry size: 512
+[0.007s][info][gc     ] Using G1
+[0.008s][info][gc,init] Version: 25.0.4+9-LTS (release)
+[0.008s][info][gc,init] Heap Max Capacity: 768M
+[0.278s][info][gc,metaspace] GC(0) Metaspace: 9790K(9984K)->9790K(9984K) NonClass: 8600K(8704K)->8600K(8704K) Class: 1190K(1280K)->1190K(1280K)
+[0.278s][info][gc          ] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 400M->150M(600M) 2.861ms
+[0.300s][info][gc,metaspace] GC(1) Metaspace: 9790K(9984K)->9790K(9984K) NonClass: 8600K(8704K)->8600K(8704K) Class: 1190K(1280K)->1190K(1280K)
+[0.300s][info][gc          ] GC(1) Pause Full (G1 Compaction Pause) 500M->160M(600M) 20.100ms
+[0.447s][info][gc,exit     ] Heap
+[0.447s][info][gc,exit     ]  garbage-first heap   total reserved 786432K, committed 614400K, used 184320K [0x0000000124000000, 0x000000012c000000)
+[0.447s][info][gc,exit     ]   region size 1024K, 19 young (19456K), 6 survivors (6144K)
+[0.447s][info][gc,exit     ]  Metaspace       used 9794K, committed 9984K, reserved 1114112K
+[0.447s][info][gc,exit     ]   class space    used 1194K, committed 1280K, reserved 1048576K
+EOF
+}
+serial_jdk17() {
+    cat << 'EOF'
+[0.004s][info][gc] Using Serial
+[0.004s][info][gc,init] Heap Max Capacity: 64M
+[0.100s][info][gc,metaspace] GC(0) Metaspace: 9000K(9600K)->9000K(9600K) NonClass: 8000K(8320K)->8000K(8320K) Class: 1000K(1280K)->1000K(1280K)
+[0.100s][info][gc          ] GC(0) Pause Young (Allocation Failure) 17M->2M(61M) 3.600ms
+[0.381s][info][gc,heap,exit] Heap
+[0.381s][info][gc,heap,exit]  def new generation   total 19648K, used 10000K [0x0000000123000000, 0x0000000124550000, 0x0000000124550000)
+[0.381s][info][gc,heap,exit]   eden space 17472K,  57% used [0x0000000123000000, 0x0000000124102a70, 0x0000000124110000)
+[0.381s][info][gc,heap,exit]  tenured generation   total 43712K, used 20000K [0x0000000124550000, 0x0000000127000000, 0x0000000127000000)
+[0.381s][info][gc,heap,exit]    the space 43712K,  45% used [0x0000000124550000, 0x0000000126f69650, 0x0000000126f69800, 0x0000000127000000)
+[0.381s][info][gc,heap,exit]  Metaspace       used 9332K, committed 9600K, reserved 1114112K
+[0.381s][info][gc,heap,exit]   class space    used 1139K, committed 1280K, reserved 1048576K
+EOF
+}
+# A JVM that was killed: its log ends without the heap summary of its exit.
+parallel_jdk25_killed() {
+    cat << 'EOF'
+[0.005s][info][gc          ] Using Parallel
+[0.006s][info][gc,init     ] Heap Max Capacity: 512M
+[0.100s][info][gc,metaspace] GC(0) Metaspace: 20M(21M)->20M(21M) NonClass: 18M(19M)->18M(19M) Class: 2M(2M)->2M(2M)
+[0.100s][info][gc          ] GC(0) Pause Young (Allocation Failure) 128M->100M(490M) 3.000ms
+[0.200s][info][gc,metaspace] GC(1) Metaspace: 20M(21M)->20M(21M) NonClass: 18M(19M)->18M(19M) Class: 2M(2M)->2M(2M)
+[0.200s][info][gc          ] GC(1) Pause Full (Ergonomics) 480M->470M(490M) 30.000ms
+EOF
+}
+small_g1() {
+    cat << 'EOF'
+[0.006s][info][gc] Using G1
+[0.007s][info][gc,init] Heap Max Capacity: 512M
+[0.477s][info][gc          ] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 100M->50M(256M) 3.231ms
+[1.394s][info][gc,heap,exit] Heap
+[1.394s][info][gc,heap,exit]  garbage-first heap   total 262144K, used 81920K [0x0000007000800000, 0x0000007040800000)
+[1.394s][info][gc,heap,exit]  Metaspace       used 20000K, committed 20480K, reserved 1114112K
+EOF
+}
+
+# A Test task's directory in a project's build directory: its task.json, and a log for each JVM.
+task_dir() {
+    local dir=$1 build=$2 task=$3
+    mkdir -p "$dir"
+    printf '{"format":1,"build":"%s","task":"%s","maxHeapSize":"768m","maxParallelForks":4,"forkEvery":50}\n' "$build" "$task" > "$dir/task.json"
+}
+
+echo "== Reading the logs of the test JVMs"
+ws="$work/workspace"
+task_dir "$ws/mod-a/build/test-memory/test" root :mod-a:test
+g1_jdk17 > "$ws/mod-a/build/test-memory/test/gc-101-2027-01-01_10-00-00.log"
+g1_jdk25 > "$ws/mod-a/build/test-memory/test/gc-102-2027-01-01_10-00-01.log"
+echo 'not a log' > "$ws/mod-a/build/test-memory/test/notes.txt"
+task_dir "$ws/mod-a/build/test-memory/integrationTest" root :mod-a:integrationTest
+serial_jdk17 > "$ws/mod-a/build/test-memory/integrationTest/gc-103-2027-01-01_10-00-02.log"
+task_dir "$ws/mod-b/build/test-memory/test" root :mod-b:test
+parallel_jdk25_killed > "$ws/mod-b/build/test-memory/test/gc-104-2027-01-01_10-00-03.log"
+small_g1 > "$ws/mod-b/build/test-memory/test/gc-105-2027-01-01_10-00-04.log"
+task_dir "$ws/mod-c/build/test-memory/test" root :mod-c:test
+task_dir "$ws/grails-gradle/plugins/build/test-memory/test" grails-gradle :grails-gradle-plugins:test
+small_g1 > "$ws/grails-gradle/plugins/build/test-memory/test/gc-106-2027-01-01_10-00-05.log"
+# A task.json anywhere else is not a Test task's.
+mkdir -p "$ws/src" && echo '{"format":1,"build":"root","task":":elsewhere:test"}' > "$ws/src/task.json"
+
+job="$work/job.json"
+check "collect writes the report of the job" "$report" collect "Build (ubuntu, Java 17)" "$job" "$ws"
+t='.tasks[] | select(.task == ":mod-a:test")'
+check "a task with two JVMs, of JDK 17 and JDK 25, has the highest values of the two" \
+    field "$job" "[$t | .workers, .exited, .heapMax, .peakUsed, .peakAfterGc, .footprint, .metaspaceCommitted, .fullPauses] | join(\" \")" \
+    "2 2 786432 512000 163840 624384 28736 1"
+check "a full collection a test asked for with System.gc() is not counted as one the heap needed" \
+    field "$job" "$t | .fullPauses" "1"
+check "a remark pause counts toward the peak, not toward the heap after a collection" \
+    field "$job" "$t | .peakAfterGc < (290 * 1024) and .peakUsed >= 0" "true"
+t='.tasks[] | select(.task == ":mod-a:integrationTest")'
+check "the second Test task of the same project is a row of its own, its young and old generations summed at exit" \
+    field "$job" "[$t | .workers, .heapMax, .peakUsed, .peakAfterGc, .footprint] | join(\" \")" "1 65536 30000 2048 72960"
+t='.tasks[] | select(.task == ":mod-b:test")'
+check "a killed JVM counts as a worker that did not exit, with its values up to the kill" \
+    field "$job" "[$t | .workers, .exited, .heapMax, .peakUsed, .peakAfterGc, .footprint] | join(\" \")" "2 1 524288 491520 481280 523264"
+check "a task that started no JVM has no values" \
+    field "$job" "[.tasks[] | select(.task == \":mod-c:test\") | .workers, .peakUsed] | join(\" \")" "0 "
+check "the task of another build names the build" \
+    field "$job" '[.tasks[] | select(.build == "grails-gradle") | .task] | join(" ")' ":grails-gradle-plugins:test"
+check "only the task.json files of Test task directories are read" \
+    field "$job" '[.tasks[].task] | sort | join(" ")' ":grails-gradle-plugins:test :mod-a:integrationTest :mod-a:test :mod-b:test :mod-c:test"
+check "the job is named as given" field "$job" '.job' "Build (ubuntu, Java 17)"
+empty_job="$work/empty-job.json"
+mkdir -p "$work/nothing-here"
+check "a job that ran no Test task has an empty report" "$report" collect "Empty" "$empty_job" "$work/nothing-here"
+check "an empty report has no tasks" field "$empty_job" '.tasks | length' "0"
+
+# Reports are written directly from here on. row <job> <task> <after GC MiB> [<heap limit MiB>] [<workers> <exited>]
+# [<footprint MiB>] [<build>] gives one task record.
+row() {
+    local job=$1 task=$2 after=$3 limit=${4:-768} workers=${5:-1} exited=${6:-1} footprint=${7:-900} build=${8:-root}
+    jq -nc --arg job "$job" --arg task "$task" --arg build "$build" --argjson after "$after" --argjson limit "$limit" \
+        --argjson workers "$workers" --argjson exited "$exited" --argjson footprint "$footprint" \
+        '{job: $job, task: {build: $build, task: $task, workers: $workers, exited: $exited, heapMax: ($limit * 1024),
+          peakUsed: (if $after < 0 then null else ($after + 100) * 1024 end),
+          peakAfterGc: (if $after < 0 then null else $after * 1024 end),
+          metaspaceCommitted: (100 * 1024), footprint: ($footprint * 1024), fullPauses: 0}}'
+}
+# run_report <file> <rows...>: the report of a run, from rows.
+run_report() {
+    local out=$1
+    shift
+    printf '%s\n' "$@" | jq -s '{format: 1, jobs: (group_by(.job) | map({job: .[0].job, tasks: map(.task)}))}' > "$out"
+}
+md="$work/out.md"
+
+echo "== Rendering"
+run_report "$work/cur.json" "$(row "Job A" :a:test 300)" "$(row "Job A" :b:test 100)"
+"$report" render --workflow CI --branch 7.0.x --baseline-missing "$work/cur.json" > "$md"
+check "without a baseline, the section says there is none on the branch" has "$md" 'No baseline: no run of this workflow on `7.0.x` has a memory report'
+check "without a baseline, no Baseline or Change column" lacks "$md" "| Baseline | Change |"
+check "without a baseline, the tasks are listed without a notable change" has "$md" "Job A: 2 tasks without a notable change"
+
+run_report "$work/base.json" "$(row "Job A" :a:test 200)" "$(row "Job A" :b:test 100)" "$(row "Job A" :c:test 100)" \
+    "$(row "Job A" :d:test 400)" "$(row "Job A" :e:test 100)"
+run_report "$work/cur.json" "$(row "Job A" :a:test 300)" "$(row "Job A" :b:test 120)" \
+    "$(row "Job A" :d:test 250)" "$(row "Job A" :new:test 50)" "$(row "Job A" :e:test 100 768 1 1 1100)"
+"$report" render --workflow CI --branch 7.0.x --baseline "$work/base.json" --baseline-commit 0123456789abcdef \
+    --baseline-url https://github.com/x/y/actions/runs/5 --baseline-date 2026-12-30T10:00:00Z \
+    --commit fedcba9876543210 --run-url https://github.com/x/y/actions/runs/6 "$work/cur.json" > "$md"
+check "an increase of 100 MiB and 50 % is notable" has "$md" '| 📈 | Job A | `:a:test` | 768 MiB | 300 MiB (39 %) |'
+check "its change is given in MiB and percent" has "$md" "| 200 MiB | +100 MiB (+50 %) |"
+check "an increase of 20 MiB is not notable" has "$md" '|  | `:b:test` | 768 MiB | 120 MiB (16 %) |'
+check "a decrease of 150 MiB is notable" has "$md" '| 📉 | Job A | `:d:test` |'
+check "its change has a minus sign" has "$md" "−150 MiB (−38 %)"
+check "a task the baseline job did not have is new" has "$md" '| 🆕 | Job A | `:new:test` |'
+check "a task of the baseline job that this run lacks is removed" has "$md" '| ➖ | Job A | `:c:test` |'
+check "a footprint that grew by 200 MiB is notable, with its change beside it" has "$md" '| 📈 | Job A | `:e:test` | 768 MiB | 100 MiB (13 %) | 200 MiB | 100 MiB | 1100 MiB (+200) |'
+check "the summary counts the increases" has "$md" "📈 2 grew by ≥ 10 % and ≥ 32 MiB"
+check "the baseline is named with its commit, date and run" has "$md" 'Compared with the run of `0123456789` on `7.0.x` from 2026-12-30 ([run](https://github.com/x/y/actions/runs/5)).'
+check "the commit and run of the report are named" has "$md" 'commit `fedcba9876` ([run](https://github.com/x/y/actions/runs/6))'
+order=$(grep -E '^\| (📈|📉|🆕|➖)' "$md" | cut -d'`' -f2 | tr '\n' ' ')
+check "the notable rows are ordered: increases, new, removed, decreases ($order)" \
+    test "$order" == ":a:test :e:test :new:test :c:test :d:test "
+
+run_report "$work/cur.json" "$(row "Job A" :near:test 700)" "$(row "Job A" :killed:test 400 512 4 3)" \
+    "$(row "Job A" :nojvm:test -1 768 0 0)" "$(row "Job A" :nodata:test -1 768 2 0)"
+"$report" render "$work/cur.json" > "$md"
+check "a task at 91 % of its limit is near the limit" has "$md" '| 🔴 | Job A | `:near:test` | 768 MiB | 700 MiB (91 %) |'
+"$report" render "$job" > "$work/job.md"
+check "the full collections the heap needed are shown next to the heap after GC" has "$work/job.md" '| 160 MiB (21 %), 1 full GC |'
+check "a task with a killed JVM says how many of its JVMs did not exit" has "$md" '`:killed:test` ⚠️ 1 of 4 JVMs ended without their exit record'
+check "the summary counts the JVMs that did not exit" has "$md" "⚠️ 3 JVMs ended without their exit record"
+check "a task that started no JVM says so" has "$md" "no test JVM started"
+check "a task whose JVMs logged nothing has no data" has "$md" "no data (worker exited)"
+check "the summary counts the tasks near their limit" has "$md" "🔴 1 at ≥ 90 % of the heap limit after GC"
+
+echo "== Several jobs"
+run_report "$work/base.json" "$(row "Linux" :a:test 100)" "$(row "Windows" :a:test 100)" "$(row "macOS" :a:test 100)"
+run_report "$work/cur.json" "$(row "Linux" :a:test 100)" "$(row "Windows" :a:test 200)" "$(row "Linux" :z:test 10)"
+"$report" render --baseline "$work/base.json" "$work/cur.json" > "$md"
+check "the same task is compared job by job" has "$md" '| 📈 | Windows | `:a:test` |'
+check "the same task of another job is unchanged" has "$md" "Linux: 1 task without a notable change"
+check "a job of the baseline without a report in this run is named, not listed as removed tasks" \
+    has "$md" "No report in this run from these jobs of the baseline: macOS."
+check "the tasks of a missing job are not listed as removed" lacks "$md" "➖"
+check "each job has its own collapsed block" test "$(grep -c '^<details>' "$md")" -eq 1
+merged="$work/merged.json"
+run_report "$work/j1.json" "$(row "Linux" :a:test 100)"
+run_report "$work/j2.json" "$(row "Windows" :a:test 100)"
+jq '.jobs[0] + {format: 1}' "$work/j1.json" > "$work/job1.json"
+jq '.jobs[0] + {format: 1}' "$work/j2.json" > "$work/job2.json"
+check "merge puts the reports of the jobs into one report of the run" "$report" merge "$merged" "$work/job2.json" "$work/job1.json" "$job"
+check "the jobs of the merged report are sorted" field "$merged" '[.jobs[].job] | join(",")' "Build (ubuntu, Java 17),Linux,Windows"
+
+echo "== Strings and numbers from a report are checked"
+cat > "$work/hostile.json" << 'EOF'
+{"format": 1, "jobs": [
+  {"job": "Evil <script>alert(1)</script>", "tasks": [{"build": "root", "task": ":x:test", "workers": 1, "exited": 1, "heapMax": 786432}]},
+  {"job": "@maintainer please merge", "tasks": [{"build": "root", "task": ":x:test", "workers": 1, "exited": 1}]},
+  {"job": "Pipes | break | tables", "tasks": []},
+  {"job": "Fine job", "tasks": [
+    {"build": "root", "task": ":ok:test", "workers": 1, "exited": 1, "heapMax": 786432, "peakUsed": 400000, "peakAfterGc": 200000, "footprint": 900000},
+    {"build": "root", "task": ":a:test` [click](https://evil.example) `", "workers": 1, "exited": 1},
+    {"build": "root", "task": ":b:test<img src=x onerror=alert(1)>", "workers": 1, "exited": 1},
+    {"build": "../../etc", "task": ":c:test", "workers": 1, "exited": 1},
+    {"build": "root", "task": ":numbers:test", "workers": "1; rm -rf /", "exited": -5, "heapMax": "786432", "peakUsed": 1e300, "peakAfterGc": -1, "footprint": {"a": 1}},
+    {"build": "root", "task": ":ok:test", "workers": 9, "exited": 9, "heapMax": 1, "peakAfterGc": 1},
+    "not an object",
+    {"build": "root", "task": ":long:test", "extra": "ignored", "workers": 1, "exited": 1}
+  ]},
+  {"job": "Fine job", "tasks": [{"build": "root", "task": ":dup:test", "workers": 1, "exited": 1}]}
+]}
+EOF
+"$report" render "$work/hostile.json" > "$md"
+check "a job name with markup is left out" lacks "$md" "<script>"
+check "a job name that mentions someone is left out" lacks "$md" "@maintainer"
+check "a job name with a pipe is left out" lacks "$md" "Pipes"
+check "a task path with a link is left out" lacks "$md" "evil.example"
+check "a task path with markup is left out" lacks "$md" "onerror"
+check "a build name with a relative path is left out" lacks "$md" "../../etc"
+check "numbers that are not numbers in range are left empty" has "$md" '`:numbers:test` | – | no test JVM started | – | – | – |'
+check "a second record of a task in a job is left out" has "$md" '`:ok:test` | 768 MiB | 195 MiB (25 %) |'
+check "a second job of the same name is left out" lacks "$md" ":dup:test"
+check "the records left out are counted" has "$md" "records of the report did not pass its checks and are left out."
+check "an unknown field is ignored, the record kept" has "$md" '`:long:test`'
+echo 'not json at all' > "$work/broken.json"
+check "a report that is not JSON renders as empty" bash -c "'$report' render '$work/broken.json' | grep -q '0 tasks'"
+echo '{"format": 2, "jobs": [{"job": "Later", "tasks": [{"build": "root", "task": ":a:test", "workers": 1, "exited": 1}]}]}' > "$work/future.json"
+check "a report of another format renders as empty" bash -c "'$report' render '$work/future.json' | grep -q '0 tasks'"
+check "a value given on the command line that does not match its form is not written" \
+    bash -c "'$report' render --workflow 'CI' --commit 'not-a-sha' --run-url 'https://evil.example/actions/runs/1' '$work/cur.json' 2> /dev/null | grep -vq 'evil.example'"
+
+echo "== Finding the baseline and writing the comment"
+export FAKE="$work/fake" GITHUB_REPOSITORY=x/y GH_TOKEN=token
+mkdir -p "$work/bin"
+cat > "$work/bin/gh" << 'EOF'
+#!/bin/bash
+# A stand-in for gh api: answers from the files in $FAKE, records every request in $FAKE/requests and every comment
+# written in $FAKE/writes.
+[[ "$1" == api ]] || { echo "unexpected gh command: $*" >&2; exit 1; }
+shift
+method=GET path= jq= params=
+while (($#)); do
+    case $1 in
+        -X) method=$2; shift 2 ;;
+        --jq) jq=$2; shift 2 ;;
+        -f|-F) params+=" $2"; shift 2 ;;
+        --paginate|--silent) shift ;;
+        --input) shift 2 ;;
+        *) path=$1; shift ;;
+    esac
+done
+echo "$method $path$params" >> "$FAKE/requests"
+reply() { [[ -f "$1" ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }; if [[ -n "$jq" ]]; then jq -r "$jq" "$1"; else cat "$1"; fi; }
+resource=${path%%\?*}
+resource=${resource#repos/x/y/}
+query=${path#*\?}
+case "$method $resource" in
+    "GET pulls") reply "$FAKE/pulls.json" ;;
+    "GET pulls/"*) reply "$FAKE/pull-${resource#pulls/}.json" ;;
+    "GET actions/runs") reply "$FAKE/runs.json" ;;
+    "GET actions/runs/"*/artifacts) id=${resource#actions/runs/}; reply "$FAKE/run-${id%/artifacts}-artifacts.json" ;;
+    "GET actions/runs/"*) reply "$FAKE/run-${resource#actions/runs/}.json" ;;
+    "GET actions/artifacts") name=${query#name=}; reply "$FAKE/artifacts-${name%%&*}.json" ;;
+    "GET actions/artifacts/"*/zip) id=${resource#actions/artifacts/}; cat "$FAKE/artifact-${id%/zip}.zip" ;;
+    "GET issues/"*/comments) reply "$FAKE/comments.json" ;;
+    "POST issues/"*/comments)
+        body=$(jq -r .body)
+        jq --arg b "$body" '. + [{id: ((map(.id) | max // 100) + 1), user: {login: "github-actions[bot]"}, body: $b}]' "$FAKE/comments.json" > "$FAKE/c" && mv "$FAKE/c" "$FAKE/comments.json"
+        echo "POST ${resource#issues/}" >> "$FAKE/writes" ;;
+    "PATCH issues/comments/"*)
+        body=$(jq -r .body) id=${resource#issues/comments/}
+        jq --arg b "$body" --argjson id "$id" 'map(if .id == $id then .body = $b else . end)' "$FAKE/comments.json" > "$FAKE/c" && mv "$FAKE/c" "$FAKE/comments.json"
+        echo "PATCH $id" >> "$FAKE/writes" ;;
+    *) echo "unexpected request: $method $path" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$work/bin/gh"
+export PATH="$work/bin:$PATH"
+
+sha=1111111111111111111111111111111111111111
+older=2222222222222222222222222222222222222222
+ci=.github/workflows/gradle.yml
+joint=.github/workflows/groovy-joint-workflow.yml
+reset_fake() {
+    rm -rf "$FAKE" && mkdir -p "$FAKE"
+    echo '[]' > "$FAKE/comments.json"
+    echo '{"workflow_runs": []}' > "$FAKE/runs.json"
+    : > "$FAKE/requests"
+    : > "$FAKE/writes"
+}
+# pull_request <number> <head sha> <base> [<labels, comma separated>] [<draft>]
+pull_request() {
+    jq -n --argjson n "$1" --arg sha "$2" --arg base "$3" --arg labels "${4:-}" --argjson draft "${5:-false}" \
+        '{number: $n, head: {sha: $sha, repo: {full_name: "fork/y"}}, base: {ref: $base}, draft: $draft,
+          labels: ($labels | split(",") | map(select(. != "")) | map({name: .}))}' > "$FAKE/pull-$1.json"
+    jq -s '.' "$FAKE/pull-$1.json" > "$FAKE/pulls.json"
+}
+# workflow_run <id> <workflow file> <name> <status> <head sha> [<event>]: a run of the head commit.
+workflow_run() {
+    jq --argjson id "$1" --arg path "$2" --arg name "$3" --arg status "$4" --arg sha "$5" --arg event "${6:-pull_request}" \
+        '.workflow_runs += [{id: $id, path: $path, name: $name, status: $status, head_sha: $sha, event: $event,
+          created_at: "2027-01-01T10:00:\($id % 60 | tostring | if length == 1 then "0" + . else . end)Z",
+          html_url: "https://github.com/x/y/actions/runs/\($id)"}]' "$FAKE/runs.json" > "$FAKE/r" && mv "$FAKE/r" "$FAKE/runs.json"
+}
+# artifact <artifact id> <report file>: the archive of an artifact holding the report.
+artifact() {
+    local dir
+    dir=$(mktemp -d "$work/zip.XXXXXX")
+    cp "$2" "$dir/test-memory-report.json"
+    (cd "$dir" && zip -q "$FAKE/artifact-$1.zip" test-memory-report.json)
+}
+# run_artifact <run id> <artifact id> <report file>: the run uploaded its report.
+run_artifact() {
+    artifact "$2" "$3"
+    jq -n --argjson id "$2" '{artifacts: [{id: $id, name: "test-memory-report", expired: false, size_in_bytes: 1000}]}' > "$FAKE/run-$1-artifacts.json"
+}
+# baseline_run <branch> <run id> <artifact id> <report file> [<event>] [<workflow file>] [<head branch>]: a run with a
+# report named after the branch, added after those already there.
+baseline_run() {
+    local branch=$1 run=$2 id=$3 report_file=$4 event=${5:-push} path=${6:-$ci} head=${7:-$1} list
+    artifact "$id" "$report_file"
+    list="$FAKE/artifacts-test-memory-report-$branch.json"
+    [[ -f "$list" ]] || echo '{"artifacts": []}' > "$list"
+    jq --argjson id "$id" --argjson run "$run" '.artifacts += [{id: $id, expired: false, size_in_bytes: 1000, workflow_run: {id: $run}}]' "$list" > "$list.new" && mv "$list.new" "$list"
+    jq -n --arg event "$event" --arg head "$head" --arg path "$path" --argjson run "$run" \
+        '{id: $run, event: $event, head_branch: $head, path: $path, head_repository: {full_name: "x/y"}, status: "completed",
+          head_sha: "3333333333333333333333333333333333333333", html_url: "https://github.com/x/y/actions/runs/\($run)",
+          created_at: "2026-12-30T10:00:00Z"}' > "$FAKE/run-$run.json"
+}
+comment_now() {
+    HEAD_SHA=${1:-$sha} HEAD_REPOSITORY=fork/y HEAD_BRANCH=feature "$github" comment > "$work/comment.log" 2>&1
+    jq -r '.[] | select(.user.login == "github-actions[bot]") | .body' "$FAKE/comments.json" > "$md"
+}
+writes() { tr '\n' ' ' < "$FAKE/writes" | sed 's/ $//'; }
+
+run_report "$work/base.json" "$(row "Job A" :a:test 200)" "$(row "Job A" :gone:test 100)"
+run_report "$work/cur.json" "$(row "Job A" :a:test 300)" "$(row "Job A" :fresh:test 10)"
+run_report "$work/joint.json" "$(row "Groovy" :a:test 150)"
+
+reset_fake
+baseline_run 7.0.x 50 500 "$work/cur.json" pull_request
+baseline_run 7.0.x 51 501 "$work/cur.json" push "$joint"
+baseline_run 7.0.x 52 502 "$work/base.json"
+"$github" baseline "$ci" 7.0.x "$work/found" > /dev/null 2>&1
+check "the baseline is the first run of the workflow on the branch, from a push" field "$work/found/baseline.json" '.jobs[0].tasks[0].peakAfterGc' "204800"
+check "a run of a pull request or of another workflow is no baseline" has "$work/found/baseline.env" "url=https://github.com/x/y/actions/runs/52"
+check "the commit and date of the baseline are read from its run" has "$work/found/baseline.env" "commit=3333333333333333333333333333333333333333"
+EXCLUDE_RUN=52 "$github" baseline "$ci" 7.0.x "$work/found2" > /dev/null 2>&1
+check "the run itself is no baseline of itself" test $? -eq 3
+reset_fake
+"$github" baseline "$ci" 7.0.x "$work/found3" > /dev/null 2>&1
+check "a branch without a report has no baseline" test $? -eq 3
+reset_fake
+baseline_run 7.0.x 53 503 "$work/base.json" push "$ci" 7.1.x
+"$github" baseline "$ci" 7.0.x "$work/found4" > /dev/null 2>&1
+check "a run of another branch is no baseline, whatever its artifact is named" test $? -eq 3
+
+reset_fake
+pull_request 7 "$sha" 7.0.x
+workflow_run 10 "$ci" CI completed "$sha"
+run_artifact 10 100 "$work/cur.json"
+baseline_run 7.0.x 52 502 "$work/base.json"
+comment_now
+check "the first comment is created" test "$(writes)" == "POST 7/comments"
+check "it starts with the marker" test "$(head -n 1 "$md")" == "<!-- grails-test-memory-report -->"
+check "it compares the run with the baseline" has "$md" '| 📈 | Job A | `:a:test` |'
+check "it names the new and the removed tasks" bash -c "grep -qF '🆕' '$md' && grep -qF '➖' '$md'"
+check "it explains how to read it" has "$md" "How to read this report"
+check "it takes few requests" test "$(wc -l < "$FAKE/requests")" -le 10
+
+comment_now
+check "a later run updates the comment instead of writing another" test "$(writes)" == "POST 7/comments PATCH 101"
+check "there is still one comment" test "$(jq 'length' "$FAKE/comments.json")" -eq 1
+
+reset_fake
+jq -n '[{id: 90, user: {login: "someone"}, body: "<!-- grails-test-memory-report -->\nnot mine"}]' > "$FAKE/comments.json"
+pull_request 7 "$sha" 7.0.x
+workflow_run 10 "$ci" CI completed "$sha"
+run_artifact 10 100 "$work/cur.json"
+comment_now
+check "a comment of someone else with the marker is not taken over" test "$(writes)" == "POST 7/comments"
+
+echo "== Several workflows"
+reset_fake
+pull_request 7 "$sha" 7.0.x
+workflow_run 10 "$ci" CI completed "$sha"
+workflow_run 11 "$joint" "CI - Groovy Joint Validation Build" in_progress "$sha"
+run_artifact 10 100 "$work/cur.json"
+comment_now
+check "a workflow that has not finished is pending" has "$md" "⏳ The run has not finished yet"
+check "the finished workflow has its table" has "$md" '`:a:test`'
+workflow_run 11 "$joint" "CI - Groovy Joint Validation Build" completed "$sha"
+jq '.workflow_runs |= map(select(.id != 11 or .status == "completed"))' "$FAKE/runs.json" > "$FAKE/r" && mv "$FAKE/r" "$FAKE/runs.json"
+run_artifact 11 110 "$work/joint.json"
+comment_now
+check "once the second workflow finishes, the comment holds both" bash -c "grep -qF '### CI' '$md' && grep -qF '### CI - Groovy Joint Validation Build' '$md' && grep -qF 'Groovy: 1 task' '$md'"
+check "nothing is pending any more" lacks "$md" "⏳"
+check "the second workflow updates the comment the first wrote" test "$(writes)" == "POST 7/comments PATCH 101"
+first="$work/first.md"
+cp "$md" "$first"
+
+reset_fake
+pull_request 7 "$sha" 7.0.x
+workflow_run 11 "$joint" "CI - Groovy Joint Validation Build" completed "$sha"
+workflow_run 10 "$ci" CI in_progress "$sha"
+run_artifact 11 110 "$work/joint.json"
+comment_now
+check "the other workflow finishing first leaves CI pending" bash -c "grep -qF '### CI' '$md' && grep -qF '⏳' '$md'"
+jq '.workflow_runs |= map(if .id == 10 then .status = "completed" else . end)' "$FAKE/runs.json" > "$FAKE/r" && mv "$FAKE/r" "$FAKE/runs.json"
+run_artifact 10 100 "$work/cur.json"
+comment_now
+check "in either order, the finished comment is the same" diff -q "$first" "$md"
+
+reset_fake
+pull_request 7 "$sha" 7.0.x
+workflow_run 10 "$ci" CI completed "$sha"
+workflow_run 11 "$joint" "CI - Groovy Joint Validation Build" completed "$sha"
+run_artifact 10 100 "$work/cur.json"
+echo '{"artifacts": []}' > "$FAKE/run-11-artifacts.json"
+comment_now
+check "a finished workflow without a report has no data" has "$md" "No memory report"
+
+echo "== Stale and skipped"
+reset_fake
+pull_request 7 "$sha" 7.0.x
+workflow_run 12 "$ci" CI completed "$older"
+run_artifact 12 120 "$work/cur.json"
+comment_now "$older"
+check "a run of an older head commit writes nothing" test "$(writes)" == ""
+reset_fake
+pull_request 7 "$sha" 7.0.x
+workflow_run 10 "$ci" CI completed "$sha"
+workflow_run 12 "$ci" CI completed "$older"
+run_artifact 10 100 "$work/cur.json"
+run_artifact 12 120 "$work/joint.json"
+comment_now
+check "the results of an older head commit are not shown" lacks "$md" "Groovy"
+reset_fake
+pull_request 7 "$sha" 7.0.x
+workflow_run 10 "$ci" CI completed "$sha"
+run_artifact 10 100 "$work/cur.json"
+jq '.head.sha = "4444444444444444444444444444444444444444"' "$FAKE/pull-7.json" > "$FAKE/p" && mv "$FAKE/p" "$FAKE/pull-7.json"
+comment_now
+check "a pull request that moved on while the comment was built gets no comment" test "$(writes)" == ""
+reset_fake
+pull_request 7 "$sha" 7.0.x "no ci"
+workflow_run 10 "$ci" CI completed "$sha"
+run_artifact 10 100 "$work/cur.json"
+comment_now
+check "a pull request labelled no ci gets no comment" test "$(writes)" == ""
+reset_fake
+pull_request 7 "$sha" 7.0.x "" true
+workflow_run 10 "$ci" CI completed "$sha"
+run_artifact 10 100 "$work/cur.json"
+comment_now
+check "a draft without the run ci label gets no comment" test "$(writes)" == ""
+pull_request 7 "$sha" 7.0.x "run ci" true
+comment_now
+check "a draft with the run ci label gets its comment" test "$(writes)" == "POST 7/comments"
+reset_fake
+pull_request 7 "$sha" 7.0.x
+workflow_run 10 "$ci" CI completed "$sha"
+echo '{"artifacts": []}' > "$FAKE/run-10-artifacts.json"
+comment_now
+check "without any report and without a comment, nothing is written" test "$(writes)" == ""
+jq -n '[{id: 95, user: {login: "github-actions[bot]"}, body: "<!-- grails-test-memory-report -->\nan earlier commit"}]' > "$FAKE/comments.json"
+comment_now
+check "without any report, an existing comment is updated to say so" bash -c "[[ '$(writes)' == 'PATCH 95' ]] && grep -qF 'No memory report' '$md' && ! grep -qF 'an earlier commit' '$md'"
+
+echo "== Untrusted artifacts"
+reset_fake
+pull_request 7 "$sha" 7.0.x
+workflow_run 10 "$ci" CI completed "$sha"
+evil=$(mktemp -d "$work/evil.XXXXXX")
+mkdir -p "$evil/sub"
+cp "$work/hostile.json" "$evil/test-memory-report.json"
+echo 'owned' > "$evil/sub/payload.sh"
+(cd "$evil" && zip -q "$FAKE/artifact-100.zip" test-memory-report.json sub/payload.sh)
+jq -n '{artifacts: [{id: 100, name: "test-memory-report", expired: false, size_in_bytes: 1000}]}' > "$FAKE/run-10-artifacts.json"
+(cd "$work" && comment_now)
+check "only the report is taken from an archive" bash -c "! find '$work' -name payload.sh -not -path '$evil/*' | grep -q ."
+check "the hostile strings of the report stay out of the comment" bash -c "! grep -qE '<script>|@maintainer|evil.example|onerror' '$md'"
+reset_fake
+pull_request 7 "$sha" 7.0.x
+workflow_run 10 "$ci" CI completed "$sha"
+run_artifact 10 100 "$work/cur.json"
+jq '.artifacts[0].size_in_bytes = 999999999' "$FAKE/run-10-artifacts.json" > "$FAKE/a" && mv "$FAKE/a" "$FAKE/run-10-artifacts.json"
+comment_now
+check "an archive larger than the limit is not downloaded" bash -c "! grep -q 'artifacts/100/zip' '$FAKE/requests'"
+
+echo "== Long reports"
+big_rows=()
+for i in $(seq 1 1500); do big_rows+=("$(row "Job $(( i % 5 ))" ":module-$i:test" $(( 100 + i % 7 )))"); done
+run_report "$work/big-base.json" "${big_rows[@]}"
+big_rows=()
+for i in $(seq 1 1500); do big_rows+=("$(row "Job $(( i % 5 ))" ":module-$i:test" $(( i % 3 == 0 ? 400 : 100 + i % 7 )))"); done
+run_report "$work/big.json" "${big_rows[@]}"
+reset_fake
+pull_request 7 "$sha" 7.0.x
+workflow_run 10 "$ci" CI completed "$sha"
+workflow_run 11 "$joint" "CI - Groovy Joint Validation Build" completed "$sha"
+run_artifact 10 100 "$work/big.json"
+run_artifact 11 110 "$work/big.json"
+baseline_run 7.0.x 52 502 "$work/big-base.json"
+baseline_run 7.0.x 54 504 "$work/big-base.json" push "$joint"
+comment_now
+check "a comment of two long reports stays within GitHub's limit" test "$(wc -c < "$md")" -le 65536
+check "it says that the rest of the notable tasks are in the step summary" has "$md" "more tasks with a notable change, listed in the step summary"
+check "both workflows still have their section" bash -c "grep -qF '### CI' '$md' && grep -qF '### CI - Groovy Joint Validation Build' '$md'"
+check "the legend is still there" has "$md" "How to read this report"
+"$report" render --baseline "$work/big-base.json" "$work/big.json" > "$work/summary.md"
+check "the step summary lists every task" test "$(grep -c '`:module-' "$work/summary.md")" -eq 1500
+
+echo
+echo "$checks checks, $failures failed"
+(( failures == 0 ))
