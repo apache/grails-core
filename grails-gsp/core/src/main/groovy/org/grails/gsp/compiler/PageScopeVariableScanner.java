@@ -23,9 +23,7 @@ import java.util.Set;
 /**
  * Finds the names a page introduces through the {@code var} and {@code status} attributes of the
  * namespaced tags it calls: {@code <g:set var="total"/>}, {@code <g:each var="book" status="i">},
- * {@code <g:eachError var="error">}, as well as the implicit {@code it} variable introduced by
- * {@code <g:each>}, {@code <g:collect>}, {@code <g:findAll>}, and {@code <g:grep>} when no
- * {@code var} attribute is declared.
+ * {@code <g:eachError var="error">}.
  *
  * <p>Read from the page source rather than from the parsed attributes because attributes are parsed
  * only on the pass that writes the class, by which point the annotation carrying these names has
@@ -69,26 +67,15 @@ final class PageScopeVariableScanner {
     }
 
     /**
-     * Reads the rest of one tag, recording each {@code var} or {@code status} it carries (and
-     * {@code it} for iteration tags that omit {@code var}), and returns the index just past its
-     * closing {@code >}, or the end of the source when it has none.
+     * Reads the rest of one tag, recording each {@code var} or {@code status} it carries, and returns
+     * the index just past its closing {@code >}, or the end of the source when it has none.
      */
     private static int scanTag(String source, int from, Set<String> names) {
         int length = source.length();
-        int tagNameEnd = from;
-        while (tagNameEnd < length && isWordChar(source.charAt(tagNameEnd))) {
-            tagNameEnd++;
-        }
-        String tagName = source.substring(from, tagNameEnd);
-        boolean implicitItTag = isImplicitItTag(tagName);
-        boolean hasVar = false;
-        int i = tagNameEnd;
+        int i = from;
         while (i < length) {
             char c = source.charAt(i);
             if (c == '>') {
-                if (implicitItTag && !hasVar) {
-                    names.add("it");
-                }
                 return i + 1;
             }
             if (isExpressionStart(source, i)) {
@@ -96,53 +83,12 @@ final class PageScopeVariableScanner {
             } else if (c == '"' || c == '\'') {
                 i = skipAttributeValue(source, i + 1, c);
             } else if (isWordChar(c) && !isWordChar(source.charAt(i - 1))) {
-                int next = readAttributeName(source, i, names);
-                if (implicitItTag && !hasVar && isNonBlankVarAttribute(source, i, next)) {
-                    hasVar = true;
-                }
-                i = next;
+                i = readAttributeName(source, i, names);
             } else {
                 i++;
             }
         }
-        if (implicitItTag && !hasVar) {
-            names.add("it");
-        }
         return length;
-    }
-
-    private static boolean isImplicitItTag(String tagName) {
-        return "each".equals(tagName) ||
-                "collect".equals(tagName) ||
-                "findAll".equals(tagName) ||
-                "grep".equals(tagName);
-    }
-
-    private static boolean isNonBlankVarAttribute(String source, int from, int end) {
-        if (end - from != 3 || !source.regionMatches(from, "var", 0, 3)) {
-            return false;
-        }
-        int length = source.length();
-        int i = skipWhitespace(source, end);
-        if (i >= length || source.charAt(i) != '=') {
-            return false;
-        }
-        i = skipWhitespace(source, i + 1);
-        if (i >= length) {
-            return false;
-        }
-        char quote = source.charAt(i);
-        if (quote != '"' && quote != '\'') {
-            return false;
-        }
-        i++;
-        while (i < length && source.charAt(i) != quote) {
-            if (!Character.isWhitespace(source.charAt(i))) {
-                return true;
-            }
-            i++;
-        }
-        return false;
     }
 
     /**

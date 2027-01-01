@@ -23,12 +23,19 @@ import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.CodeVisitorSupport
+import org.codehaus.groovy.ast.DynamicVariable
 import org.codehaus.groovy.ast.MethodNode
+import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.expr.BinaryExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.ListExpression
+import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
+import org.codehaus.groovy.ast.stmt.BlockStatement
+import org.codehaus.groovy.ast.stmt.ExpressionStatement
+import org.codehaus.groovy.ast.stmt.ForStatement
+import org.codehaus.groovy.ast.stmt.Statement
 import org.codehaus.groovy.transform.stc.GroovyTypeCheckingExtensionSupport
 import org.codehaus.groovy.syntax.Types
 import org.codehaus.groovy.transform.stc.StaticTypesMarker
@@ -104,6 +111,7 @@ class GroovyPageTypeCheckingExtension extends GroovyTypeCheckingExtensionSupport
                 pageScopeVariables = [] as Set
                 dynamicProperties = [] as Set
                 operatorReceivers = [] as Set
+                implicitItVariables = [] as Set
                 undeclaredDynamicVariables = [] as Set
                 strict = false
             }
@@ -132,7 +140,9 @@ class GroovyPageTypeCheckingExtension extends GroovyTypeCheckingExtensionSupport
             }
             // A property read from something the page introduced is decided at render time along with
             // the value it is read from, so it follows that value rather than being reported here.
-            if (currentScope.dynamicProperties.contains(pe.objectExpression) || isPageScopeVariable(pe.objectExpression)) {
+            if (currentScope.dynamicProperties.contains(pe.objectExpression) ||
+                    isPageScopeVariable(pe.objectExpression) ||
+                    isImplicitItVariable(pe.objectExpression)) {
                 currentScope.dynamicProperties << pe
                 return makeDynamic(pe)
             }
@@ -146,7 +156,9 @@ class GroovyPageTypeCheckingExtension extends GroovyTypeCheckingExtensionSupport
             if (isOperatorReceiver(ve)) {
                 return null
             }
-            if (currentScope.allowedTagLibs.contains(ve.name) || currentScope.pageScopeVariables.contains(ve.name)) {
+            if (currentScope.allowedTagLibs.contains(ve.name) ||
+                    currentScope.pageScopeVariables.contains(ve.name) ||
+                    isImplicitItVariable(ve)) {
                 currentScope.dynamicProperties << ve
                 return makeDynamic(ve)
             }
@@ -183,6 +195,10 @@ class GroovyPageTypeCheckingExtension extends GroovyTypeCheckingExtensionSupport
             if (isAllowedDynamicTaglibNamespace(objectExpression)) {
                 return makeDynamic(call)
             }
+            if (isImplicitItVariable(objectExpression)) {
+                currentScope.dynamicProperties << call
+                return makeDynamic(call)
+            }
             // A call on a receiver that resolved to Object is a call on something this page never knew
             // the type of. Reporting it says nothing the page can act on, and the same call in a page
             // that is not compiled statically runs; it is only reported where strictness was asked for.
@@ -198,6 +214,7 @@ class GroovyPageTypeCheckingExtension extends GroovyTypeCheckingExtensionSupport
 
         beforeVisitMethod { MethodNode methodNode ->
             currentScope.operatorReceivers = collectOperatorReceivers(methodNode)
+            currentScope.implicitItVariables = collectImplicitItVariables(methodNode)
         }
 
         afterVisitMethod { MethodNode methodNode ->
@@ -285,6 +302,9 @@ class GroovyPageTypeCheckingExtension extends GroovyTypeCheckingExtensionSupport
         if (currentScope.pageScopeVariables.contains(expression.name)) {
             return false
         }
+        if (isImplicitItVariable(expression)) {
+            return false
+        }
         true
     }
 
@@ -310,6 +330,73 @@ class GroovyPageTypeCheckingExtension extends GroovyTypeCheckingExtensionSupport
             }
         })
         receivers
+    }
+
+    /**
+     * Source positions of dynamic {@code it} variable references lexically inside the body of a
+     * GSP iteration tag ({@code <g:each>}, {@code <g:collect>}, {@code <g:findAll>}, {@code <g:grep>})
+     * that omitted {@code var}, excluding closures that declare or implicitly bind their own {@code it}.
+     */
+    private static Set<String> collectImplicitItVariables(MethodNode methodNode) {
+        Set<String> positions = [] as Set
+        int implicitItDepth = 0
+        methodNode.code?.visit(new CodeVisitorSupport() {
+            @Override
+            void visitForLoop(ForStatement forLoop) {
+                if (isImplicitItForLoop(forLoop)) {
+                    forLoop.collectionExpression?.visit(this)
+                    implicitItDepth++
+                    try {
+                        forLoop.loopBlock?.visit(this)
+                    } finally {
+                        implicitItDepth--
+                    }
+                    return
+                }
+                super.visitForLoop(forLoop)
+            }
+
+            @Override
+            void visitVariableExpression(VariableExpression expression) {
+                if (implicitItDepth > 0 && 'it' == expression.name &&
+                        expression.accessedVariable instanceof DynamicVariable) {
+                    positions.add(positionOf(expression))
+                }
+                super.visitVariableExpression(expression)
+            }
+        })
+        positions
+    }
+
+    private static boolean isImplicitItForLoop(ForStatement forLoop) {
+        Parameter variable = forLoop.variable
+        if (variable == null || !variable.name.startsWith('_it')) {
+            return false
+        }
+        Statement loopBlock = forLoop.loopBlock
+        if (!(loopBlock instanceof BlockStatement)) {
+            return false
+        }
+        List<Statement> statements = ((BlockStatement) loopBlock).statements
+        if (statements.isEmpty()) {
+            return false
+        }
+        Statement first = statements.get(0)
+        if (!(first instanceof ExpressionStatement)) {
+            return false
+        }
+        Expression expr = ((ExpressionStatement) first).expression
+        if (!(expr instanceof MethodCallExpression)) {
+            return false
+        }
+        MethodCallExpression call = (MethodCallExpression) expr
+        call.implicitThis && 'changeItVariable' == call.methodAsString
+    }
+
+    private boolean isImplicitItVariable(Expression expression) {
+        expression instanceof VariableExpression &&
+                'it' == ((VariableExpression) expression).name &&
+                currentScope.implicitItVariables?.contains(positionOf(expression))
     }
 
     /**

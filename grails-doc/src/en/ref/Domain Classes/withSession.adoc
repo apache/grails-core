@@ -44,4 +44,4 @@ Book.withSession { session ->
 
 Parameters:
 
-* `closure` - A closure which accepts a `Session` argument
+* `closure` - A closure which accepts a `Session` argument (inferred automatically under `@CompileStatic` and `@GrailsCompileStatic` on classes implementing `HibernateEntity`)

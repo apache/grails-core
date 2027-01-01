@@ -53,6 +53,7 @@ public abstract class GroovySyntaxTag implements GrailsTag {
     protected GroovyPageParser parser;
 
     protected String foreachRenamedIt;
+    private String implicitItSuffix;
 
     @SuppressWarnings("rawtypes")
     public void init(Map context) {
@@ -147,6 +148,12 @@ public abstract class GroovySyntaxTag implements GrailsTag {
         if (!hasVar) {
             var = "_it" + Math.abs(System.identityHashCode(this));
             foreachRenamedIt = var;
+            if (isCompileStaticMode()) {
+                implicitItSuffix = String.valueOf(parser.nextImplicitItIndex());
+                out.println("final boolean _hadIt" + implicitItSuffix + " = getBinding().hasVariable('it')");
+                out.println("final Object _prevIt" + implicitItSuffix + " = _hadIt" + implicitItSuffix + " ? getBinding().getVariable('it') : null");
+                out.println("try {");
+            }
         }
 
         String[] entryVars = null;
@@ -179,6 +186,17 @@ public abstract class GroovySyntaxTag implements GrailsTag {
             out.println("}");
         }
         out.println("}");
+        if (implicitItSuffix != null) {
+            out.println("} finally {");
+            out.println("if (_hadIt" + implicitItSuffix + ") {");
+            out.println("changeItVariable(_prevIt" + implicitItSuffix + ")");
+            out.println("} else if (getBinding() instanceof org.grails.taglib.AbstractTemplateVariableBinding) {");
+            out.println("((org.grails.taglib.AbstractTemplateVariableBinding) getBinding()).getVariablesMap().remove('it')");
+            out.println("} else {");
+            out.println("getBinding().getVariables().remove('it')");
+            out.println("}");
+            out.println("}");
+        }
     }
 
     protected String extractAttributeValue(String attr) {

@@ -71,7 +71,7 @@ public class GroovyCollectTag extends GroovySyntaxTag {
     }
 
     public void doEndTag() {
-        out.println("}");
+        endEachMethod();
     }
 
     public String getName() {

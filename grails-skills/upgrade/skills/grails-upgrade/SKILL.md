@@ -65,6 +65,8 @@ Grails 10 is in development. Read the guide of the target version for the change
 
 With Hibernate 7 and Open Session in View enabled, Grails 10 adds the optional `hibernate.osiv.lazy` setting. Its default of `false` keeps eager session opening. Set it to `true` to open a session only when the request first needs that datasource. Check that the application can handle session setup failures on first use and that views can still load associations.
 
+GORM `withTransaction`, `withNewTransaction`, and `withDatastoreSession`, as well as Hibernate `withSession` and `withNewSession`, now carry `@ClosureParams` so `@CompileStatic` and `@GrailsCompileStatic` infer `TransactionStatus` or `Session` (consistent with `TransactionService`). In statically compiled code, update any explicit zero-argument closures (`{ -> ... }`), multi-parameter closures with defaults (`{ s, extra = null -> ... }`), or narrower explicit parameter types (such as `SessionImplementor`) to match the single `TransactionStatus` / `Session` parameter (casting inside the body if a subtype is needed). For domain classes, Hibernate `Session` inference applies directly to classes implementing `HibernateEntity`; subclasses extending a `HibernateEntity` parent can type the closure parameter explicitly.
+
 Verify these before touching application code:
 
 - The application is on the last Grails 9 release, builds, and passes its tests there.

@@ -69,6 +69,6 @@ Account.withTransaction([propagationBehavior: TransactionDefinition.PROPAGATION_
 === Description
 
 
-The `withTransaction` method accepts a Closure with a {springapi}org/springframework/transaction/TransactionStatus.html[TransactionStatus] argument. The `TransactionStatus` object can be used to programmatically control rollback of the transaction.
+The `withTransaction` method accepts a Closure with a {springapi}org/springframework/transaction/TransactionStatus.html[TransactionStatus] argument. The `TransactionStatus` object can be used to programmatically control rollback of the transaction. Under `@CompileStatic` and `@GrailsCompileStatic`, the closure parameter type is inferred as `TransactionStatus`.
 
 Refer to the user guide section of  link:{hibernate5GuideFromRef}index.html#programmaticTransactions[Programmatic Transactions] for more information.

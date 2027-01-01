@@ -144,3 +144,24 @@ Starting a transaction can open a session even if the transaction executes no SQ
 With lazy opening, session setup and any errors it raises occur on first access.
 Keep `hibernate.osiv.lazy` at its default of `false` if the application relies on setup running before the action.
 The setting has no effect when `hibernate.osiv.enabled` is `false`.
+
+==== 5. Static Closure Parameter Inference on GORM Transaction and Session Methods
+
+GORM `withTransaction`, `withNewTransaction`, and `withDatastoreSession`, along with Hibernate `withSession` and `withNewSession`, now carry `@ClosureParams` metadata so `@CompileStatic` and `@GrailsCompileStatic` infer the closure parameter type (`TransactionStatus` or `Session`) without an explicit type declaration, matching `TransactionService`:
+
+[source,groovy]
+----
+Book.withTransaction { status ->
+    status.setRollbackOnly()
+}
+
+Book.withSession { session ->
+    session.flush()
+}
+----
+
+With `@CompileStatic` or `@GrailsCompileStatic`, the type checker now verifies the closure parameter list against that single-parameter signature:
+
+* Replace an explicit zero-argument closure (`{ -> ... }`) with a standard closure (`{ ... }`) or accept the parameter (`{ status -> ... }` / `{ session -> ... }`).
+* Avoid extra defaulted closure parameters (such as `{ status, extra = null -> ... }`) or explicit parameter types narrower than `TransactionStatus` / `Session` (such as `SessionImplementor`); cast inside the closure body if a subtype is needed.
+* For Hibernate `withSession` and `withNewSession` on domain classes, `Session` inference applies directly to classes implementing `HibernateEntity`. Subclasses extending a `HibernateEntity` parent can continue declaring the closure parameter type explicitly (`{ Session session -> ... }`).

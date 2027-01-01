@@ -328,6 +328,69 @@ class GspCompileStaticConfigSpec extends Specification {
         withoutEach.metaInfo.compilationException.message.contains('The variable [it] is undeclared.')
     }
 
+    void 'strict mode rejects it outside an implicit iteration tag body'() {
+        given:
+        GroovyPagesTemplateEngine engine = engineFor(
+                'grails.views.gsp.compileStatic': true,
+                'grails.views.gsp.compileStaticConfig.strict': true)
+
+        when:
+        GroovyPageTemplate template = compile(engine, source)
+
+        then:
+        template.metaInfo.compilationException != null
+        template.metaInfo.compilationException.message.contains('The variable [it] is undeclared.')
+
+        where:
+        source << [
+                '<%-- <g:each> --%>${it}',
+                '<x:each/>${it}',
+                '<g:each in="${[1, 2]}">${it}</g:each>:${it}',
+                '<g:each in="${it}">${it}</g:each>',
+        ]
+    }
+
+    void 'implicit it in g:each does not weaken type checking of closure it parameters under strict mode'() {
+        given:
+        GroovyPagesTemplateEngine engine = engineFor(
+                'grails.views.gsp.compileStatic': true,
+                'grails.views.gsp.compileStaticConfig.strict': true)
+
+        when:
+        GroovyPageTemplate template = compile(engine, source)
+
+        then:
+        template.metaInfo.compilationException != null
+        template.metaInfo.compilationException.message.contains('No such property: foo for class: java.lang.String')
+
+        where:
+        source << [
+                '<%@ page model="List<String> items" %><g:each in="${items}">${it}</g:each>${items.collect { it.foo }}',
+                '<%@ page model="List<String> items" %><g:each in="${items}">${items.collect { it.foo }}</g:each>',
+        ]
+    }
+
+    void 'strict mode supports implicit it inside nested loops and tag bodies'() {
+        given:
+        GroovyPagesTemplateEngine engine = engineFor(
+                'grails.views.gsp.compileStatic': true,
+                'grails.views.gsp.compileStaticConfig.strict': true)
+
+        when:
+        GroovyPageTemplate template = compile(engine, source)
+
+        then:
+        template.metaInfo.compilationException == null
+        render(template) == expected
+
+        where:
+        source                                                                                     || expected
+        '<g:each in="${[1]}"><g:each in="${[2]}">${it}</g:each>:${it}</g:each>'                    || '2:1'
+        '<g:if test="${true}"><g:each in="${[\'a\', \'b\']}">${it}</g:each></g:if>'                || 'ab'
+        '<g:link action="index"><g:each in="${[\'a\', \'b\']}">${it}</g:each></g:link>'            || '<a href="/index">ab</a>'
+        '<g:each in="${[\'a\', \'b\']}"><g:link action="index">${it}</g:link></g:each>'            || '<a href="/index">a</a><a href="/index">b</a>'
+    }
+
     void 'a quote inside an expression in a meta tag does not run the compile out of stack'() {
         given: 'a page shaped like the one that stopped an application compiling, under strict so that a name ' +
                 'the scan missed would be reported as undeclared'
@@ -731,9 +794,13 @@ class GspCompileStaticConfigSpec extends Specification {
 
 class ConfigSampleTagLib {
 
-    static returnObjectForTags = ['message']
+    static returnObjectForTags = ['message', 'link']
 
     Closure message = { attrs ->
         "Hello ${attrs.code}"
+    }
+
+    Closure link = { attrs, body ->
+        "<a href=\"/${attrs.action}\">${body()}</a>"
     }
 }

@@ -114,6 +114,52 @@ class GspCompileStaticSpec extends Specification {
         compileStatic << [true, false]
     }
 
+    def "should restore outer implicit it after nested g:each in compileStatic mode"() {
+        given:
+        def template = '<%@ compileStatic="true"%><g:each in="${[1]}"><g:each in="${[2]}">${it}</g:each>:${it}</g:each>'
+        when:
+        def rendered = renderTemplate(template, [:], true)
+        then:
+        rendered == '2:1'
+    }
+
+    def "should restore outer object implicit it after nested g:each in compileStatic mode"() {
+        given:
+        def template = '<%@ compileStatic="true"%><g:each in="${outer}"><g:each in="${it.inner}">${it.name}</g:each>:${it.name}</g:each>'
+        def model = [outer: [[name: 'O', inner: [[name: 'I']]]]]
+        when:
+        def rendered = renderTemplate(template, model, true)
+        then:
+        rendered == 'I:O'
+    }
+
+    def "should support implicit it inside g:if and tag bodies in compileStatic mode"() {
+        when:
+        def rendered = renderTemplate(template, [:], true)
+        then:
+        rendered == expected
+        where:
+        template                                                                                                     || expected
+        '<%@ compileStatic="true"%><g:if test="${true}"><g:each in="${[\'a\', \'b\']}">${it}</g:each></g:if>'         || 'ab'
+        '<%@ compileStatic="true"%><g:link action="index"><g:each in="${[\'a\', \'b\']}">${it}</g:each></g:link>'     || '<a href="/index">ab</a>'
+        '<%@ compileStatic="true"%><g:wrap><g:each in="${[\'a\', \'b\']}">${it}</g:each></g:wrap>'                   || '[ab]'
+        '<%@ compileStatic="true"%><g:each in="${[\'a\', \'b\']}"><g:wrap>${it}</g:wrap></g:each>'                   || '[a][b]'
+    }
+
+    def "should restore outer implicit it after nested g:collect, g:findAll, and g:grep in compileStatic mode"() {
+        given:
+        def model = [outer: ['O'], items: ['alpha', 'beta']]
+        when:
+        def rendered = renderTemplate(template, model, true)
+        then:
+        rendered == expected
+        where:
+        template                                                                                                                                      || expected
+        '<%@ compileStatic="true"%><g:each in="${outer}"><g:collect in="${items}" expr="it.toUpperCase()">${it},</g:collect>:${it}</g:each>'           || 'ALPHA,BETA,:O'
+        '<%@ compileStatic="true"%><g:each in="${outer}"><g:findAll in="${items}" expr="it.startsWith(\'a\')">${it},</g:findAll>:${it}</g:each>'       || 'alpha,:O'
+        '<%@ compileStatic="true"%><g:each in="${outer}"><g:grep in="${items}" filter="${~/^b.*/}">${it},</g:grep>:${it}</g:each>'                     || 'beta,:O'
+    }
+
     def "should support g:each without explicit var alongside closures using it in compileStatic mode"() {
         given:
         def template = '''<%@ compileStatic="true"%><g:each in="${groups}">${it.name}:${it.items.collect { it.toString().toUpperCase() }.join('/')}:${it.items.collect { it -> it.toString().toLowerCase() }.join('/')};</g:each>'''
@@ -438,9 +484,17 @@ Date d4=new Date(123L)
 }
 
 class SampleTagLib {
-    static returnObjectForTags = ['message']
+    static returnObjectForTags = ['message', 'wrap', 'link']
 
     Closure message = { attrs ->
         "Hello ${attrs.code}"
+    }
+
+    Closure wrap = { attrs, body ->
+        "[${body()}]"
+    }
+
+    Closure link = { attrs, body ->
+        "<a href=\"/${attrs.action}\">${body()}</a>"
     }
 }
