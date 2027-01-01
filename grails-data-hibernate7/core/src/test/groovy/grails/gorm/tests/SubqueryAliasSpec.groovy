@@ -21,13 +21,16 @@ package grails.gorm.tests
 import grails.gorm.tests.entities.Club
 import grails.gorm.tests.entities.Team
 import grails.gorm.transactions.Rollback
+import org.grails.datastore.mapping.core.exceptions.ConfigurationException
 import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
 import org.grails.orm.hibernate.HibernateDatastore
+import org.springframework.dao.InvalidDataAccessResourceUsageException
 import org.springframework.transaction.PlatformTransactionManager
 import spock.lang.AutoCleanup
-import spock.lang.PendingFeature
+import spock.lang.Issue
 import spock.lang.Shared
 import spock.lang.Specification
+import spock.lang.Unroll
 
 /**
  * Created by graemerocher on 01/03/2017.
@@ -41,24 +44,121 @@ class SubqueryAliasSpec extends Specification {
 
     @Shared PlatformTransactionManager transactionManager = datastore.getTransactionManager()
 
+    private static final String WARNING = 'is ignored and the condition is not applied'
+
     @Rollback
-    @PendingFeature(reason = '#16884: a subquery that compares with a path on the root alias of the enclosing query; the property comparison of the subquery now fails instead of being dropped, and #16821 registers the root alias')
-    void "Test subquery with root alias"() {
+    @Issue('https://github.com/apache/grails-core/issues/16884')
+    void "a comparison with the root alias of the enclosing query is left out with a warning"() {
         given:
         Club c = new Club(name: "Manchester United").save()
         new Team(name: "First Team", club: c).save(flush:true)
+        Team found = null
 
         when:
-        Team t = Team.where {
-            def t = Team
-            name == "First Team"
-            exists(Club.where {
-                id == t.club
-            }.property('name'))
-
-        }.find()
+        def output = stderrWhile {
+            found = Team.where {
+                def t = Team
+                name == "First Team"
+                exists(Club.where {
+                    id == t.club
+                }.property('name'))
+            }.find()
+        }
 
         then:
-        t != null
+        found != null
+        output.contains(WARNING)
+        output.contains('EqualsProperty(id, t.club)')
+        output.contains(Club.name)
+    }
+
+    @Rollback
+    @Issue('https://github.com/apache/grails-core/issues/16884')
+    void "the comparison that is left out does not correlate the subquery, whichever side names the alias"() {
+        given:
+        Club united = new Club(name: "Manchester United").save()
+        new Club(name: "Arsenal").save()
+        new Team(name: "First Team", club: united).save()
+        new Team(name: "Second Team").save(flush:true)
+        List<String> correlated = null
+        List<String> reversed = null
+
+        when:
+        def output = stderrWhile {
+            correlated = Team.where {
+                def t = Team
+                exists(Club.where {
+                    id == t.club
+                }.property('name'))
+            }.list()*.name.sort()
+            reversed = Team.where {
+                def t = Team
+                exists(Club.where {
+                    eqProperty('t.club', 'id')
+                }.property('name'))
+            }.list()*.name.sort()
+        }
+
+        then: 'the team without a club is listed too, as the condition is not applied'
+        correlated == ['First Team', 'Second Team']
+        reversed == correlated
+        output.contains(WARNING)
+    }
+
+    @Rollback
+    @Unroll
+    void "#write with a comparison that would be left out #shape writes nothing"() {
+        given:
+        Club c = new Club(name: "Manchester United").save()
+        new Team(name: "First Team", club: c).save(flush:true)
+        def teams = shape == 'under exists' ?
+                Team.where {
+                    def t = Team
+                    exists(Club.where {
+                        id == t.club
+                    }.property('name'))
+                } :
+                Team.where {
+                    def t = Team
+                    name in Team.where {
+                        name == t.name
+                    }.property('name')
+                }
+
+        when:
+        write == 'updateAll' ? teams.updateAll(name: 'x') : teams.deleteAll()
+
+        then:
+        thrown(InvalidDataAccessResourceUsageException)
+        Team.list()*.name == ['First Team']
+
+        where:
+        [write, shape] << [['updateAll', 'deleteAll'], ['under exists', 'under in']].combinations()
+    }
+
+    @Rollback
+    void "a comparison with a property that no query declares is still refused"() {
+        when:
+        Team.where {
+            exists(Club.where {
+                eqProperty('id', 'x.club')
+            }.property('name'))
+        }.list()
+
+        then:
+        thrown(ConfigurationException)
+    }
+
+    private static String stderrWhile(Closure work) {
+        PrintStream original = System.err
+        ByteArrayOutputStream captured = new ByteArrayOutputStream()
+        System.err = new PrintStream(captured, true)
+        try {
+            work.call()
+        }
+        finally {
+            System.err = original
+        }
+        captured.toString()
     }
 }

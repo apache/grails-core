@@ -91,6 +91,7 @@ final class QueryAliasRegistrar {
         JpaQueryContext context = blockPath != null ? JpaQueryContext.forBlock(parent, aliases, root, blockPath) :
                 JpaQueryContext.forSubquery(parent, aliases, root);
         if (blockPath == null) {
+            context.setRootAlias(detachedCriteria.getAlias());
             context.setJoinPlan(JoinPlanner.plan(detachedCriteria, hibernateQuery));
         }
         registerDetachedJoins(context);
