@@ -34,6 +34,8 @@
 package org.grails.orm.hibernate
 
 import groovy.transform.CompileStatic
+import groovy.transform.stc.ClosureParams
+import groovy.transform.stc.SimpleType
 import groovy.util.logging.Slf4j
 
 import org.grails.datastore.mapping.query.Query as GormQuery
@@ -64,13 +66,17 @@ import org.springframework.transaction.PlatformTransactionManager
 
 import grails.orm.HibernateCriteriaBuilder
 import grails.gorm.DetachedCriteria
+import grails.gorm.api.GormAllOperations
+import org.grails.datastore.gorm.ConnectionSourceNameResolver
 import org.grails.datastore.gorm.GormStaticApi
 import org.grails.datastore.gorm.events.AutoTimestampEventListener
 import org.grails.datastore.gorm.finders.DynamicFinder
 import org.grails.datastore.gorm.finders.FinderMethod
 import org.grails.datastore.gorm.internal.RefreshLockArguments
+import org.grails.datastore.gorm.multitenancy.TenantDelegatingGormOperations
 import org.grails.datastore.mapping.core.Session as DatastoreSession
 import org.grails.datastore.mapping.core.connections.ConnectionSource
+import org.grails.datastore.mapping.multitenancy.MultiTenancySettings
 import org.grails.datastore.mapping.proxy.ProxyHandler
 import org.grails.datastore.mapping.model.PersistentProperty
 import org.grails.datastore.mapping.model.PersistentEntity
@@ -211,6 +217,45 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             }
             ((HibernateDatastore) datastore).withSession(callable)
         }
+    }
+
+    @Override
+    <T> T withStatelessSession(
+            @ClosureParams(value = SimpleType, options = 'org.hibernate.StatelessSession')
+            Closure<T> callable) {
+        inConnectionScope {
+            HibernateDatastore hds = (HibernateDatastore) datastore
+            if (persistentEntity.isMultiTenant()) {
+                String q = getQualifier()
+                if (q != null && q != ConnectionSource.DEFAULT &&
+                        hds.getMultiTenancyMode() == MultiTenancySettings.MultiTenancyMode.DISCRIMINATOR &&
+                        !ConnectionSourceNameResolver.isConnectionSourceName(hds, q)) {
+                    return hds.withStatelessSession((Serializable) q, callable)
+                }
+                return hds.withStatelessSession(callable)
+            }
+            String q = getQualifier()
+            if (q != null && q != ConnectionSource.DEFAULT) {
+                return hds.withStatelessSession(q, callable)
+            }
+            hds.withStatelessSession(callable)
+        }
+    }
+
+    @Override
+    GormAllOperations<D> withTenant(Serializable tenantId) {
+        HibernateDatastore hds = (HibernateDatastore) datastore
+        if (hds.getMultiTenancyMode() == MultiTenancySettings.MultiTenancyMode.DISCRIMINATOR) {
+            return new TenantDelegatingGormOperations<D>(hds, tenantId, this)
+        }
+        if (tenantId != null && hds.getMultiTenancyMode() == MultiTenancySettings.MultiTenancyMode.DATABASE &&
+                registry.getDatastore(persistentClass.name, tenantId.toString()) != null) {
+            GormStaticApi<D> tenantApi = registry.findStaticApi(persistentClass, tenantId.toString())
+            if (tenantApi != null) {
+                return tenantApi
+            }
+        }
+        return super.withTenant(tenantId)
     }
 
     @Override

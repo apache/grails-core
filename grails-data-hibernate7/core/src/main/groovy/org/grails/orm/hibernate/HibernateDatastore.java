@@ -42,12 +42,15 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import javax.sql.DataSource;
 
 import groovy.lang.Closure;
+import groovy.transform.stc.ClosureParams;
+import groovy.transform.stc.SimpleType;
 
 import jakarta.annotation.Nullable;
 import jakarta.annotation.PreDestroy;
 
 import org.hibernate.FlushMode;
 import org.hibernate.SessionFactory;
+import org.hibernate.StatelessSession;
 import org.hibernate.boot.Metadata;
 import org.hibernate.cfg.Environment;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
@@ -76,6 +79,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.ReflectionUtils;
 
+import grails.gorm.multitenancy.CurrentTenantHolder;
 import grails.gorm.multitenancy.Tenants;
 import org.grails.datastore.gorm.GormRegistry;
 import org.grails.datastore.gorm.events.AutoTimestampEventListener;
@@ -681,6 +685,10 @@ public class HibernateDatastore extends AbstractDatastore
         return session;
     }
 
+    public StatelessSession openStatelessSession() {
+        return this.sessionFactory.openStatelessSession();
+    }
+
     @Override
     public Session getCurrentSession() throws ConnectionNotFoundException {
         return new HibernateSession(this, sessionFactory);
@@ -1070,6 +1078,108 @@ public class HibernateDatastore extends AbstractDatastore
         } else {
             return withNewSession(callable);
         }
+    }
+
+    /**
+     * Executes the given closure with a newly opened Hibernate {@link StatelessSession}.
+     *
+     * @param callable The closure accepting a {@link StatelessSession}
+     * @param <T> The return type
+     * @return The result of the closure
+     */
+    public <T> T withStatelessSession(
+            @ClosureParams(value = SimpleType.class, options = "org.hibernate.StatelessSession")
+            final Closure<T> callable) {
+        Closure<T> targetCallable = prepareMultiTenantStatelessClosure(callable);
+        return getHibernateTemplate().executeWithStatelessSession(targetCallable);
+    }
+
+    /**
+     * Executes the given closure with a newly opened Hibernate {@link StatelessSession} against the named
+     * connection source (or database/schema tenant).
+     *
+     * @param connectionName The connection name
+     * @param callable The closure accepting a {@link StatelessSession}
+     * @param <T> The return type
+     * @return The result of the closure
+     */
+    public <T> T withStatelessSession(
+            String connectionName,
+            @ClosureParams(value = SimpleType.class, options = "org.hibernate.StatelessSession")
+            final Closure<T> callable) {
+        HibernateDatastore datastore = getDatastoreForConnection(connectionName);
+        return datastore.withStatelessSession(callable);
+    }
+
+    /**
+     * Executes the given closure with a newly opened Hibernate {@link StatelessSession} for the given tenant.
+     *
+     * @param tenantId The tenant identifier
+     * @param callable The closure accepting a {@link StatelessSession}
+     * @param <T> The return type
+     * @return The result of the closure
+     */
+    public <T> T withStatelessSession(
+            Serializable tenantId,
+            @ClosureParams(value = SimpleType.class, options = "org.hibernate.StatelessSession")
+            final Closure<T> callable) {
+        if (getMultiTenancyMode() == MultiTenancySettings.MultiTenancyMode.DATABASE) {
+            HibernateDatastore datastore = getDatastoreForConnection(tenantId.toString());
+            return datastore.withStatelessSession(callable);
+        }
+        if (getMultiTenancyMode() == MultiTenancySettings.MultiTenancyMode.DISCRIMINATOR) {
+            return CurrentTenantHolder.withTenant(this, tenantId, new Closure<T>(this) {
+                @Override
+                public T call(Object... args) {
+                    return withStatelessSession(callable);
+                }
+            });
+        }
+        if (tenantId != null && isHibernateNativeMultiTenancyEnabled() &&
+                getHibernateTemplate() instanceof GrailsHibernateTemplate template) {
+            return template.executeWithStatelessSession(tenantId, callable);
+        }
+        return withStatelessSession(callable);
+    }
+
+    private boolean isHibernateNativeMultiTenancyEnabled() {
+        return sessionFactory.getSessionFactoryOptions().isMultiTenancyEnabled() ||
+                sessionFactory.getDefinedFilterNames().contains("_tenantId");
+    }
+
+    protected <T> Closure<T> prepareMultiTenantStatelessClosure(final Closure<T> callable) {
+        if (getMultiTenancyMode() == MultiTenancySettings.MultiTenancyMode.DISCRIMINATOR &&
+                sessionFactory.getDefinedFilterNames().contains(GormProperties.TENANT_IDENTITY)) {
+            final boolean withoutTenant = Tenants.isWithoutId(this);
+            // Resolve the tenant identifier before suspending any outer session so that a TenantResolver
+            // backed by a database query still has access to the outer session.
+            final Serializable resolvedTenantId = withoutTenant ? null : currentTenantId();
+            return new Closure<T>(this) {
+                @Override
+                public T call(Object... args) {
+                    StatelessSession statelessSession =
+                            args != null && args.length > 0 && args[0] instanceof StatelessSession ss ? ss : null;
+                    boolean filterEnabled = false;
+                    if (statelessSession != null) {
+                        if (withoutTenant) {
+                            statelessSession.disableFilter(GormProperties.TENANT_IDENTITY);
+                        } else {
+                            statelessSession.enableFilter(GormProperties.TENANT_IDENTITY)
+                                    .setParameter(GormProperties.TENANT_IDENTITY, resolvedTenantId);
+                            filterEnabled = true;
+                        }
+                    }
+                    try {
+                        return callable.call(args);
+                    } finally {
+                        if (filterEnabled && statelessSession.isOpen()) {
+                            statelessSession.disableFilter(GormProperties.TENANT_IDENTITY);
+                        }
+                    }
+                }
+            };
+        }
+        return callable;
     }
 
     /**

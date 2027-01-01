@@ -29,7 +29,11 @@ import org.hibernate.FlushMode
 import org.hibernate.HibernateException
 import org.hibernate.LockMode
 import org.hibernate.Session
+import org.hibernate.StatelessSession
+import org.hibernate.StatelessSessionBuilder
+import org.hibernate.Transaction
 import org.springframework.dao.DataAccessException
+import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
 
 class GrailsHibernateTemplateSpec extends HibernateGormDatastoreSpec {
@@ -1225,6 +1229,67 @@ class GrailsHibernateTemplateSpec extends HibernateGormDatastoreSpec {
         
         cleanup:
         templateUnderTest.txResources = new org.grails.orm.hibernate.support.hibernate7.DefaultTransactionResources()
+    }
+
+    void "executeWithStatelessSession handles null dataSource and restores resources when openStatelessSession fails"() {
+        given:
+        def mockSessionFactory = Mock(org.hibernate.engine.spi.SessionFactoryImplementor)
+        def mockServiceRegistry = Mock(org.hibernate.service.spi.ServiceRegistryImplementor)
+        mockSessionFactory.getServiceRegistry() >> mockServiceRegistry
+        mockServiceRegistry.getService(org.hibernate.engine.jdbc.connections.spi.ConnectionProvider) >> null
+
+        def mockTxResources = Mock(TransactionResources)
+        def existingHolder = new org.grails.orm.hibernate.support.hibernate7.SessionHolder(Mock(Session))
+        def existingSync = Mock(TransactionSynchronization)
+        mockTxResources.getResource(mockSessionFactory) >> existingHolder
+        mockTxResources.isSynchronizationActive() >>> [true, false]
+        mockTxResources.getSynchronizations() >> [existingSync]
+        mockTxResources.hasResource(mockSessionFactory) >> false
+
+        def templateUnderTest = new GrailsHibernateTemplate(mockSessionFactory)
+        templateUnderTest.txResources = mockTxResources
+
+        when: "openStatelessSession throws before returning a session"
+        templateUnderTest.executeWithStatelessSession { StatelessSession ss -> ss }
+
+        then:
+        1 * mockTxResources.clearSynchronization()
+        1 * mockTxResources.unbindResource(mockSessionFactory)
+        1 * mockSessionFactory.openStatelessSession() >> { throw new HibernateException('open failed') }
+        1 * mockTxResources.initSynchronization()
+        1 * mockTxResources.registerSynchronization(existingSync)
+        1 * mockTxResources.bindResource(mockSessionFactory, existingHolder)
+        HibernateException ex = thrown()
+        ex.message == 'open failed'
+    }
+
+    void "executeWithStatelessSession with tenantId uses withStatelessOptions().tenantIdentifier(tenantId)"() {
+        given:
+        def mockSessionFactory = Mock(org.hibernate.engine.spi.SessionFactoryImplementor)
+        def mockServiceRegistry = Mock(org.hibernate.service.spi.ServiceRegistryImplementor)
+        def mockBuilder = Mock(StatelessSessionBuilder)
+        def mockStateless = Mock(StatelessSession)
+        def mockTx = Mock(Transaction)
+        mockSessionFactory.getServiceRegistry() >> mockServiceRegistry
+        mockServiceRegistry.getService(org.hibernate.engine.jdbc.connections.spi.ConnectionProvider) >> null
+
+        def templateUnderTest = new GrailsHibernateTemplate(mockSessionFactory)
+
+        when:
+        String res = templateUnderTest.executeWithStatelessSession('tenant-42') { StatelessSession ss ->
+            assert ss.is(mockStateless)
+            'ok'
+        }
+
+        then:
+        res == 'ok'
+        1 * mockSessionFactory.withStatelessOptions() >> mockBuilder
+        1 * mockBuilder.tenantIdentifier('tenant-42') >> mockBuilder
+        1 * mockBuilder.openStatelessSession() >> mockStateless
+        mockStateless.isOpen() >> true
+        1 * mockStateless.getTransaction() >> mockTx
+        1 * mockTx.isActive() >> false
+        1 * mockStateless.close()
     }
 }
 

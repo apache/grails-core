@@ -30,6 +30,8 @@ import java.util.Objects;
 import javax.sql.DataSource;
 
 import groovy.lang.Closure;
+import groovy.transform.stc.ClosureParams;
+import groovy.transform.stc.SimpleType;
 import org.codehaus.groovy.runtime.DefaultGroovyMethods;
 
 import jakarta.persistence.PersistenceException;
@@ -42,6 +44,8 @@ import org.hibernate.JDBCException;
 import org.hibernate.LockMode;
 import org.hibernate.Session;
 import org.hibernate.SessionFactory;
+import org.hibernate.StatelessSession;
+import org.hibernate.Transaction;
 import org.hibernate.engine.jdbc.connections.spi.ConnectionProvider;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.engine.spi.SessionImplementor;
@@ -56,6 +60,7 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.InvalidDataAccessApiUsageException;
 import org.springframework.jdbc.datasource.ConnectionHolder;
 import org.springframework.jdbc.datasource.DataSourceUtils;
+import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy;
 import org.springframework.jdbc.support.SQLErrorCodeSQLExceptionTranslator;
 import org.springframework.jdbc.support.SQLExceptionTranslator;
@@ -320,6 +325,154 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
             return executeWithNewSession(callable);
         } else {
             return callable.call(sessionHolder.getSession());
+        }
+    }
+
+    @Override
+    public <T> T executeWithStatelessSession(
+            @ClosureParams(value = SimpleType.class, options = "org.hibernate.StatelessSession")
+            final Closure<T> callable) {
+        return executeWithStatelessSession(null, callable);
+    }
+
+    /**
+     * Executes the given closure with a newly opened Hibernate {@link StatelessSession}, isolated from any
+     * thread-bound stateful {@link Session} or Spring transaction synchronization. Any uncommitted active
+     * transaction on the stateless session is rolled back before the stateless session is closed.
+     *
+     * @param tenantId Optional Hibernate tenant identifier for native multi-tenancy, or {@code null}
+     * @param callable The closure receiving the {@link StatelessSession}
+     * @param <T> The return type of the closure
+     * @return The value returned by the closure
+     */
+    public <T> T executeWithStatelessSession(
+            final Object tenantId,
+            @ClosureParams(value = SimpleType.class, options = "org.hibernate.StatelessSession")
+            final Closure<T> callable) {
+        Assert.notNull(callable, "Callback closure must not be null");
+        DataSource txAwareTarget = resolveTransactionAwareTarget(dataSource);
+        SessionHolder previousSessionHolder = (SessionHolder) txResources.getResource(sessionFactory);
+        ConnectionHolder previousConnectionHolder =
+                dataSource != null ? (ConnectionHolder) txResources.getResource(dataSource) : null;
+        ConnectionHolder previousTargetConnectionHolder =
+                txAwareTarget != null && txAwareTarget != dataSource ?
+                        (ConnectionHolder) txResources.getResource(txAwareTarget) :
+                        null;
+        boolean previousActiveSynchronization = txResources.isSynchronizationActive();
+        List<TransactionSynchronization> previousSynchronizations =
+                previousActiveSynchronization ? new ArrayList<>(txResources.getSynchronizations()) : null;
+        boolean synchronizationCleared = false;
+        boolean sessionHolderUnbound = false;
+        boolean connectionHolderUnbound = false;
+        boolean targetConnectionHolderUnbound = false;
+        StatelessSession statelessSession = null;
+        Throwable primaryFailure = null;
+        try {
+            // Suspend any active Spring transaction synchronization and thread-bound holders so that a
+            // TransactionAwareDataSourceProxy cannot hand the outer transaction's JDBC connection to the
+            // StatelessSession. The outer Session itself is never touched or disconnected.
+            if (previousActiveSynchronization) {
+                txResources.clearSynchronization();
+                synchronizationCleared = true;
+            }
+            if (previousSessionHolder != null) {
+                txResources.unbindResource(sessionFactory);
+                sessionHolderUnbound = true;
+            }
+            if (previousConnectionHolder != null) {
+                txResources.unbindResource(dataSource);
+                connectionHolderUnbound = true;
+            }
+            if (previousTargetConnectionHolder != null) {
+                txResources.unbindResource(txAwareTarget);
+                targetConnectionHolderUnbound = true;
+            }
+
+            statelessSession = openStatelessSession(tenantId);
+            return callable.call(statelessSession);
+        } catch (Throwable t) {
+            primaryFailure = t;
+            throw t;
+        } finally {
+            if (statelessSession != null) {
+                closeStatelessSessionSafely(statelessSession, primaryFailure);
+            }
+            if (synchronizationCleared) {
+                if (txResources.isSynchronizationActive()) {
+                    txResources.clearSynchronization();
+                }
+                txResources.initSynchronization();
+                for (TransactionSynchronization sync : previousSynchronizations) {
+                    txResources.registerSynchronization(sync);
+                }
+            }
+            if (sessionHolderUnbound && !txResources.hasResource(sessionFactory)) {
+                txResources.bindResource(sessionFactory, previousSessionHolder);
+            }
+            if (connectionHolderUnbound && dataSource != null && !txResources.hasResource(dataSource)) {
+                txResources.bindResource(dataSource, previousConnectionHolder);
+            }
+            if (targetConnectionHolderUnbound && txAwareTarget != null && !txResources.hasResource(txAwareTarget)) {
+                txResources.bindResource(txAwareTarget, previousTargetConnectionHolder);
+            }
+        }
+    }
+
+    protected StatelessSession openStatelessSession(Object tenantId) {
+        if (tenantId != null) {
+            return sessionFactory.withStatelessOptions()
+                    .tenantIdentifier(tenantId)
+                    .openStatelessSession();
+        }
+        return sessionFactory.openStatelessSession();
+    }
+
+    private static DataSource resolveTransactionAwareTarget(DataSource ds) {
+        DataSource current = ds;
+        while (current instanceof DelegatingDataSource delegating) {
+            DataSource target = delegating.getTargetDataSource();
+            if (target == null || target == current) {
+                break;
+            }
+            if (current instanceof TransactionAwareDataSourceProxy) {
+                return target;
+            }
+            current = target;
+        }
+        return ds;
+    }
+
+    private static void closeStatelessSessionSafely(StatelessSession statelessSession, Throwable primaryFailure) {
+        try {
+            if (statelessSession.isOpen()) {
+                Transaction tx = statelessSession.getTransaction();
+                if (tx != null && tx.isActive()) {
+                    try {
+                        tx.rollback();
+                    } catch (Throwable rollbackEx) {
+                        if (primaryFailure != null) {
+                            primaryFailure.addSuppressed(rollbackEx);
+                        }
+                        LOG.warn("Failed to rollback active StatelessSession transaction: {}", rollbackEx.getMessage(), rollbackEx);
+                    }
+                }
+            }
+        } catch (Throwable txCheckEx) {
+            if (primaryFailure != null) {
+                primaryFailure.addSuppressed(txCheckEx);
+            }
+            LOG.warn("Failed to inspect StatelessSession transaction before close: {}", txCheckEx.getMessage(), txCheckEx);
+        } finally {
+            try {
+                if (statelessSession.isOpen()) {
+                    statelessSession.close();
+                }
+            } catch (Throwable closeEx) {
+                if (primaryFailure != null) {
+                    primaryFailure.addSuppressed(closeEx);
+                }
+                LOG.warn("Failed to close StatelessSession: {}", closeEx.getMessage(), closeEx);
+            }
         }
     }
 

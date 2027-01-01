@@ -1,0 +1,93 @@
+////
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+https://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+////
+
+
+== withStatelessSession
+
+
+
+=== Purpose
+
+
+Executes a closure with a newly opened Hibernate `org.hibernate.StatelessSession` for high-throughput bulk and ETL operations that bypass the first-level persistence context.
+
+
+=== Examples
+
+
+[source,groovy]
+----
+import org.hibernate.CacheMode
+import org.hibernate.StatelessSession
+
+Book.withStatelessSession { StatelessSession session ->
+    session.setCacheMode(CacheMode.IGNORE)
+    session.setJdbcBatchSize(50)
+
+    def tx = session.beginTransaction()
+    List<Book> batch = (1..1000).collect { new Book(title: "Book ${it}") }
+    session.insertMultiple(batch)
+    tx.commit()
+}
+----
+
+With `@CompileStatic`, the closure parameter type is inferred as `org.hibernate.StatelessSession`:
+
+[source,groovy]
+----
+import groovy.transform.CompileStatic
+import org.hibernate.CacheMode
+
+@CompileStatic
+List<Book> loadAllForExport() {
+    Book.withStatelessSession { session ->
+        session.setCacheMode(CacheMode.IGNORE)
+        session.createSelectionQuery('from Book order by id', Book).list()
+    }
+}
+----
+
+With multiple datasources or multi-tenancy:
+
+[source,groovy]
+----
+Book.secondary.withStatelessSession { session ->
+    session.createSelectionQuery('from Book', Book).list()
+}
+
+Book.withTenant('acme').withStatelessSession { session ->
+    session.createSelectionQuery('from Book', Book).list()
+}
+----
+
+
+=== Description
+
+
+Parameters:
+
+* `closure` - A closure which accepts a Hibernate `org.hibernate.StatelessSession` argument
+
+Semantics in GORM for Hibernate 7:
+
+* **No first-level cache or dirty checking**: Operations execute directly against the database using `StatelessSession` methods (`insert`, `insertMultiple`, `update`, `updateMultiple`, `delete`, `deleteMultiple`, `upsert`, `get`, `createSelectionQuery`, `createMutationQuery`). Modifying a loaded entity does not persist changes unless `update` or `updateMultiple` is called explicitly.
+* **No GORM events, validation, auto-timestamping, or cascading**: GORM lifecycle callbacks (`beforeInsert`, `afterInsert`, `beforeUpdate`, `afterUpdate`, `beforeDelete`, `afterDelete`), GORM constraint validation, `dateCreated`/`lastUpdated` auto-timestamping, and association cascading are bypassed.
+* **Second-level cache**: In Hibernate 7, `StatelessSession` participates in the second-level cache by default. Call `session.setCacheMode(CacheMode.IGNORE)` when bypassing the second-level cache is desired for bulk loads.
+* **Transaction isolation and cleanup**: The stateless session runs isolated from any enclosing stateful Hibernate `Session` or Spring `@Transactional` / `withTransaction` boundary. Start and commit transactions explicitly on the `StatelessSession` (for example with `session.beginTransaction()` / `tx.commit()` or `session.inTransaction { ... }`). Any active uncommitted transaction is rolled back automatically and the `StatelessSession` is closed when the closure exits normally or throws an exception.
+* **Multi-tenancy**: In `DATABASE` and `SCHEMA` modes, `withStatelessSession` targets the active tenant's database or schema. In `DISCRIMINATOR` mode, the tenant filter is enabled automatically on the `StatelessSession` for the current tenant (and disabled inside `Tenants.withoutId`); because entity listeners are bypassed, entities inserted through a `StatelessSession` must set their `tenantId` property explicitly.

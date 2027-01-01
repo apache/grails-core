@@ -144,3 +144,14 @@ Starting a transaction can open a session even if the transaction executes no SQ
 With lazy opening, session setup and any errors it raises occur on first access.
 Keep `hibernate.osiv.lazy` at its default of `false` if the application relies on setup running before the action.
 The setting has no effect when `hibernate.osiv.enabled` is `false`.
+
+==== 5. `withStatelessSession` Exposes Native Hibernate 7 `StatelessSession`
+
+In GORM for Hibernate 7, `Domain.withStatelessSession { session -> ... }` (including named datasources such as `Domain.secondary.withStatelessSession` and multi-tenant invocations via `Tenants.withId` or `Domain.withTenant`) now opens and passes a real Hibernate `org.hibernate.StatelessSession` rather than falling through to a stateful GORM `Session`.
+
+* Use `StatelessSession` APIs directly (`insert`, `insertMultiple`, `update`, `updateMultiple`, `delete`, `deleteMultiple`, `upsert`, `get`, `createSelectionQuery`, `createMutationQuery`, `setJdbcBatchSize`, `setCacheMode`).
+* Under `@CompileStatic`, the closure parameter is inferred as `org.hibernate.StatelessSession` without an explicit type declaration.
+* `StatelessSession` bypasses the first-level cache, automatic dirty checking, cascading, GORM validation, entity lifecycle events, and `dateCreated`/`lastUpdated` auto-timestamping.
+* Each `withStatelessSession` call runs isolated from any enclosing stateful `Session` or Spring transaction; any uncommitted active transaction on the `StatelessSession` is rolled back automatically and the session is closed on exit.
+* In `DISCRIMINATOR` multi-tenancy mode, the tenant filter is enabled automatically for queries (and disabled inside `Tenants.withoutId`), while newly inserted entities must populate `tenantId` explicitly.
+* Because Hibernate 7 `StatelessSession` participates in the second-level cache by default, call `session.setCacheMode(CacheMode.IGNORE)` when bypassing the second-level cache for bulk ETL workloads.

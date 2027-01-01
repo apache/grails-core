@@ -20,11 +20,15 @@ package grails.gorm.hibernate
 
 import groovy.transform.CompileStatic
 import groovy.transform.Generated
+import groovy.transform.stc.ClosureParams
+import groovy.transform.stc.SimpleType
 
 import org.codehaus.groovy.runtime.InvokerHelper
 
 import org.grails.datastore.gorm.GormEnhancer
 import org.grails.datastore.gorm.GormEntity
+import org.grails.datastore.gorm.GormRegistry
+import org.grails.datastore.gorm.GormStaticApi
 import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.types.Association
 import org.grails.datastore.mapping.model.types.ToOne
@@ -88,6 +92,27 @@ trait HibernateEntity<D> extends GormEntity<D> {
     @Generated
     static D findWithSql(CharSequence sql, Map args) {
         currentHibernateStaticApi().findWithSql(sql, args)
+    }
+
+    /**
+     * Executes the given closure with a newly opened Hibernate {@code org.hibernate.StatelessSession}
+     * that bypasses the first-level persistence context, automatic dirty checking, cascading, and
+     * entity event listeners. The stateless session is closed automatically when the closure completes,
+     * rolling back any uncommitted active transaction first.
+     *
+     * @param callable The closure accepting a {@code org.hibernate.StatelessSession}
+     * @return The result of the closure
+     */
+    @Generated
+    static <T> T withStatelessSession(
+            @ClosureParams(value = SimpleType, options = 'org.hibernate.StatelessSession')
+            Closure<T> callable) {
+        Class<D> cls = (Class<D>) this
+        GormStaticApi<D> api = GormRegistry.instance.resolveStaticApi(cls)
+        if (api == null) {
+            throw new IllegalStateException("No GORM implementation configured for class [${cls.name}]. Ensure GORM has been initialized correctly")
+        }
+        api.withStatelessSession(callable)
     }
 
     @Generated
