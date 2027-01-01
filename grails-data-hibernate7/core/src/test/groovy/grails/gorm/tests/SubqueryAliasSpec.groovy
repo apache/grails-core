@@ -175,7 +175,7 @@ class SubqueryAliasSpec extends Specification {
         then: 'the name is compared with the text of the criteria object, which starts with a lower case letter'
         below*.name == ["First Team"]
         above == []
-        output.contains('selects no value')
+        output.contains('is not run')
     }
 
     private void twoClubs() {
@@ -212,26 +212,29 @@ class SubqueryAliasSpec extends Specification {
 
     @Rollback
     @Unroll
-    void "a text property compared by order with a projected subquery is written as it is listed: #write"() {
+    void "a text property compared by order with a projected subquery is compared with the criteria text: #use"() {
         given:
         twoClubs()
         DetachedCriteria<Team> criteria = new DetachedCriteria(Team).build {
-            gt('name', new DetachedCriteria(Team).build { projections { min('name') } })
+            lt('name', new DetachedCriteria(Team).build { projections { min('name') } })
         }
-        Long second = Team.findByName("Second Team").id
+        Object result = null
 
-        expect:
-        criteria.list()*.name == ["Second Team"]
-
-        when:
-        write == 'updateAll' ? criteria.updateAll(name: 'hit') : criteria.deleteAll()
-        datastore.sessionFactory.currentSession.clear()
+        when: 'no name is below the least one, but both are below the text of the criteria object'
+        def output = stderrWhile {
+            result = use == 'list' ? criteria.list().size() :
+                    use == 'updateAll' ? criteria.updateAll(name: 'hit') : criteria.deleteAll()
+        }
 
         then:
-        write == 'updateAll' ? Team.findAllByName('hit')*.id == [second] : Team.list()*.name == ["First Team"]
+        result == 2
+        output.contains(warning)
 
         where:
-        write << ['updateAll', 'deleteAll']
+        use         | warning
+        'list'      | 'is not run'
+        'updateAll' | 'compares with the text of the criteria object'
+        'deleteAll' | 'compares with the text of the criteria object'
     }
 
     @Rollback

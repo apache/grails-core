@@ -130,24 +130,17 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
     }
 
     /**
-     * Whether a property compared by order is compared with the results of a subquery. A subquery without a projection,
-     * one that compares with a null, or one that selects something else than text for a text property, has always been compared as the criteria object
-     * itself, which is kept and logged.
+     * Whether a property compared by order is compared with the results of a subquery. A text property, and a subquery
+     * without a projection, have always been compared with the criteria object itself, which is kept and logged.
      */
     private static boolean runsSubquery(CriterionContext context, Expression<?> propertyPath, Query.PropertyCriterion pc,
             QueryableCriteria<?> criteria) {
-        Query.ProjectionList projections = new Query.ProjectionList();
-        for (Query.Projection projection : criteria.getProjections()) {
-            projections.add(projection);
-        }
-        // a subquery that a query rejects for a null was never run here, as the criteria object was compared
-        if (!projections.isEmpty() && !HibernateQuery.rejectsNull(criteria) &&
-                (propertyPath.getJavaType() != String.class || !HibernateQuery.selectsNoText(criteria))) {
+        if (propertyPath.getJavaType() != String.class && !criteria.getProjections().isEmpty()) {
             return true;
         }
-        LOG.warn("The subquery that [{}] is compared with in {} selects no value of the property's type, or compares with " +
-                "null, so the property is compared with the criteria object and not with its results. Add a projection that " +
-                "selects one value, such as max, and use isNull to compare with null", pc.getProperty(), pc.getClass().getSimpleName());
+        LOG.warn("The subquery that [{}] is compared with in {} is not run: a text property, and a subquery without a " +
+                "projection, are compared with the criteria object as before, not with the results of the subquery",
+                pc.getProperty(), pc.getClass().getSimpleName());
         return false;
     }
 
