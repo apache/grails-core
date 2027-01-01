@@ -21,6 +21,8 @@ package org.grails.datastore.gorm.query.criteria
 
 import jakarta.persistence.criteria.JoinType
 
+import groovy.transform.Internal
+
 import grails.gorm.DetachedCriteria
 import org.grails.datastore.mapping.model.types.Association
 import org.grails.datastore.mapping.query.Query.Criterion
@@ -44,6 +46,7 @@ class DetachedAssociationCriteria<T> extends DetachedCriteria<T> implements Crit
      *
      * @since 8.0.3
      */
+    @Internal
     JoinType requestedJoinType
 
     DetachedAssociationCriteria(Class<T> targetClass, Association association) {

@@ -21,6 +21,7 @@ package grails.gorm.tests
 import jakarta.persistence.criteria.JoinType
 
 import org.hibernate.Hibernate
+import org.springframework.dao.InvalidDataAccessResourceUsageException
 import spock.lang.AutoCleanup
 import spock.lang.Issue
 import spock.lang.Specification
@@ -807,6 +808,37 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
 
         where:
         [name, setting] << [['block or name', 'block or block', 'in values or name', 'two restrictions of one element or name', 'empty in or name', 'eq null or name', 'and inside or', 'not in or', 'not or', 'isEmpty or name', 'isNotEmpty or name', 'block or isEmpty'], [null, false, true]].combinations()
+    }
+
+    @Unroll
+    void 'an update or a delete through an association in an or is refused and writes nothing, #form, #write, with the setting #setting'() {
+        given:
+        start(setting)
+        Map<String, Closure> queries = [
+            'a where query'       : { OrTeam.where { club.name == 'Arsenal' || name == 'Unattached' } },
+            'a dotted property'   : { new DetachedCriteria(OrTeam).build { or { eq('club.name', 'Arsenal'); eq('name', 'Unattached') } } },
+            'an association block': { new DetachedCriteria(OrTeam).build { or { club { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } },
+        ]
+
+        expect:
+        OrTeam.withNewSession {
+            OrTeam.withTransaction {
+                createTeams()
+                datastore.currentSession.clear()
+                try {
+                    write == 'updateAll' ? queries[form].call().updateAll(name: 'hit') : queries[form].call().deleteAll()
+                    assert false : 'the statement ran'
+                } catch (InvalidDataAccessResourceUsageException ignored) {
+                    // a statement cannot join
+                }
+                datastore.currentSession.clear()
+                assert OrTeam.list()*.name.sort() == ['Arsenal', 'Empty', 'Squad', 'Unattached']
+                true
+            }
+        }
+
+        where:
+        [form, write, setting] << [['a where query', 'a dotted property', 'an association block'], ['updateAll', 'deleteAll'], [null, false, true]].combinations()
     }
 }
 
