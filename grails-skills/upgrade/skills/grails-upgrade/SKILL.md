@@ -1222,16 +1222,22 @@ Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document th
 
 ## GORM for Hibernate 5: dynamic finders on a `DetachedCriteria` use its alias
 
-- `findBy`, `findAllBy`, `countBy`, `findOrCreateBy` and `findOrSaveBy` called on a `DetachedCriteria` that declares an alias, as in `new DetachedCriteria(Team, 't')`, now query with that alias, as `list()` and `count()` on the same criteria already did.
+- `findBy`, `findAllBy`, `countBy`, `findOrCreateBy` and `findOrSaveBy` called on a `DetachedCriteria` that declares an alias, as in `new DetachedCriteria(Team, 't')` or `Team.where { def t = Team; … }`, now use the declared alias.
 - A join type requested through the alias, as in `join('t.club', JoinType.INNER)`, was ignored and now applies. `findBy` can return `null`, `findAllBy` can return fewer instances and `countBy` can report a lower count. `findOrCreateBy` returns a new instance where it found one, and `findOrSaveBy` saves a new one. To keep the earlier results, request `JoinType.LEFT` or remove the request.
 - `join('t.club')` without an explicit join type now fetches the club with the team. This is a fetch request, not an inner join: teams without a club are retained. With `max` or a positive `offset`, a requested collection such as `t.players` is loaded separately on access so it contains all its elements. Previously the finder ignored the alias-qualified fetch request. Remove the `join('t.club')` call to keep the original fetch behavior.
 - A sort through the alias, as in `order('t.name')` or `sort: 't.name'`, was ignored and now sorts. When `sort: 't.club.name'` creates an inner join (the default), both the list and the count exclude teams without a club. With `grails.gorm.leftJoinAssociationSort` enabled or an explicit `join('t.club', JoinType.LEFT)`, both retain those teams. To keep the earlier results, remove the sort.
 - `this.` named the queried class in these finders and no longer does, as in `list()`. A join or a sort through `this.` is ignored, and a criterion or a subquery that uses `this.` throws. Use the declared alias for outer references: in a subquery on `u`, `eqProperty('t.id', 'u.id')` compares the outer and inner teams. Omit the prefix only for properties of the current query: `eqProperty('id', 'u.id')` compares the inner team with itself.
 - In a projection, replace `property('this.name')` with `property('t.name')`. The former returned team names but now throws.
 - If the root alias matches an association name, a criterion can silently select different rows. With `new DetachedCriteria(Team, 'club')`, `eq('club.id', 2L)` used to match teams in club 2; it now matches the team whose own id is 2, just as `list()` does. To keep filtering by the club id, rename the root alias to `t` and keep `eq('club.id', 2L)`.
-- A criterion can now reference a direct property of the root, such as `eq('t.name', 'United')`. This does not enable deeper paths in criteria: `eq('t.club.name', 'Arsenal')` still throws. An unnamed subquery can compare its own properties with the outer team's: `id == max('id').of { club == t.club }` selects the highest team id per club, not the highest id overall. To request a global maximum, omit the club comparison.
-- Search for `new DetachedCriteria(` with a second argument, and follow the criteria to its `findBy`, `findAllBy`, `countBy`, `findOrCreateBy` and `findOrSaveBy` calls.
+- A criterion can now reference a direct property of the root, such as `eq('t.name', 'United')`. This does not enable deeper paths in criteria: `eq('t.club.name', 'Arsenal')` still throws.
 
+The following changes affect `list()`, `count()`, `find()` and the dynamic finders alike:
+
+- Inside a subquery with its own alias `u`, `join('this.club', JoinType.INNER)` now excludes teams without a club, just like `join('club', JoinType.INNER)` and `join('u.club', JoinType.INNER)`. Previously the `this.` join was ignored in `exists` and `notExists`; remove it if no club is required. This does not change the meaning of `this.` on the enclosing aliased criteria.
+- An unnamed `exists`, `notExists`, `inList`, `notIn` or aggregate subquery that compares a property with the enclosing query's alias now compares with the enclosing row. For example, `id == max('id').of { club == t.club }` now selects the highest team id in each club. Previously it selected only the highest team id among teams with a club. To request that earlier result explicitly, use `id == max('id').of { club != null }`. For other subqueries, express the intended filter rather than relying on the old comparison with the wrong row.
+- A root alias such as `club_alias0` no longer causes a duplicate-alias exception when the query joins `club`. There is no earlier result to preserve; use a distinct root alias if the query must also run on the earlier release.
+
+Search for `new DetachedCriteria(` with a second argument and for `where` closures that declare an alias, such as `Team.where { def t = Team; … }`. Check their `list`, `count`, `find` and dynamic finder calls.
 
 # After the Upgrade
 

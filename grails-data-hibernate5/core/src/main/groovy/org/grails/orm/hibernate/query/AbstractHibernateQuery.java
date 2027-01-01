@@ -113,6 +113,7 @@ public abstract class AbstractHibernateQuery extends Query {
     protected org.hibernate.criterion.DetachedCriteria detachedCriteria;
     protected AbstractHibernateQuery.HibernateProjectionList hibernateProjectionList;
     protected String alias;
+    private boolean generatedRootAlias;
     protected int aliasCount;
     protected Map<String, CriteriaAndAlias> createdAssociationPaths = new HashMap<>();
     /** how many disjunctions the criterion being added is inside; a block in one is a branch of an or */
@@ -1301,13 +1302,14 @@ public abstract class AbstractHibernateQuery extends Query {
      * a qualifying root alias only once.
      */
     private String normalizeFetchPath(String property) {
-        String root = getRootAlias();
-        return GrailsHibernateUtil.stripRootAlias(entity, root == null ? CriteriaSpecification.ROOT_ALIAS : root, property);
+        // A fetch in a subquery can qualify its local association with `this` or its declared alias.
+        boolean localRoot = generatedRootAlias || detachedCriteria != null && property != null && property.startsWith(CriteriaSpecification.ROOT_ALIAS + '.');
+        return GrailsHibernateUtil.stripRootAlias(entity, localRoot ? CriteriaSpecification.ROOT_ALIAS : getRootAlias(), property);
     }
 
     // An unnamed correlated subquery has a generated SQL alias rather than Hibernate's logical `this` alias.
     String localProperty(String property) {
-        if (detachedCriteria != null && detachedCriteria.getAlias() == null && property.startsWith(CriteriaSpecification.ROOT_ALIAS + '.')) {
+        if (generatedRootAlias && property.startsWith(CriteriaSpecification.ROOT_ALIAS + '.')) {
             return property.substring(CriteriaSpecification.ROOT_ALIAS.length() + 1);
         }
         return property;
@@ -1316,6 +1318,33 @@ public abstract class AbstractHibernateQuery extends Query {
     public boolean referencesOuterRoot(QueryableCriteria<?> subquery) {
         String root = getRootAlias();
         return root != null && !CriteriaSpecification.ROOT_ALIAS.equals(root) && referencesAlias(subquery.getCriteria(), root + '.');
+    }
+
+    public void setGeneratedRootAlias(boolean generatedRootAlias) {
+        this.generatedRootAlias = generatedRootAlias;
+    }
+
+    public String subqueryRootAlias(QueryableCriteria<?> subquery) {
+        int index = 0;
+        String candidate;
+        do {
+            candidate = "subq" + index++;
+        } while (candidate.equalsIgnoreCase(getRootAlias()) || createdAssociationPaths.containsKey(candidate) ||
+                subquery.getPersistentEntity().getPropertyByName(candidate) != null || declaresAlias(subquery.getCriteria(), candidate));
+        return candidate;
+    }
+
+    private boolean declaresAlias(List<Criterion> criteria, String alias) {
+        for (Criterion criterion : criteria) {
+            if (criterion instanceof DetachedAssociationCriteria<?> association &&
+                    (alias.equalsIgnoreCase(association.getAlias()) || declaresAlias(association.getCriteria(), alias))) {
+                return true;
+            }
+            if (criterion instanceof Junction junction && declaresAlias(junction.getCriteria(), alias)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean referencesAlias(List<Criterion> criteria, String prefix) {

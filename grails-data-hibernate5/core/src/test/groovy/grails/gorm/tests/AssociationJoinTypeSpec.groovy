@@ -68,18 +68,20 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckM
         manager.session.clear()
     }
 
-    void 'correlated inList honors inner join on #path'() {
+    void 'correlated inList honors inner join on #path with inner alias #alias'() {
         given:
-        final inner = new DetachedCriteria(Team).eqProperty('id', 't.id').join(path, JoinType.INNER).property('id')
+        final localId = alias ? "${alias}.id" : 'this.id'
+        final inner = new DetachedCriteria(Team, alias).eqProperty(localId, 'subq0.id').join(path, JoinType.INNER).property(localId)
 
         expect:
-        new DetachedCriteria(Team, 't').inList('id', inner).findAllByNameLike('%')*.name.sort() == expected
+        new DetachedCriteria(Team, 'subq0').inList('id', inner).findAllByNameLike('%')*.name.sort() == expected
 
         where:
-        path        | expected
-        'players'   | TEAMS_WITH_PLAYERS
-        'club'      | TEAMS_WITH_A_CLUB
-        'this.club' | TEAMS_WITH_A_CLUB
+        path        | alias | expected
+        'players'   | null  | TEAMS_WITH_PLAYERS
+        'players'   | 'u'   | TEAMS_WITH_PLAYERS
+        'club'      | null  | TEAMS_WITH_A_CLUB
+        'this.club' | null  | TEAMS_WITH_A_CLUB
     }
 
     void 'correlated notExists checks for another team with players using inner alias #alias'() {
@@ -92,6 +94,23 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckM
 
         where:
         alias << [null, 'otherTeam']
+    }
+
+    void 'named subquery honors inner join on #path in #operation'() {
+        given:
+        def inner = new DetachedCriteria(Team, 'u').eqProperty('u.id', 't.id').join(path, JoinType.INNER).property('u.id')
+        def outer = new DetachedCriteria(Team, 't')
+
+        expect:
+        (operation == 'inList' ? outer.inList('id', inner) : outer."$operation"(inner)).list()*.name.sort() == expected
+
+        where:
+        operation   | path        | expected
+        'inList'    | 'club'      | TEAMS_WITH_A_CLUB
+        'inList'    | 'u.club'    | TEAMS_WITH_A_CLUB
+        'inList'    | 'this.club' | TEAMS_WITH_A_CLUB
+        'exists'    | 'this.club' | TEAMS_WITH_A_CLUB
+        'notExists' | 'this.club' | ['Unattached First Team']
     }
 
     void 'dynamic finders honor an inner join qualified by the detached criteria root alias'() {

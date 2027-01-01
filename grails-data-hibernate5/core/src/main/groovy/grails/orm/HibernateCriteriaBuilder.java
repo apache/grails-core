@@ -256,14 +256,19 @@ public class HibernateCriteriaBuilder extends AbstractHibernateCriteriaBuilder {
         Class targetClass = persistentEntity.getJavaClass();
         org.hibernate.criterion.DetachedCriteria detachedCriteria;
 
-        // With no explicit alias, forClass(type) uses `this` and renders the same SQL alias as the outer root.
-        if (alias != null || query != null && query.referencesOuterRoot(queryableCriteria)) {
+        // A correlated root needs its own SQL identity even when the application calls it `this`.
+        boolean generatedRoot = query != null && queryableCriteria.getAlias() == null && query.referencesOuterRoot(queryableCriteria);
+        if (generatedRoot) {
+            alias = query.subqueryRootAlias(queryableCriteria);
+        }
+        if (alias != null) {
             detachedCriteria = org.hibernate.criterion.DetachedCriteria.forClass(targetClass, alias);
         }
         else {
             detachedCriteria = org.hibernate.criterion.DetachedCriteria.forClass(targetClass);
         }
         HibernateQuery subquery = new HibernateQuery(detachedCriteria, persistentEntity);
+        subquery.setGeneratedRootAlias(generatedRoot);
         populateHibernateDetachedCriteria(subquery, detachedCriteria, queryableCriteria);
         return subquery.getHibernateDetachedCriteria();
     }
