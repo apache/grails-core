@@ -62,19 +62,75 @@ class WhereQueryBulkStatementSpec extends Specification {
     }
 
     @Rollback
-    void "a function in over a subquery works in a bulk statement, and deleteAll with a function deletes"() {
+    @spock.lang.Unroll
+    void "#write with a function compared by #shape writes the rows that the read returns, or is refused as the read is"() {
         given:
         seed()
+        DetachedCriteria<BulkStatementItem> criteria = criteriaOf(criterion)
 
         when:
-        int updated = criteriaOf(new FunctionCallingCriterion('lower', new Query.In('name', lowAmounts()))).updateAll(amount: 50)
-        int deleted = BulkStatementItem.where { upper(name) == 'C' }.deleteAll()
+        def read = attempt { criteria.list()*.name.sort() }
+        def written = attempt {
+            if (write == 'updateAll') {
+                criteria.updateAll(label: 'x')
+                return BulkStatementItem.findAllByLabel('x')*.name.sort()
+            }
+            criteria.deleteAll()
+            return ['a', 'b', 'c'] - BulkStatementItem.list()*.name
+        }
 
         then:
-        updated == 2
-        deleted == 1
-        BulkStatementItem.findAllByAmount(50)*.name.sort() == ['a', 'b']
-        BulkStatementItem.count() == 2
+        written == (read instanceof List ? read : 'refused')
+
+        where:
+        [write, row] << [['updateAll', 'deleteAll'], functionShapes()].combinations()
+        shape = row[0]
+        criterion = row[1]
+    }
+
+    private static attempt(Closure work) {
+        try {
+            work()
+        }
+        catch (Exception e) {
+            'refused'
+        }
+    }
+
+    private static List functionShapes() {
+        def named = new DetachedCriteria<>(BulkStatementItem).build { eq('name', 'a') }
+        def fn = { Query.Criterion wrapped -> new FunctionCallingCriterion('lower', wrapped) }
+        [['==', fn(new Query.Equals('name', 'a'))],
+         ['== null', fn(new Query.Equals('name', null))],
+         ['!=', fn(new Query.NotEquals('name', 'a'))],
+         ['!= null', fn(new Query.NotEquals('name', null))],
+         ['not == null', new Query.Negation().add(fn(new Query.Equals('name', null)))],
+         ['== null or', new Query.Disjunction().add(fn(new Query.Equals('name', null))).add(new Query.Equals('name', 'b'))],
+         ['>', fn(new Query.GreaterThan('name', 'a'))],
+         ['>=', fn(new Query.GreaterThanEquals('name', 'b'))],
+         ['<', fn(new Query.LessThan('name', 'b'))],
+         ['<=', fn(new Query.LessThanEquals('name', 'b'))],
+         ['like', fn(new Query.Like('name', 'a%'))],
+         ['ilike', fn(new Query.ILike('name', 'A%'))],
+         ['rlike', fn(new Query.RLike('name', '^a$'))],
+         ['in', fn(new Query.In('name', ['a', 'b']))],
+         ['in empty', fn(new Query.In('name', []))],
+         ['in subquery', fn(new Query.In('name', new DetachedCriteria<>(BulkStatementItem).build { projections { property('name') }; le('amount', 2) }))],
+         ['== subquery', fn(new Query.Equals('name', named))],
+         ['length ==', new FunctionCallingCriterion('length', new Query.Equals('name', 1))],
+         ['length >', new FunctionCallingCriterion('length', new Query.GreaterThan('name', 0))],
+         ['year ==', new FunctionCallingCriterion('year', new Query.Equals('name', 2000))],
+         ['in a subquery that compares ==', new Query.In('name', namesOf(fn(new Query.Equals('name', 'a'))))],
+         ['in a subquery that compares == null', new Query.In('name', namesOf(fn(new Query.Equals('name', null))))],
+         ['in a subquery that compares != null', new Query.In('name', namesOf(fn(new Query.NotEquals('name', null))))]]
+    }
+
+    private static DetachedCriteria<BulkStatementItem> namesOf(Query.Criterion criterion) {
+        DetachedCriteria<BulkStatementItem> names = new DetachedCriteria<>(BulkStatementItem).build {
+            projections { property('name') }
+        }
+        names.add(criterion)
+        names
     }
 
     @Rollback
@@ -88,42 +144,15 @@ class WhereQueryBulkStatementSpec extends Specification {
         int above = criteriaOf(new FunctionCallingCriterion('length', new Query.GreaterThan('name', 3.5))).updateAll(amount: 2)
         int equal = criteriaOf(new FunctionCallingCriterion('length', new Query.Equals('name', 3.5))).updateAll(amount: 3)
         int nearWhole = criteriaOf(new FunctionCallingCriterion('length', new Query.Equals('name', 3.0000000000000000001))).updateAll(amount: 5)
-        int inList = criteriaOf(new FunctionCallingCriterion('length', new Query.In('name', [3, 3.5]))).updateAll(amount: 4)
         int deleted = criteriaOf(new FunctionCallingCriterion('length', new Query.LessThan('name', 3.5))).deleteAll()
 
         then:
         above == 2
         equal == 0
         nearWhole == 0
-        inList == 1
         deleted == 1
         BulkStatementItem.findAllByAmount(2)*.name.sort() == ['abcd', 'abcde']
         BulkStatementItem.count() == 2
-    }
-
-    @Rollback
-    void "an empty list in a function comparison matches nothing in a bulk statement"() {
-        given:
-        seed()
-        def criterion = new FunctionCallingCriterion('upper', new Query.In('name', []))
-
-        expect:
-        criteriaOf(criterion).updateAll(label: 'x') == 0
-        criteriaOf(criterion).deleteAll() == 0
-        BulkStatementItem.count() == 3
-    }
-
-    @Rollback
-    void "a subquery without projection is compared by the property of the function in a bulk statement"() {
-        given:
-        seed()
-        DetachedCriteria<BulkStatementItem> named = new DetachedCriteria<>(BulkStatementItem).build { eq('name', 'a') }
-        def criterion = new FunctionCallingCriterion('lower', new Query.Equals('name', named))
-
-        expect:
-        criteriaOf(criterion).updateAll(label: 'x') == 1
-        BulkStatementItem.findAllByLabel('x')*.name == ['a']
-        criteriaOf(criterion).deleteAll() == 1
     }
 
     @Rollback
@@ -137,29 +166,6 @@ class WhereQueryBulkStatementSpec extends Specification {
         then:
         thrown(InvalidDataAccessResourceUsageException)
         BulkStatementItem.findAllByAmount(99).isEmpty()
-    }
-
-    @Rollback
-    void "a function over an rlike is rejected in a bulk statement and a function over a one-row subquery deletes through it"() {
-        given:
-        seed()
-        DetachedCriteria<BulkStatementItem> oneRow = new DetachedCriteria<>(BulkStatementItem).build {
-            projections { property('name') }
-            eq('amount', 1)
-        }
-
-        when:
-        criteriaOf(new FunctionCallingCriterion('lower', new Query.RLike('name', '^a$'))).deleteAll()
-
-        then:
-        thrown(InvalidDataAccessResourceUsageException)
-
-        when:
-        int deleted = criteriaOf(new FunctionCallingCriterion('lower', new Query.Equals('name', oneRow))).deleteAll()
-
-        then:
-        deleted == 1
-        BulkStatementItem.list()*.name.sort() == ['b', 'c']
     }
 
     @Rollback

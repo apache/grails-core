@@ -293,11 +293,45 @@ public class HibernateSession extends AbstractHibernateSession {
         return false;
     }
 
+    private static boolean comparesFunction(List<Query.Criterion> criteria) {
+        for (Query.Criterion criterion : criteria) {
+            if (criterion instanceof FunctionCallingCriterion) {
+                return true;
+            }
+            if (criterion instanceof Query.Junction && comparesFunction(((Query.Junction) criterion).getCriteria())) {
+                return true;
+            }
+            QueryableCriteria subquery = null;
+            if (criterion instanceof Query.In) {
+                subquery = ((Query.In) criterion).getSubquery();
+            }
+            else if (criterion instanceof Query.NotIn) {
+                subquery = ((Query.NotIn) criterion).getSubquery();
+            }
+            else if (criterion instanceof Query.Exists) {
+                subquery = ((Query.Exists) criterion).getSubquery();
+            }
+            else if (criterion instanceof Query.NotExists) {
+                subquery = ((Query.NotExists) criterion).getSubquery();
+            }
+            else if (criterion instanceof Query.PropertyCriterion && ((Query.PropertyCriterion) criterion).getValue() instanceof QueryableCriteria) {
+                subquery = (QueryableCriteria) ((Query.PropertyCriterion) criterion).getValue();
+            }
+            if (subquery != null && comparesFunction(subquery.getCriteria())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Whether an update or a delete selects the identifiers of the instances first, and then changes
      * the instances by their identifiers, see {@link #modifyByIdentifiers(Session, QueryableCriteria, Map)},
      * instead of restricting the update or the delete itself. That is the case:
      * <ul>
+     *     <li>when the criteria compare the result of a function: a query binds its operands differently from
+     *     an update or a delete, and cannot run every comparison, so the statement changes exactly the
+     *     instances that a query returns, and is refused where a query is refused;</li>
      *     <li>when a subquery requests a join type, which the subquery of an update or a delete
      *     cannot apply;</li>
      *     <li>for a delete, when a requested join is applied through a collection of the queried class
@@ -308,7 +342,7 @@ public class HibernateSession extends AbstractHibernateSession {
      * </ul>
      */
     private boolean modifiesByIdentifiers(QueryableCriteria criteria, List<RequestedJoinRestriction> restrictions, boolean delete) {
-        if (hasRequestedSubqueryJoin(criteria.getCriteria())) {
+        if (hasRequestedSubqueryJoin(criteria.getCriteria()) || comparesFunction(criteria.getCriteria())) {
             return true;
         }
         for (RequestedJoinRestriction restriction : restrictions) {
