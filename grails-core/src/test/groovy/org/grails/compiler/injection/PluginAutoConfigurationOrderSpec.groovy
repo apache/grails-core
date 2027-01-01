@@ -412,6 +412,20 @@ class PluginAutoConfigurationOrderSpec extends Specification {
         then: 'no AutoConfigure cycle is introduced and Boot respects the declared non-Grails constraints'
         markerOrder == ['zetaMarker', 'middleMarker', 'alphaMarker']
 
+        when: 'the referenced intermediary is excluded via spring.autoconfigure.exclude'
+        context.close()
+        context = new org.springframework.context.annotation.AnnotationConfigApplicationContext()
+        context.classLoader = classLoader
+        context.environment.propertySources.addFirst(new org.springframework.core.env.MapPropertySource(
+                'exclusions', ['spring.autoconfigure.exclude': 'boot.MiddleBootAutoConfiguration']))
+        new grails.boot.config.GrailsPluginLifecycleInitializer().initialize(context)
+        context.register(EnableAutoConfigMarker)
+        context.refresh()
+        List<String> excludedIntermediaryOrder = context.beanDefinitionNames.findAll { it in ['zetaMarker', 'middleMarker', 'alphaMarker'] }
+
+        then: 'explicitly referenced excluded intermediaries still prevent a tie-break cycle'
+        excludedIntermediaryOrder == ['zetaMarker', 'alphaMarker']
+
         cleanup:
         context?.close()
         Thread.currentThread().contextClassLoader = previous

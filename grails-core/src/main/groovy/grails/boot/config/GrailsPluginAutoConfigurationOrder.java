@@ -437,9 +437,6 @@ public final class GrailsPluginAutoConfigurationOrder {
             }
             while (!queue.isEmpty()) {
                 String className = queue.poll();
-                if (!baseOrder.containsKey(className) && excludedAutoConfigurations.contains(className)) {
-                    continue;
-                }
                 MetadataReader reader;
                 try {
                     reader = delegate.getMetadataReader(className);
@@ -452,19 +449,15 @@ public final class GrailsPluginAutoConfigurationOrder {
                     declaredOrders.put(className, readAutoConfigureOrder(metadata));
                 }
                 for (String target : readAfterTargets(metadata)) {
-                    if (!excludedAutoConfigurations.contains(target)) {
-                        addEdge(forwardEdges, target, className);
-                        if (inspected.add(target)) {
-                            queue.add(target);
-                        }
+                    addEdge(forwardEdges, target, className);
+                    if (inspected.add(target)) {
+                        queue.add(target);
                     }
                 }
                 for (String target : readBeforeTargets(metadata)) {
-                    if (!excludedAutoConfigurations.contains(target)) {
-                        addEdge(forwardEdges, className, target);
-                        if (inspected.add(target)) {
-                            queue.add(target);
-                        }
+                    addEdge(forwardEdges, className, target);
+                    if (inspected.add(target)) {
+                        queue.add(target);
                     }
                 }
             }
