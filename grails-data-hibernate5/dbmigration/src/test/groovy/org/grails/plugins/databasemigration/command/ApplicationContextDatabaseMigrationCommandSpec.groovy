@@ -85,6 +85,25 @@ abstract class ApplicationContextDatabaseMigrationCommandSpec extends DatabaseMi
         }
     }
 
+    protected ExecutionContext runCommandContext(String... args) {
+        def parser = new CommandLineParser()
+        def cli = parser.parse((['test', 'run-command'] + args.toList() + '-Dgrails.example=a=b') as String[])
+        List<String> forwarded
+        def binding = new Binding([
+            commandLine: cli,
+            description: { String name, Closure details -> },
+            console: [error: { String message, Throwable cause -> throw cause }],
+            gradle: [runCommand: { String property, String systemProperty ->
+                assert property.startsWith('-Pargs=')
+                assert systemProperty == '-Dgrails.example=a=b'
+                forwarded = CommandLineParser.translateCommandline(property.substring('-Pargs='.length())).toList()
+            }]
+        ])
+        new GroovyShell(binding).evaluate(getClass().getResource('/run-command.groovy').toURI())
+        assert forwarded == args.toList()
+        new ExecutionContext(parser.parse(forwarded as String[]))
+    }
+
     protected ApplicationCommand createCommand(Class<ApplicationCommand> applicationCommand) {
         def command = applicationCommand.getDeclaredConstructor().newInstance()
         command.applicationContext = applicationContext

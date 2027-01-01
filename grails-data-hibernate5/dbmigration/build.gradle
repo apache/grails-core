@@ -91,6 +91,7 @@ dependencies {
 }
 
 tasks.named('processTestResources', ProcessResources) {
+    from(rootProject.file('grails-profiles/base/commands/run-command.groovy'))
     from({ zipTree(configurations.legacyMigrationCommands.singleFile) }) {
         include '**/DbmCreateChangelog.class', '**/DbmPreviousChangesetSqlCommand.class'
         into 'legacy'

@@ -49,12 +49,23 @@ class DbmUpdateCommandSpec extends ApplicationContextDatabaseMigrationCommandSpe
             command.changeLogFile << CHANGE_LOG_CONTENT
 
         when:
-            command.handle(getExecutionContext('--contexts='))
+            command.handle(runCommandContext('dbm-update', '--contexts='))
 
         then:
             def error = thrown(DatabaseMigrationException)
             error.message.contains('--contexts')
             !sql.rows("SELECT table_name FROM information_schema.tables WHERE table_schema = 'PUBLIC'")
+    }
+
+    def "run-command preserves argument boundaries and option order"() {
+        when:
+            def context = runCommandContext('dbm-update', '--contexts=old', 'first file',
+                    '--contexts=a=b', '--defaultSchema=Sam\'s "test" schema')
+
+        then:
+            context.commandLine.remainingArgs == ['first file']
+            context.commandLine.optionValue('contexts') == 'a=b'
+            context.commandLine.optionValue('defaultSchema') == 'Sam\'s "test" schema'
     }
 
     def "updates database to current version with contexts"() {

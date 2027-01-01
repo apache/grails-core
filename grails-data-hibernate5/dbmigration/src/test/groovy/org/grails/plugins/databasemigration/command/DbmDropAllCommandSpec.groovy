@@ -48,7 +48,7 @@ class DbmDropAllCommandSpec extends ApplicationContextDatabaseMigrationCommandSp
             sql.execute 'INSERT INTO sentinel VALUES (1)'
 
         when:
-            command.handle(getExecutionContext(commandClass, '--dataSource='))
+            command.handle(runCommandContext('dbm-drop-all', '--dataSource='))
 
         then:
             def error = thrown(DatabaseMigrationException)

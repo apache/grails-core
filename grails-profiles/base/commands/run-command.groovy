@@ -4,7 +4,14 @@ description("Executes Grails commands") {
 }
 try {
 
-    def arguments = ["-Pargs=${commandLine.remainingArgs.join(' ')}"]
+    def raw = commandLine.rawArguments.toList()
+    def delegated = raw.drop(raw.indexOf(commandLine.commandName) + 1).findAll {
+        !(it.startsWith('-D') && it.contains('='))
+    }
+    // runCommand tokenizes -Pargs again. Quote each token, switching to double
+    // quotes for literal apostrophes (the tokenizer does not use backslash escapes).
+    def encoded = delegated.collect { "'" + it.replace("'", "'\"'\"'") + "'" }.join(' ')
+    def arguments = ["-Pargs=${encoded}"]
     commandLine.systemProperties.each { key, value ->
         arguments << "-D${key}=$value".toString()
     }
