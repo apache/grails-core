@@ -1499,6 +1499,28 @@ Content blocks:
 - Content blocks work as before. A page declares `<content tag="sidebar">...</content>` and the layout reads it with `<g:pageProperty name="page.sidebar" />`.
 - The GSP preprocessor maps a content block to `<grailsLayout:captureContent tag="...">` at compile time, and the captured buffers are passed to the layout without another HTML parse.
 
+## GORM for GraphQL
+
+GORM for GraphQL is released together with Grails. There is no version of it for Grails 7.0 or 7.1, so this entry applies to an application that used version 3.0.0 or earlier of the separate plugin.
+
+- Search the build files for the old coordinates and replace them:
+
+| Before | Now |
+|--------|-----|
+| `org.grails.plugins:gorm-graphql-plugin` | `org.apache.grails:grails-data-graphql` |
+| `org.grails:gorm-graphql` (without Grails) | `org.apache.grails.data:grails-data-graphql-core` |
+
+- GraphQL Java is updated from version 20 to 24. Check the application's own types and data fetchers against its API.
+- The plugin no longer contains the GraphiQL page, so `/graphql/browser` responds with 404. To use the page, add a `graphiql.html` to the application, for example in `src/main/resources`.
+
+## MongoDB indexes that were skipped
+
+GORM for MongoDB creates an index from `mapping` also when the property has `unique` in `constraints`. Previously it skipped that index without a message.
+
+- Search the domain classes stored in MongoDB for properties that have `index` in `static mapping` and `unique` in `static constraints`.
+- The index is created when the application starts. MongoDB cannot create a unique index while the collection has duplicate values. Grails then logs `Failed to create index for entity`, and starts without the index.
+- Ask the user to look for duplicates in those collections before the upgrade. Building an index on a large collection takes time.
+
 # After the Upgrade
 
 ## Verification Checklist

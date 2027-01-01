@@ -108,6 +108,52 @@ Content blocks (the `<content tag="...">` pattern) continue to work as before. T
 </div>
 ----
 
+==== 2. GORM for GraphQL Is Part of Grails
+
+GORM for GraphQL is now released together with Grails. There is no version of it for Grails 7.0 or 7.1, so this section applies to an application that used version 3.0.0 or earlier of the separate plugin.
+
+===== New Coordinates
+
+[cols="1,1"]
+|===
+| Before | Now
+
+| `org.grails.plugins:gorm-graphql-plugin`
+| `org.apache.grails:grails-data-graphql`
+
+| `org.grails:gorm-graphql` (without Grails)
+| `org.apache.grails.data:grails-data-graphql-core`
+|===
+
+===== GraphQL Java 24
+
+GraphQL Java is updated from version 20 to 24. Check your own types and data fetchers against its API.
+
+===== The GraphiQL Page Is No Longer Included
+
+The plugin no longer contains the GraphiQL page, so `/graphql/browser` responds with 404. To use the page, add your own `graphiql.html` to the application, for example in `src/main/resources`.
+
+==== 3. MongoDB Indexes That Were Skipped Are Now Created
+
+GORM for MongoDB now creates an index from `mapping` also when the property has `unique` in `constraints`. Previously it skipped that index without a message:
+
+[source,groovy]
+----
+class Category {
+
+    String name
+
+    static mapping = {
+        name index: true, indexAttributes: [unique: true]
+    }
+    static constraints = {
+        name unique: true
+    }
+}
+----
+
+The index is created when the application starts. MongoDB cannot create a unique index while the collection has duplicate values. Grails then logs `Failed to create index for entity`, and starts without the index. Look for duplicates before you upgrade, and plan for the time it takes to build an index on a large collection.
+
 [[grails-7-2-1]]
 === Grails 7.2.1
 
