@@ -26,6 +26,7 @@ import org.springframework.beans.BeansException
 import org.springframework.beans.factory.BeanFactory
 import org.springframework.beans.factory.BeanFactoryAware
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.boot.autoconfigure.AutoConfigurationPackages
 import org.springframework.boot.autoconfigure.AutoConfigureAfter
@@ -41,13 +42,21 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.transaction.PlatformTransactionManager
 
+import org.grails.datastore.gorm.events.AutoTimestampEventListenerFactory
 import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher
+import org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory
+import org.grails.datastore.gorm.utils.ClasspathEntityScanner
 import org.grails.datastore.mapping.services.Service
 import org.grails.orm.hibernate.HibernateDatastore
 import org.grails.orm.hibernate.cfg.HibernateMappingContextConfiguration
+import org.grails.orm.hibernate.connections.HibernateConnectionSourceFactory
 
 /**
  * Auto configuration for GORM for Hibernate
+ *
+ * <p>The datastore is given the {@code hibernateAutoTimestampEventListenerFactory} bean, which creates the
+ * auto-timestamp listener of each of its data sources: the application's bean of that name, or a
+ * {@link DefaultAutoTimestampEventListenerFactory} when it declares none.</p>
  *
  * @author Graeme Rocher
  * @since 1.0
@@ -68,8 +77,21 @@ class HibernateGormAutoConfiguration implements ApplicationContextAware,BeanFact
 
     ConfigurableApplicationContext applicationContext
 
+    /**
+     * The factory of the auto-timestamp listeners of the datastore, unless the application declares a bean of this
+     * name.
+     *
+     * @since 10.0
+     */
     @Bean
-    HibernateDatastore hibernateDatastore() {
+    @ConditionalOnMissingBean(name = 'hibernateAutoTimestampEventListenerFactory')
+    DefaultAutoTimestampEventListenerFactory hibernateAutoTimestampEventListenerFactory() {
+        new DefaultAutoTimestampEventListenerFactory()
+    }
+
+    @Bean
+    HibernateDatastore hibernateDatastore(
+            @Qualifier('hibernateAutoTimestampEventListenerFactory') AutoTimestampEventListenerFactory autoTimestampEventListenerFactory) {
         List<String> packageNames = AutoConfigurationPackages.get(this.beanFactory)
         List<Package> packages = []
         for (name in packageNames) {
@@ -80,12 +102,14 @@ class HibernateGormAutoConfiguration implements ApplicationContextAware,BeanFact
         }
 
         ConfigurableListableBeanFactory beanFactory = applicationContext.beanFactory
+        Class[] classes = new ClasspathEntityScanner().scan(packages as Package[])
         HibernateDatastore datastore
         if (dataSource == null) {
             datastore = new HibernateDatastore(
                     applicationContext.getEnvironment(),
+                    new HibernateConnectionSourceFactory(classes),
                     new ConfigurableApplicationContextEventPublisher(applicationContext),
-                    packages as Package[]
+                    autoTimestampEventListenerFactory
             )
             beanFactory.registerSingleton('dataSource', datastore.getDataSource())
         }
@@ -94,7 +118,8 @@ class HibernateGormAutoConfiguration implements ApplicationContextAware,BeanFact
                     dataSource,
                     applicationContext.getEnvironment(),
                     new ConfigurableApplicationContextEventPublisher(applicationContext),
-                    packages as Package[]
+                    autoTimestampEventListenerFactory,
+                    classes
             )
         }
 
@@ -116,13 +141,13 @@ class HibernateGormAutoConfiguration implements ApplicationContextAware,BeanFact
     }
 
     @Bean
-    SessionFactory sessionFactory() {
-        hibernateDatastore().getSessionFactory()
+    SessionFactory sessionFactory(@Qualifier('hibernateDatastore') HibernateDatastore hibernateDatastore) {
+        hibernateDatastore.getSessionFactory()
     }
 
     @Bean
-    PlatformTransactionManager hibernateTransactionManager() {
-        hibernateDatastore().getTransactionManager()
+    PlatformTransactionManager hibernateTransactionManager(@Qualifier('hibernateDatastore') HibernateDatastore hibernateDatastore) {
+        hibernateDatastore.getTransactionManager()
     }
 
     @Override

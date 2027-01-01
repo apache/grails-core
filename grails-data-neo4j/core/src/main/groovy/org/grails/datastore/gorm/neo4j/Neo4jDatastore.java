@@ -313,6 +313,22 @@ public class Neo4jDatastore extends AbstractDatastore implements Closeable, Stat
     }
 
     /**
+     * Configures a new {@link Neo4jDatastore} whose auto timestamp event listener, and that of the datastore of each
+     * other connection, the given factory creates
+     *
+     * @param configuration The configuration for the datastore
+     * @param eventPublisher The Spring ApplicationContext
+     * @param autoTimestampEventListenerFactory The factory of the auto timestamp event listeners, or {@code null} for
+     * a {@link DefaultAutoTimestampEventListenerFactory}
+     * @param classes The persistent classes
+     * @since 10.0
+     */
+    public Neo4jDatastore(PropertyResolver configuration, ConfigurableApplicationEventPublisher eventPublisher,
+            AutoTimestampEventListenerFactory autoTimestampEventListenerFactory, Class... classes) {
+        this(configuration, new Neo4jConnectionSourceFactory(), eventPublisher, autoTimestampEventListenerFactory, classes);
+    }
+
+    /**
      * Configures a new {@link Neo4jDatastore} for the given arguments
      *
      * @param configuration The configuration for the datastore

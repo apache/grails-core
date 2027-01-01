@@ -470,6 +470,28 @@ public class HibernateDatastore extends AbstractDatastore
         this(configuration, createConnectionFactoryForDataSource(dataSource, classes), eventPublisher);
     }
 
+    /**
+     * Create a new HibernateDatastore whose default data source is the given one, and whose auto timestamp event
+     * listener, and that of the datastore of each other connection, the given factory creates
+     *
+     * @param dataSource The {@link DataSource} of the default connection
+     * @param configuration The configuration
+     * @param eventPublisher The {@link ConfigurableApplicationEventPublisher} instance
+     * @param autoTimestampEventListenerFactory The factory of the auto timestamp event listeners, or {@code null} for
+     * a {@link DefaultAutoTimestampEventListenerFactory}
+     * @param classes The persistent classes
+     * @since 10.0
+     */
+    public HibernateDatastore(
+            DataSource dataSource,
+            PropertyResolver configuration,
+            ConfigurableApplicationEventPublisher eventPublisher,
+            AutoTimestampEventListenerFactory autoTimestampEventListenerFactory,
+            Class<?>... classes) {
+        this(configuration, createConnectionFactoryForDataSource(dataSource, classes), eventPublisher,
+                autoTimestampEventListenerFactory);
+    }
+
     public HibernateDatastore(
             PropertyResolver configuration,
             ConfigurableApplicationEventPublisher eventPublisher,

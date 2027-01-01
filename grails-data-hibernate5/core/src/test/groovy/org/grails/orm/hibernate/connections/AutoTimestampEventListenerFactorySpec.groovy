@@ -24,6 +24,7 @@ import spock.lang.Specification
 import spock.util.environment.RestoreSystemProperties
 
 import org.springframework.core.env.PropertyResolver
+import org.springframework.jdbc.datasource.DriverManagerDataSource
 
 import grails.gorm.MultiTenant
 import grails.gorm.annotation.Entity
@@ -110,6 +111,23 @@ class AutoTimestampEventListenerFactorySpec extends Specification {
         onDefault.lastUpdated == FIXED
         onSecondary.dateCreated == FIXED
         onSecondary.lastUpdated == FIXED
+    }
+
+    void 'a datastore given the data source of its default connection creates the listener of each connection with the factory it is given'() {
+        given:
+        RecordingFactory factory = new RecordingFactory()
+        DriverManagerDataSource dataSource = new DriverManagerDataSource('jdbc:h2:mem:factoryGivenDataSourceDB;LOCK_TIMEOUT=10000')
+
+        when:
+        datastore = new HibernateDatastore(dataSource, configuration('factoryDataSource'), new DefaultApplicationEventPublisher(), factory,
+                FactoryTimestampNote)
+        HibernateDatastore secondary = datastore.getDatastoreForConnection('secondary')
+
+        then:
+        datastore.dataSource.is(dataSource)
+        factory.datastores == [datastore, secondary]
+        datastore.autoTimestampEventListener.is(factory.listeners[0])
+        secondary.autoTimestampEventListener.is(factory.listeners[1])
     }
 
     void 'a datastore created without a factory creates a listener of its own for each connection'() {
