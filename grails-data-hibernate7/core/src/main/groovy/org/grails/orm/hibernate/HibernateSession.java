@@ -552,11 +552,15 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
                     subquery.getProjections().isEmpty() &&
                     entity.getPropertyByName(((Query.PropertyCriterion) criterion).getProperty()) instanceof Association<?> association &&
                     association.getAssociatedEntity() != null &&
-                    association.getAssociatedEntity().getJavaClass().isAssignableFrom(subquery.getPersistentEntity().getJavaClass())) {
+                    sameHierarchy(association.getAssociatedEntity().getJavaClass(), subquery.getPersistentEntity().getJavaClass())) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static boolean sameHierarchy(Class<?> target, Class<?> selected) {
+        return target.isAssignableFrom(selected) || selected.isAssignableFrom(target);
     }
 
     private boolean hasRequestedSubqueryJoin(List<Query.Criterion> criteria) {

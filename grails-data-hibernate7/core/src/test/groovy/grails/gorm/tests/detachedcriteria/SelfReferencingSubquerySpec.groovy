@@ -36,7 +36,7 @@ import grails.gorm.tests.HibernateGormDatastoreSpec
 class SelfReferencingSubquerySpec extends HibernateGormDatastoreSpec {
 
     def setupSpec() {
-        manager.registerDomainClasses(SelfReferencingNode)
+        manager.registerDomainClasses(SelfReferencingNode, SelfReferencingSpecialNode)
     }
 
     // deleting the instances that others reference is refused by the database
@@ -89,7 +89,35 @@ class SelfReferencingSubquerySpec extends HibernateGormDatastoreSpec {
         'ne'       | 'a requested join' | 'deleteAll' || 'DataIntegrityViolationException'
     }
 
-    private String outcome(DetachedCriteria<SelfReferencingNode> criteria, String operation) {
+    @Unroll
+    void "#operation with #comparison of an association to a subclass of the subquery entity touches #expected"() {
+        given:
+        def special = new SelfReferencingSpecialNode(name: 'S').save()
+        def other = new SelfReferencingSpecialNode(name: 'T').save()
+        new SelfReferencingNode(name: 'H', favorite: special).save()
+        new SelfReferencingNode(name: 'I', favorite: other).save(flush: true)
+        session.clear()
+
+        and:
+        DetachedCriteria<SelfReferencingNode> named = new DetachedCriteria<>(SelfReferencingNode).build { eq('name', 'S') }
+        DetachedCriteria<SelfReferencingNode> criteria = new DetachedCriteria<>(SelfReferencingNode).build {
+            "${comparison}"('favorite', named)
+        }
+
+        expect:
+        outcome(criteria, operation, ['H', 'I', 'S', 'T']) == expected
+
+        where:
+        comparison | operation   || expected
+        'eq'       | 'list'      || 'H'
+        'eq'       | 'updateAll' || 'H'
+        'eq'       | 'deleteAll' || 'H'
+        'ne'       | 'list'      || 'I,S,T'
+        'ne'       | 'updateAll' || 'I,S,T'
+    }
+
+    private String outcome(DetachedCriteria<SelfReferencingNode> criteria, String operation,
+            List<String> names = ['A', 'B', 'C', 'D', 'E']) {
         try {
             if (operation == 'list') {
                 return criteria.list()*.name.sort().join(',')
@@ -101,7 +129,7 @@ class SelfReferencingSubquerySpec extends HibernateGormDatastoreSpec {
             }
             criteria.deleteAll()
             session.clear()
-            return (['A', 'B', 'C', 'D', 'E'] - SelfReferencingNode.list()*.name).join(',')
+            return (names - SelfReferencingNode.list()*.name).join(',')
         }
         catch (Exception e) {
             return e.class.simpleName
@@ -114,11 +142,17 @@ class SelfReferencingNode implements HibernateEntity<SelfReferencingNode> {
 
     String name
     SelfReferencingNode parent
+    SelfReferencingSpecialNode favorite
     Boolean touched = false
 
     static hasMany = [tags: String]
 
     static constraints = {
         parent nullable: true
+        favorite nullable: true
     }
+}
+
+@Entity
+class SelfReferencingSpecialNode extends SelfReferencingNode {
 }

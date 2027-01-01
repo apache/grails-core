@@ -199,13 +199,17 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
     }
 
     /**
-     * Creates the subquery of an equality comparison. An association that targets the entity of the subquery is
+     * Creates the subquery of an equality comparison. An association that targets the entity of the subquery, a subclass
+     * or a superclass of it is
      * compared with the instances of the subquery, not with the same property of them.
      */
     private static Subquery<?> buildEqualitySubquery(CriterionContext context, Expression<?> propertyPath,
             QueryableCriteria<?> criteria, String propertyName) {
+        Class<?> compared = propertyPath.getJavaType();
+        Class<?> selected = criteria.getPersistentEntity().getJavaClass();
+        // an association can target a subclass or a superclass of the entity of the subquery
         if (criteria.getProjections().isEmpty() &&
-                propertyPath.getJavaType().isAssignableFrom(criteria.getPersistentEntity().getJavaClass())) {
+                (compared.isAssignableFrom(selected) || selected.isAssignableFrom(compared))) {
             return buildSubquery(context, propertyPath, criteria, propertyName, context.isComparedAsStatement(), false);
         }
         return buildSubquery(context, propertyPath, criteria, propertyName);
