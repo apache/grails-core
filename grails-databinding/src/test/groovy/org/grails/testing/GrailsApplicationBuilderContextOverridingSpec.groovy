@@ -18,6 +18,7 @@
  */
 package org.grails.testing
 
+import org.springframework.beans.factory.BeanCurrentlyInCreationException
 import org.springframework.beans.factory.support.BeanDefinitionOverrideException
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
 import org.springframework.context.ConfigurableApplicationContext
@@ -27,8 +28,9 @@ import spock.util.environment.RestoreSystemProperties
 
 /**
  * Verifies that the unit test application context built by {@link GrailsApplicationBuilder} defaults to
- * bean definition overriding and circular references being enabled (the historical Grails behavior),
- * while honoring the standard {@code spring.main.*} configuration properties when they are set.
+ * bean definition overriding being enabled (the historical Grails behavior) and circular references being
+ * disallowed (as in a Grails application), while honoring the standard {@code spring.main.*} configuration
+ * properties when they are set.
  */
 @RestoreSystemProperties
 class GrailsApplicationBuilderContextOverridingSpec extends Specification {
@@ -39,20 +41,7 @@ class GrailsApplicationBuilderContextOverridingSpec extends Specification {
         context?.close()
     }
 
-    void "bean definition overriding and circular references default to true"() {
-        when:
-        context = buildContext()
-
-        then:
-        DefaultListableBeanFactory beanFactory = (DefaultListableBeanFactory) context.beanFactory
-        beanFactory.isAllowBeanDefinitionOverriding()
-        beanFactory.isAllowCircularReferences()
-    }
-
-    void "circular references can be disabled via spring.main.allow-circular-references"() {
-        given:
-        System.setProperty('spring.main.allow-circular-references', 'false')
-
+    void "bean definition overriding defaults to true and circular references to false"() {
         when:
         context = buildContext()
 
@@ -60,6 +49,47 @@ class GrailsApplicationBuilderContextOverridingSpec extends Specification {
         DefaultListableBeanFactory beanFactory = (DefaultListableBeanFactory) context.beanFactory
         beanFactory.isAllowBeanDefinitionOverriding()
         !beanFactory.isAllowCircularReferences()
+    }
+
+    void "spring.main.allow-circular-references set to #value gives a context that allows circular references: #allowed"() {
+        given:
+        System.setProperty('spring.main.allow-circular-references', value)
+
+        when:
+        context = buildContext()
+
+        then:
+        DefaultListableBeanFactory beanFactory = (DefaultListableBeanFactory) context.beanFactory
+        beanFactory.isAllowBeanDefinitionOverriding()
+        beanFactory.isAllowCircularReferences() == allowed
+
+        where:
+        value   || allowed
+        'true'  || true
+        'false' || false
+    }
+
+    void "beans of the test that need each other while they are created cannot be created by default"() {
+        when:
+        buildContext(CIRCULAR_BEANS)
+
+        then:
+        Throwable e = thrown()
+        causedByCycle(e)
+    }
+
+    void "beans of the test that need each other are created when spring.main.allow-circular-references is true"() {
+        given:
+        System.setProperty('spring.main.allow-circular-references', 'true')
+
+        when:
+        context = buildContext(CIRCULAR_BEANS)
+
+        then:
+        CircularFirst first = context.getBean('circularFirst', CircularFirst)
+        CircularSecond second = context.getBean('circularSecond', CircularSecond)
+        first.second.is(second)
+        second.first.is(first)
     }
 
     void "with bean definition overriding disabled the context starts, as it registers no bean twice"() {
@@ -87,8 +117,34 @@ class GrailsApplicationBuilderContextOverridingSpec extends Specification {
         thrown(BeanDefinitionOverrideException)
     }
 
+    private static final Closure CIRCULAR_BEANS = { ->
+        circularFirst(CircularFirst) {
+            second = ref('circularSecond')
+        }
+        circularSecond(CircularSecond) {
+            first = ref('circularFirst')
+        }
+    }
+
+    private static boolean causedByCycle(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.cause) {
+            if (cause instanceof BeanCurrentlyInCreationException) {
+                return true
+            }
+        }
+        return false
+    }
+
     private static ConfigurableApplicationContext buildContext(Closure doWithSpring = null) {
         def builder = new GrailsApplicationBuilder(doWithSpring: doWithSpring).build()
         return (ConfigurableApplicationContext) builder.grailsApplication.mainContext
     }
+}
+
+class CircularFirst {
+    CircularSecond second
+}
+
+class CircularSecond {
+    CircularFirst first
 }
