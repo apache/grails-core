@@ -168,65 +168,75 @@ public final class PluginVerification {
     }
 
     private static StandardEnvironment configuration(ClassLoader classLoader, String environmentName) {
-        Map<String, List<PropertySource<?>>> loadedByPrefix = new LinkedHashMap<>();
-        List<PropertySource<?>> baseSources = loadConfigSources(classLoader, "application", loadedByPrefix);
-        List<String> currentProfiles = (environmentName != null && !environmentName.isBlank()) ?
-                List.of(environmentName) : List.of();
-        Set<List<String>> seenProfileOrders = new HashSet<>();
-
-        while (true) {
-            StandardEnvironment environment = buildEnvironment(classLoader, currentProfiles, baseSources, loadedByPrefix);
-            List<String> resolvedProfiles = resolveActiveProfiles(environment, environmentName);
-            if (resolvedProfiles.equals(currentProfiles) || !seenProfileOrders.add(resolvedProfiles)) {
-                environment.setActiveProfiles(resolvedProfiles.toArray(String[]::new));
-                return environment;
-            }
-            currentProfiles = resolvedProfiles;
+        List<PropertySource<?>> baseSources = loadConfigSources(classLoader, "application");
+        StandardEnvironment baseEnvironment = new StandardEnvironment();
+        for (PropertySource<?> source : baseSources) {
+            baseEnvironment.getPropertySources().addLast(source);
         }
-    }
 
-    private static StandardEnvironment buildEnvironment(
-            ClassLoader classLoader,
-            List<String> profiles,
-            List<PropertySource<?>> baseSources,
-            Map<String, List<PropertySource<?>>> loadedByPrefix) {
+        List<String> resolvedProfiles = resolveActiveProfiles(baseEnvironment, environmentName);
         StandardEnvironment environment = new StandardEnvironment();
         // Profile/environment-specific configuration files take precedence over base application.* files,
         // and later active profiles take precedence over earlier ones (matching Spring Boot / GrailsApp).
-        for (int i = profiles.size() - 1; i >= 0; i--) {
-            String profile = profiles.get(i);
-            if (profile != null && !profile.isBlank()) {
-                for (PropertySource<?> source : loadConfigSources(classLoader, "application-" + profile, loadedByPrefix)) {
-                    environment.getPropertySources().addLast(source);
-                }
+        for (int i = resolvedProfiles.size() - 1; i >= 0; i--) {
+            String profile = resolvedProfiles.get(i);
+            for (PropertySource<?> source : loadConfigSources(classLoader, "application-" + profile)) {
+                validateProfileSpecificSource(source);
+                environment.getPropertySources().addLast(source);
             }
         }
         for (PropertySource<?> source : baseSources) {
             environment.getPropertySources().addLast(source);
         }
+        environment.setActiveProfiles(resolvedProfiles.toArray(String[]::new));
         return environment;
     }
 
-    private static List<String> resolveActiveProfiles(StandardEnvironment environment, String environmentName) {
-        LinkedHashSet<String> active = new LinkedHashSet<>();
-        active.addAll(readProfileValues(environment, SPRING_PROFILES_ACTIVE, false));
+    private static List<String> resolveActiveProfiles(StandardEnvironment baseEnvironment, String environmentName) {
+        LinkedHashSet<String> resolved = new LinkedHashSet<>();
+        Set<String> expanded = new HashSet<>();
+        // Match Spring Boot and GrailsApp precedence (lowest to highest):
+        // spring.profiles.include -> spring.profiles.active -> Grails environmentName,
+        // with spring.profiles.group.<profile> expanded in place immediately after each profile.
+        for (String included : readProfileValues(baseEnvironment, SPRING_PROFILES_INCLUDE, true)) {
+            addExpandedProfile(baseEnvironment, included, resolved, expanded);
+        }
+        for (String active : readProfileValues(baseEnvironment, SPRING_PROFILES_ACTIVE, false)) {
+            addExpandedProfile(baseEnvironment, active, resolved, expanded);
+        }
         if (environmentName != null && !environmentName.isBlank()) {
-            active.add(environmentName);
+            addExpandedProfile(baseEnvironment, environmentName, resolved, expanded);
         }
-        active.addAll(readProfileValues(environment, SPRING_PROFILES_INCLUDE, true));
-        // Expand spring.profiles.group.<profile> transitively
-        boolean added = true;
-        while (added) {
-            added = false;
-            for (String profile : List.copyOf(active)) {
-                for (String member : readProfileValues(environment, SPRING_PROFILES_GROUP_PREFIX + profile, false)) {
-                    if (active.add(member)) {
-                        added = true;
-                    }
-                }
-            }
+        return List.copyOf(resolved);
+    }
+
+    private static void addExpandedProfile(
+            StandardEnvironment baseEnvironment,
+            String profile,
+            LinkedHashSet<String> resolved,
+            Set<String> expanded) {
+        if (profile == null || profile.isBlank() || !expanded.add(profile)) {
+            return;
         }
-        return List.copyOf(active);
+        resolved.add(profile);
+        for (String member : readProfileValues(baseEnvironment, SPRING_PROFILES_GROUP_PREFIX + profile, false)) {
+            addExpandedProfile(baseEnvironment, member, resolved, expanded);
+        }
+    }
+
+    private static void validateProfileSpecificSource(PropertySource<?> source) {
+        if (containsProfileProperty(source, SPRING_PROFILES_ACTIVE)) {
+            throw new PluginException("Property [" + SPRING_PROFILES_ACTIVE +
+                    "] cannot be set in profile-specific configuration [" + source.getName() + "]");
+        }
+        if (containsProfileProperty(source, SPRING_PROFILES_INCLUDE)) {
+            throw new PluginException("Property [" + SPRING_PROFILES_INCLUDE +
+                    "] cannot be set in profile-specific configuration [" + source.getName() + "]");
+        }
+    }
+
+    private static boolean containsProfileProperty(PropertySource<?> source, String key) {
+        return source.getProperty(key) != null || source.getProperty(key + "[0]") != null;
     }
 
     private static List<String> readProfileValues(StandardEnvironment environment, String key, boolean mergeAllSources) {
@@ -286,14 +296,7 @@ public final class PluginVerification {
         }
     }
 
-    private static List<PropertySource<?>> loadConfigSources(
-            ClassLoader classLoader,
-            String baseName,
-            Map<String, List<PropertySource<?>>> cache) {
-        List<PropertySource<?>> cached = cache.get(baseName);
-        if (cached != null) {
-            return cached;
-        }
+    private static List<PropertySource<?>> loadConfigSources(ClassLoader classLoader, String baseName) {
         List<PropertySource<?>> loaded = new ArrayList<>();
         for (String ext : CONFIGURATION_EXTENSIONS) {
             String file = baseName + ext;
@@ -309,9 +312,7 @@ public final class PluginVerification {
                 throw new PluginException("Could not read the application configuration " + file, e);
             }
         }
-        List<PropertySource<?>> immutable = List.copyOf(loaded);
-        cache.put(baseName, immutable);
-        return immutable;
+        return List.copyOf(loaded);
     }
 
     private static PropertySourceLoader loaderFor(String extension) {

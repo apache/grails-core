@@ -213,7 +213,7 @@ class PluginVerificationSpec extends Specification {
         e.message.contains('[missing]')
     }
 
-    void 'resolves YAML profile lists, spring.profiles.include, and spring.profiles.group'() {
+    void 'resolves YAML profile lists, spring.profiles.include, and spring.profiles.group with Spring Boot precedence'() {
         given:
         compile(root, 'GroupedProfileVerifiedGrailsPlugin.groovy', '''
             package verified
@@ -227,29 +227,92 @@ class PluginVerificationSpec extends Specification {
             @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = 'included.flag', havingValue = 'true')
             class IncludedProfilePropVerifiedGrailsPlugin extends grails.plugins.Plugin { }
         ''')
+        compile(root, 'ActiveOverridesIncludeVerifiedGrailsPlugin.groovy', '''
+            package verified
+            @grails.plugins.metadata.GrailsPluginDescriptor(name = 'activeWins')
+            @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = 'active.winner', havingValue = 'extra')
+            class ActiveOverridesIncludeVerifiedGrailsPlugin extends grails.plugins.Plugin { }
+        ''')
+        compile(root, 'ProdOverridesAllVerifiedGrailsPlugin.groovy', '''
+            package verified
+            @grails.plugins.metadata.GrailsPluginDescriptor(name = 'prodWins')
+            @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = 'override.winner', havingValue = 'production')
+            class ProdOverridesAllVerifiedGrailsPlugin extends grails.plugins.Plugin { }
+        ''')
+        compile(root, 'IncludeLostVerifiedGrailsPlugin.groovy', '''
+            package verified
+            @grails.plugins.metadata.GrailsPluginDescriptor(name = 'includeLost')
+            @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = 'override.winner', havingValue = 'included')
+            class IncludeLostVerifiedGrailsPlugin extends grails.plugins.Plugin { }
+        ''')
         write(root, 'application.yml', '''
             spring:
                 profiles:
+                    include:
+                        - included
                     active:
                         - extra
                     group:
                         extra:
                             - grouped
+                        grouped:
+                            - extra
         '''.stripIndent())
-        write(root, 'application-grouped.yml', '''
+        write(root, 'application-included.properties', '''
+            included.flag=true
+            active.winner=included
+            override.winner=included
+        '''.stripIndent())
+        write(root, 'application-extra.properties', '''
+            active.winner=extra
+            override.winner=extra
+        '''.stripIndent())
+        write(root, 'application-production.properties', 'override.winner=production\n')
+
+        when:
+        Map<String, List<String>> orders = PluginVerification.verify(classPath(), ['production'])
+
+        then: 'all profiles activate, cycles in groups terminate, active overrides include, and production overrides both'
+        orders.production.contains('groupedProfile')
+        orders.production.contains('includedProp')
+        orders.production.contains('activeWins')
+        orders.production.contains('prodWins')
+        !orders.production.contains('includeLost')
+    }
+
+    void 'rejects spring.profiles.include and spring.profiles.active declared inside profile-specific files'() {
+        given:
+        write(root, 'application.yml', '''
+            spring:
+                profiles:
+                    active:
+                        - extra
+        '''.stripIndent())
+        write(root, 'application-extra.yml', '''
             spring:
                 profiles:
                     include:
                         - nested
         '''.stripIndent())
-        write(root, 'application-nested.properties', 'included.flag=true\n')
 
         when:
-        Map<String, List<String>> orders = PluginVerification.verify(classPath(), ['production'])
+        PluginVerification.verify(classPath(), ['production'])
 
         then:
-        orders.production.contains('groupedProfile')
-        orders.production.contains('includedProp')
+        PluginException includeError = thrown()
+        includeError.message.contains('spring.profiles.include')
+        includeError.message.contains('application-extra.yml')
+
+        when:
+        Files.delete(root.resolve('application-extra.yml'))
+        write(root, 'application-extra.properties', 'spring.profiles.active=nested\n')
+        loader.close()
+        PluginVerification.verify(classPath(), ['production'])
+
+        then:
+        PluginException activeError = thrown()
+        activeError.message.contains('spring.profiles.active')
+        activeError.message.contains('application-extra.properties')
     }
 
     void 'verification isolates consecutive custom environments and restores the caller even after failure'() {
