@@ -194,6 +194,20 @@ class GspCompileStaticSpec extends Specification {
         '<%@ model="List<String> items"%><g:grep in="${items}" filter="${~/^a.*/}">${it},</g:grep>'       || 'alpha,apricot,'
     }
 
+    def "implicit it restoration locals do not shadow user model or loop variables"() {
+        given:
+        def modelTemplate = '''<%@ model="String _prevIt1"%>${_prevIt1}:<g:each in="${[1,2]}">${it}</g:each>:${_prevIt1}'''
+        def varTemplate = '''<%@ compileStatic="true"%><g:each in="${['x']}" var="_hadIt1">${_hadIt1}:<g:each in="${[1,2]}">${it}</g:each>:${_hadIt1}</g:each>'''
+
+        when:
+        def renderedModel = renderTemplate(modelTemplate, [_prevIt1: 'model', it: 'orig'], true)
+        def renderedVar = renderTemplate(varTemplate, [:], true)
+
+        then:
+        renderedModel == 'model:12:model'
+        renderedVar == 'x:12:x'
+    }
+
     def "should support message tag invocation"() {
         given:
         def template = '<%@ compileStatic="true"%>${' + (gDotPrefix ? 'g.' : '') + '''message(code:'World')}'''

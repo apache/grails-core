@@ -150,8 +150,9 @@ public abstract class GroovySyntaxTag implements GrailsTag {
             foreachRenamedIt = var;
             if (isCompileStaticMode()) {
                 implicitItSuffix = String.valueOf(parser.nextImplicitItIndex());
-                out.println("final boolean _hadIt" + implicitItSuffix + " = getBinding().hasVariable('it')");
-                out.println("final Object _prevIt" + implicitItSuffix + " = _hadIt" + implicitItSuffix + " ? getBinding().getVariable('it') : null");
+                out.println("$grails_gsp_it" + implicitItSuffix + ":{");
+                out.println("final boolean $grails_gsp_hadIt" + implicitItSuffix + " = getBinding().hasVariable('it')");
+                out.println("final Object $grails_gsp_prevIt" + implicitItSuffix + " = $grails_gsp_hadIt" + implicitItSuffix + " ? getBinding().getVariable('it') : null");
                 out.println("try {");
             }
         }
@@ -186,14 +187,19 @@ public abstract class GroovySyntaxTag implements GrailsTag {
             out.println("}");
         }
         out.println("}");
+        endImplicitItScope();
+    }
+
+    protected void endImplicitItScope() {
         if (implicitItSuffix != null) {
             out.println("} finally {");
-            out.println("if (_hadIt" + implicitItSuffix + ") {");
-            out.println("changeItVariable(_prevIt" + implicitItSuffix + ")");
+            out.println("if ($grails_gsp_hadIt" + implicitItSuffix + ") {");
+            out.println("changeItVariable($grails_gsp_prevIt" + implicitItSuffix + ")");
             out.println("} else if (getBinding() instanceof org.grails.taglib.AbstractTemplateVariableBinding) {");
             out.println("((org.grails.taglib.AbstractTemplateVariableBinding) getBinding()).getVariablesMap().remove('it')");
             out.println("} else {");
             out.println("getBinding().getVariables().remove('it')");
+            out.println("}");
             out.println("}");
             out.println("}");
         }
