@@ -582,7 +582,7 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
      * <p>
      * Waits first for the session factories of this datastore that are built in the background, so that an
      * application context does not start with a session factory that failed to build, and has its schema managed
-     * before the context is refreshed. Without {@code hibernate.asyncBootstrap} there is nothing to wait for.
+     * before the context is refreshed. Without {@code grails.gorm.hibernate.asyncBootstrap} there is nothing to wait for.
      * <p>
      * Then publishes a {@link DatastoreInitializedEvent} for the datastore of each other connection that was given
      * the application context, and one for this datastore. Published while this datastore was still being created,
