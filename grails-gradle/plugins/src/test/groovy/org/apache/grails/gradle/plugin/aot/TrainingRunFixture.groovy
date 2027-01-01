@@ -38,6 +38,11 @@ import com.sun.net.httpserver.HttpServer
 class TrainingRunFixture {
 
     static void main(String[] args) {
+        if (args.length > 0 && args[0] == '--refresh-fixture') {
+            runRefreshFixture(args)
+            return
+        }
+
         File cache = new File(args[0])
         int port = Integer.parseInt(args[1])
         File requested = new File(args[2])
@@ -78,5 +83,48 @@ class TrainingRunFixture {
         }
 
         new CountDownLatch(1).await()
+    }
+
+    /**
+     * Simulates a refresh-only training run ({@code --spring.context.exit=onRefresh}) on any OS
+     * (including Windows), recording the arguments, working directory, and environment it received.
+     *
+     * <p>Expected leading arguments:
+     * {@code --refresh-fixture <behaviour> <argsFile> <dirFile> <envFile> [forwarded jvm/app args...]}</p>
+     */
+    private static void runRefreshFixture(String[] args) {
+        String behaviour = args[1]
+        File argsFile = new File(args[2])
+        File dirFile = new File(args[3])
+        File envFile = new File(args[4])
+        List<String> forwarded = args.length > 5 ? Arrays.asList(args).subList(5, args.length) : []
+
+        argsFile.text = forwarded.join('\n')
+        dirFile.text = new File('.').canonicalPath
+        envFile.text = System.getenv().collect { String k, String v -> "${k}=${v}" }.join('\n')
+
+        if (behaviour == 'failSpringBoot') {
+            println '***************************'
+            println 'APPLICATION FAILED TO START'
+            println '***************************'
+            println ''
+            println 'Description:'
+            println ''
+            println 'Invalid value for configuration property grails.mongodb.url, originating from System Environment Property GRAILS_MONGODB_URL'
+            System.exit(1)
+        }
+        if (behaviour == 'exit1') {
+            System.exit(1)
+        }
+        if (behaviour == 'hang') {
+            Thread.sleep(60_000L)
+            return
+        }
+
+        String cacheArg = forwarded.find { String arg -> arg.startsWith('-XX:AOTCacheOutput=') }
+        if (behaviour == 'ok' && cacheArg && forwarded.contains('--spring.context.exit=onRefresh')) {
+            File cache = new File(cacheArg.substring('-XX:AOTCacheOutput='.length()))
+            cache.text = 'a cache written on context refresh exit'
+        }
     }
 }

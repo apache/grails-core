@@ -114,6 +114,8 @@ class GrailsGradlePlugin implements Plugin<Project> {
 
     private static final String SPRING_BOOT_PLUGIN = 'org.springframework.boot'
 
+    private static final String SPRING_BOOT_AOT_PLUGIN = 'org.springframework.boot.aot'
+
     private static final String ASSET_PIPELINE_PLUGIN = 'cloud.wondrify.asset-pipeline'
 
     private static final String WAR_PLUGIN = 'war'
@@ -1162,7 +1164,7 @@ ${importStatements}
      * asks for generated definitions in the first place.</p>
      */
     protected void configureAheadOfTimeProcessing(Project project) {
-        project.pluginManager.withPlugin('org.springframework.boot.aot') {
+        project.pluginManager.withPlugin(SPRING_BOOT_AOT_PLUGIN) {
             project.tasks.named('processAot', JavaExec) { JavaExec task ->
                 task.systemProperty(Environment.KEY, Environment.PRODUCTION.name)
             }
@@ -1599,7 +1601,10 @@ ${importStatements}
                 .extensions.create('aotCache', AotCacheExtension)
         extension.enabled.convention(false)
         extension.paths.convention([])
-        extension.jvmArguments.convention(['-Dspring.aot.enabled=true', '-Dgrails.env=production'])
+        extension.jvmArguments.convention(['-Dgrails.env=production'])
+        project.pluginManager.withPlugin(SPRING_BOOT_AOT_PLUGIN) {
+            extension.jvmArguments.convention(['-Dspring.aot.enabled=true', '-Dgrails.env=production'])
+        }
         extension.port.convention(TRAINING_PORT)
         extension.startTimeoutSeconds.convention(TRAINING_START_TIMEOUT_SECONDS)
 

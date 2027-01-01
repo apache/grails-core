@@ -20,6 +20,7 @@ package org.apache.grails.gradle.plugin.aot
 
 import java.security.MessageDigest
 import java.time.Duration
+import java.util.concurrent.TimeUnit
 
 import groovy.transform.CompileStatic
 import org.gradle.api.DefaultTask
@@ -44,9 +45,11 @@ import org.gradle.work.DisableCachingByDefault
  * what the next start is <em>fast at</em> is whatever this run did. A run that only refreshes the
  * context leaves every request path to be worked out on the day.</p>
  *
- * <p>So the application is started, asked for the pages an application is asked for, and then asked
- * to stop. It has to stop of its own accord: the cache is written as the JVM exits, and a run that is
- * killed writes nothing.</p>
+ * <p>When {@link #getPaths()} is empty, the application is started with Spring Boot's
+ * {@code --spring.context.exit=onRefresh} argument so it refreshes the context and exits cleanly
+ * on its own, which works on Windows, macOS, and Linux. When paths are configured, the application
+ * is started, asked for each path, and then asked to stop; it has to stop of its own accord because
+ * the cache is written as the JVM exits, and a run that is killed writes nothing.</p>
  *
  * @since 8.0
  */
@@ -107,9 +110,15 @@ abstract class TrainAotCacheTask extends DefaultTask {
 
     @TaskAction
     void train() {
-        refuseWhereTheRunCannotBeAskedToStop()
+        List<String> requestedPaths = paths.get()
+        boolean refreshOnly = requestedPaths.isEmpty()
+        if (!refreshOnly) {
+            refuseWhereTheRunCannotBeAskedToStop()
+        }
         refuseWhereTheJdkCannotWriteACache()
-        RunPort.refuseWhereTaken(port.get(), 'Training an AOT cache', 'grails.aotCache.port')
+        if (!refreshOnly) {
+            RunPort.refuseWhereTaken(port.get(), 'Training an AOT cache', 'grails.aotCache.port')
+        }
         File directory = applicationDirectory.get().asFile
         File cache = cacheFile.get().asFile
         cache.delete()
@@ -126,7 +135,17 @@ abstract class TrainAotCacheTask extends DefaultTask {
         // wrote down that changes. An absolute entry is matched by prefix substitution instead,
         // which survives the directory being moved as well as being started from somewhere else.
         command << '-jar' << new File(directory, archiveFileName.get()).absolutePath
-        command << "--server.port=${port.get()}".toString()
+        if (refreshOnly) {
+            // Refresh-only training does not serve HTTP requests, so bind an ephemeral port if an
+            // embedded server initializes and let Spring Boot exit cleanly right after context
+            // refresh. Passed as program arguments after the archive so they are neither JVM
+            // options nor recorded in aot-cache.properties.
+            command << '--server.port=0'
+            command << '--spring.context.exit=onRefresh'
+        }
+        else {
+            command << "--server.port=${port.get()}".toString()
+        }
 
         File output = new File(temporaryDir, 'training.log')
         ProcessBuilder builder = new ProcessBuilder(command)
@@ -135,19 +154,30 @@ abstract class TrainAotCacheTask extends DefaultTask {
                 .redirectOutput(output)
         withoutEmptyVariables(builder.environment())
         Process process = builder.start()
-        try {
-            awaitStarted(process, output)
-            exercise()
+        if (refreshOnly) {
+            awaitRefreshExit(process, output)
         }
-        finally {
-            stop(process)
+        else {
+            try {
+                awaitStarted(process, output)
+                exercise(requestedPaths)
+            }
+            finally {
+                stop(process)
+            }
         }
         if (!cache.isFile()) {
             throw new GradleException("The training run wrote no cache. What it printed is in ${output}")
         }
         describe(cache, new File(directory, archiveFileName.get()))
-        logger.lifecycle('Trained {} ({} MB) over {} paths',
-                cache.name, (cache.length() / (1024 * 1024)) as long, paths.get().size())
+        if (refreshOnly) {
+            logger.lifecycle('Trained {} ({} MB) on context refresh',
+                    cache.name, (cache.length() / (1024 * 1024)) as long)
+        }
+        else {
+            logger.lifecycle('Trained {} ({} MB) over {} paths',
+                    cache.name, (cache.length() / (1024 * 1024)) as long, requestedPaths.size())
+        }
     }
 
     /**
@@ -186,9 +216,11 @@ abstract class TrainAotCacheTask extends DefaultTask {
     private static void refuseWhereTheRunCannotBeAskedToStop() {
         String os = System.getProperty('os.name', '')
         if (os.toLowerCase(Locale.ROOT).contains('win')) {
-            throw new GradleException('Training an AOT cache needs the training run to be asked to ' +
-                    'stop, and on Windows a child process can only be killed -- which writes no ' +
-                    'cache. Train on Linux or macOS, or set grails.aotCache.enabled to false.')
+            throw new GradleException('Training an AOT cache over HTTP paths needs the training ' +
+                    'run to be asked to stop, and on Windows a child process can only be killed ' +
+                    '-- which writes no cache. Leave grails.aotCache.paths empty for refresh-only ' +
+                    'training on Windows, train with paths on Linux or macOS, or set ' +
+                    'grails.aotCache.enabled to false.')
         }
     }
 
@@ -262,6 +294,29 @@ abstract class TrainAotCacheTask extends DefaultTask {
             }
         }
         digest.digest().encodeHex().toString()
+    }
+
+    /**
+     * Waits for a refresh-only training run ({@code --spring.context.exit=onRefresh}) to exit on
+     * its own within the configured timeout.
+     */
+    private void awaitRefreshExit(Process process, File output) {
+        try {
+            if (!process.waitFor(startTimeoutSeconds.get(), TimeUnit.SECONDS)) {
+                throw new GradleException("The training run did not finish within ${startTimeoutSeconds.get()}s. " +
+                        "What it printed is in ${output}")
+            }
+            int exitCode = process.exitValue()
+            if (exitCode != 0) {
+                throw new GradleException("The training run ended with exit code ${exitCode}." +
+                        whyItEnded(output) + " What it printed is in ${output}")
+            }
+        }
+        finally {
+            if (process.isAlive()) {
+                process.destroyForcibly()
+            }
+        }
     }
 
     /**
@@ -356,8 +411,8 @@ abstract class TrainAotCacheTask extends DefaultTask {
      * would fail a build over a typo in a list whose whole purpose is to make the next start
      * quicker.</p>
      */
-    private void exercise() {
-        for (String path : paths.get()) {
+    private void exercise(List<String> requestedPaths) {
+        for (String path : requestedPaths) {
             try {
                 URI uri = URI.create("http://localhost:${port.get()}${path}")
                 HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection()
@@ -386,7 +441,7 @@ abstract class TrainAotCacheTask extends DefaultTask {
             return
         }
         process.destroy()
-        if (!process.waitFor(120, java.util.concurrent.TimeUnit.SECONDS)) {
+        if (!process.waitFor(120, TimeUnit.SECONDS)) {
             process.destroyForcibly()
             throw new GradleException('The training run did not stop, so no cache was written')
         }
