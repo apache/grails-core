@@ -30,6 +30,8 @@ plugins {
     id 'org.apache.grails.buildsrc.repo'
 }
 
+apply from: file('../../gradle/test-memory.settings.gradle')
+
 includeBuild('../../build-logic') {
     name = 'build-logic-root'
 }
