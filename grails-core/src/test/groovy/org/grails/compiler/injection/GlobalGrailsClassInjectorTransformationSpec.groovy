@@ -1116,13 +1116,31 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
                 abstract class BaseHelperSpec extends spock.lang.Specification {
                     Object inheritedLookup(Class<?> type) { null }
                     Closure inheritedClosureLookup = { Class type -> type.name }
+                    def inheritedDefClosureLookup = { Class type -> type.name }
+                    Object inheritedObjectClosureLookup = { Class type -> type.name }
+                    @spock.lang.Shared
+                    def inheritedSharedDefClosureLookup = { Class type -> type.name }
+                    @spock.lang.Shared
+                    private def inheritedPrivateSharedDefClosureLookup = { Class type -> type.name }
                 }
 
                 class UnrelatedCallsSpec extends BaseHelperSpec implements org.grails.testing.GrailsUnitTest {
                     Closure closureLookup = { Class type -> type.name }
                     Closure<String> typedClosureLookup = { Class type -> type.name }
+                    def defClosureLookup = { Class type -> type.name }
+                    Object objectClosureLookup = { Class type -> type.name }
+                    private def privateDefClosureLookup = { Class type -> type.name }
+                    private Object privateObjectClosureLookup = { Class type -> type.name }
+                    final def finalDefClosureLookup = { Class type -> type.name }
+                    private final def privateFinalDefClosureLookup = { Class type -> type.name }
                     @spock.lang.Shared
                     Closure sharedClosureLookup = { Class type -> type.name }
+                    @spock.lang.Shared
+                    def sharedDefClosureLookup = { Class type -> type.name }
+                    @spock.lang.Shared
+                    Object sharedObjectClosureLookup = { Class type -> type.name }
+                    @spock.lang.Shared
+                    private def privateSharedDefClosureLookup = { Class type -> type.name }
                     private Closure privateClosureLookup = { Class type -> type.name }
                     static def staticDefClosureLookup = { Class type -> type.name }
                     static Object staticObjectClosureLookup = { Class type -> type.name }
@@ -1153,11 +1171,24 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
                     "inheritedLookup(String)",
                     "closureLookup(String)",
                     "typedClosureLookup(String)",
+                    "defClosureLookup(String)",
+                    "objectClosureLookup(String)",
+                    "privateDefClosureLookup(String)",
+                    "privateObjectClosureLookup(String)",
+                    "finalDefClosureLookup(String)",
+                    "privateFinalDefClosureLookup(String)",
                     "sharedClosureLookup(String)",
+                    "sharedDefClosureLookup(String)",
+                    "sharedObjectClosureLookup(String)",
+                    "privateSharedDefClosureLookup(String)",
                     "privateClosureLookup(String)",
                     "staticDefClosureLookup(String)",
                     "staticObjectClosureLookup(String)",
                     "inheritedClosureLookup(String)",
+                    "inheritedDefClosureLookup(String)",
+                    "inheritedObjectClosureLookup(String)",
+                    "inheritedSharedDefClosureLookup(String)",
+                    "inheritedPrivateSharedDefClosureLookup(String)",
                     "getterClosureLookup(String)",
                     "Mock(Runnable)",
                     "use(String) { 'category block' }",
@@ -1191,6 +1222,10 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             fieldDecl << [
                     "String greeting = 'hello'",
                     "Object greeting = 'hello'",
+                    "def greeting = 'hello'",
+                    "final def greeting = 'hello'",
+                    "@spock.lang.Shared def greeting = 'hello'",
+                    "java.util.function.Supplier<String> greeting = { 'hello' }",
                     "static java.util.function.Supplier<String> greeting = { 'hello' }"
             ]
     }
@@ -1219,10 +1254,14 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             e.message.contains('greeting(...) is a bean builder definition')
 
         where:
-            baseDecl                                                   | subDecl
-            'Object greeting = { Class type -> type.name }'            | "String greeting = 'hello'"
-            'protected Closure greeting = { Class type -> type.name }' | "private String greeting = 'hello'"
-            'Object greeting = { Class type -> type.name }'            | "String getGreeting() { 'hello' }"
+            baseDecl                                                            | subDecl
+            'Object greeting = { Class type -> type.name }'                     | "String greeting = 'hello'"
+            'def greeting = { Class type -> type.name }'                        | "def greeting = 'hello'"
+            'def greeting = { Class type -> type.name }'                        | "@spock.lang.Shared def greeting = 'hello'"
+            'protected Closure greeting = { Class type -> type.name }'          | "private String greeting = 'hello'"
+            'private def greeting = { Class type -> type.name }'                | ''
+            'private final def greeting = { Class type -> type.name }'          | ''
+            'Object greeting = { Class type -> type.name }'                     | "String getGreeting() { 'hello' }"
     }
 
     void "an incompatible Groovy extension method does not suppress a bean builder migration error (#callText)"() {

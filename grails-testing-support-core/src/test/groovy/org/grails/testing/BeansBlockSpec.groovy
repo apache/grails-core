@@ -130,17 +130,65 @@ class AutowireByNameBeansBlockSpec extends Specification implements GrailsUnitTe
 class UnrelatedClosureCallableBeansSpec extends Specification implements GrailsUnitTest {
 
     Closure lookup = { Class type -> type.name }
+    def defLookup = { Class type -> type.name }
+    Object objectLookup = { Class type -> type.simpleName }
+    private def privateDefLookup = { Class type -> type.packageName }
+    final def finalDefLookup = { Class type -> type.simpleName }
     @Shared
     Closure sharedLookup = { Class type -> type.simpleName }
+    @Shared
+    def sharedDefLookup = { Class type -> type.name }
     private Closure privateLookup = { Class type -> type.packageName }
 
     def beans = {
         sharedLookup(String)
+        sharedDefLookup(String)
         privateLookup(String)
+        privateDefLookup(String)
+        finalDefLookup(String)
+        objectLookup(String)
+        defLookup(String)
         lookup(String)
     }
 
     void "an unrelated beans closure calling declared Closure fields and properties keeps its Spock initializer"() {
+        expect:
+        beans.call() == 'java.lang.String'
+        configurationClasses.isEmpty()
+    }
+}
+
+class UnrelatedDefClosureBeansSpec extends Specification implements GrailsUnitTest {
+
+    def lookup = { Class type -> type.name }
+    def beans = { lookup(String) }
+
+    void "an unrelated beans closure calling an instance def closure keeps its Spock initializer"() {
+        expect:
+        beans.call() == 'java.lang.String'
+        configurationClasses.isEmpty()
+    }
+}
+
+class UnrelatedObjectClosureBeansSpec extends Specification implements GrailsUnitTest {
+
+    Object lookup = { Class type -> type.name }
+    def beans = { lookup(String) }
+
+    void "an unrelated beans closure calling an instance Object closure keeps its Spock initializer"() {
+        expect:
+        beans.call() == 'java.lang.String'
+        configurationClasses.isEmpty()
+    }
+}
+
+class UnrelatedSharedDefClosureBeansSpec extends Specification implements GrailsUnitTest {
+
+    @Shared
+    def lookup = { Class type -> type.name }
+    def beans = { lookup(String) }
+
+    void "an unrelated beans closure calling an untyped @Shared closure keeps its Spock initializer"() {
         expect:
         beans.call() == 'java.lang.String'
         configurationClasses.isEmpty()

@@ -74,6 +74,7 @@ import org.codehaus.groovy.transform.stc.ExtensionMethodNode
 import org.codehaus.groovy.transform.stc.StaticTypeCheckingSupport
 
 import org.jspecify.annotations.Nullable
+import org.springframework.asm.Opcodes
 import org.xml.sax.SAXException
 
 import grails.artefact.Artefact
@@ -122,6 +123,8 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
 
     private static final String GRAILS_AUTO_CONFIGURATION_CLASS_NAME = 'grails.boot.config.GrailsAutoConfiguration'
     private static final String BEANS_PROPERTY = 'beans'
+    private static final String SPOCK_SHARED_FIELD_PREFIX = '$spock_sharedField_'
+    private static final String SPOCK_FINAL_FIELD_PREFIX = '$spock_finalField_'
     private static final ClassNode GRAILS_BEANS_ANNOTATION = ClassHelper.make('grails.compiler.beans.GrailsBeans')
     private static final Set<String> BEANS_DSL_ROOT_CALLS = ['bean', 'field', 'method', 'group'].toSet()
     private static final String BEAN_BUILDER_REFERENCE_CALL = 'ref'
@@ -633,22 +636,27 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         boolean shadowed = false
         PropertyNode property = type.getProperty(name)
         if (property != null) {
-            if (isClosureCallable(property.type, property.initialExpression)) {
+            if (isClosureCallable(type, property.type, property.field, property.initialExpression)) {
                 return true
             }
             shadowed = true
         }
         FieldNode field = type.getDeclaredField(name)
         if (field != null && (!field.isPrivate() || type.equals(originClass))) {
-            if (isClosureCallable(field.type, field.initialExpression)) {
+            if (isClosureCallable(type, field.type, field, field.initialExpression)) {
                 return true
             }
             shadowed = true
         }
+        FieldNode spockBackingField = type.getDeclaredField(SPOCK_SHARED_FIELD_PREFIX + name) ?:
+                type.getDeclaredField(SPOCK_FINAL_FIELD_PREFIX + name)
         String getterName = 'get' + Character.toUpperCase(name.charAt(0)) + name.substring(1)
         for (MethodNode method : type.getDeclaredMethods(getterName)) {
             if (method.parameters.length == 0 && (!method.isPrivate() || type.equals(originClass))) {
-                if (isClosureType(method.returnType)) {
+                boolean syntheticGetter = method.isSynthetic() || (method.modifiers & Opcodes.ACC_SYNTHETIC) != 0
+                if (isClosureType(method.returnType) ||
+                        (syntheticGetter && spockBackingField != null &&
+                                isClosureCallable(type, spockBackingField.type, spockBackingField, spockBackingField.initialExpression))) {
                     return true
                 }
                 shadowed = true
@@ -665,8 +673,16 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         hasClosureCallableInHierarchy(type.superClass, originClass, name, visited)
     }
 
-    private static boolean isClosureCallable(@Nullable ClassNode type, @Nullable Expression initialExpression) {
-        isClosureType(type) || ((type == null || ClassHelper.isObjectType(type)) && initialExpression instanceof ClosureExpression)
+    private static boolean isClosureCallable(ClassNode owner, @Nullable ClassNode type,
+            @Nullable FieldNode field, @Nullable Expression initialExpression) {
+        if (isClosureType(type)) {
+            return true
+        }
+        if (type != null && !ClassHelper.isObjectType(type)) {
+            return false
+        }
+        Expression effectiveInitializer = initialExpression ?: GrailsBeansASTTransformation.movedInitializer(owner, field)
+        effectiveInitializer instanceof ClosureExpression
     }
 
     private static boolean isClosureType(@Nullable ClassNode type) {
