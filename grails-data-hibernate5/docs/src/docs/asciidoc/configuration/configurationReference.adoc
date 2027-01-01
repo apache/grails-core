@@ -54,7 +54,7 @@ name,description,default value
 `hibernate.dialect`, The hibernate dialect to use, detected automatically from DataSource
 `hibernate.readOnly`, Whether Hibernate should be read-only, `false`
 `hibernate.configClass`, The configuration class to use, `HibernateMappingContextConfiguration`
-`hibernate.backgroundBootstrap`, Whether the session factory is built on another thread while the application goes on starting (see Building the Session Factory in the Background), `false`
+`hibernate.asyncBootstrap`, Whether the session factory is built on another thread while the application goes on starting (see Building the Session Factory in the Background), `false`
 `hibernate.hbm2ddl.auto`, Whether to create the tables on startup, `none`
 `hibernate.use_second_level_cache`, Whether to use the second level cache, `true`
 `hibernate.cache.queries`, Whether to cache queries (see Caching Queries), `false`
@@ -89,12 +89,12 @@ With this setting enabled, `toString()` on an uninitialized proxy returns `entit
 
 Building the Hibernate `SessionFactory` is the largest single step of starting GORM. It has two parts: GORM and Hibernate first build the mapping metadata from the domain classes, and Hibernate then builds the session factory from that metadata, creating the persisters and their SQL and, depending on `dataSource.dbCreate` (`hibernate.hbm2ddl.auto`), creating, updating or validating the schema. Hibernate does each part on a single thread, and the second part is usually the longer one.
 
-With `hibernate.backgroundBootstrap` the second part runs on another thread while the thread that creates the datastore goes on with the rest of the startup:
+With `hibernate.asyncBootstrap` the second part runs on another thread while the thread that creates the datastore goes on with the rest of the startup:
 
 [source,yaml]
 ----
 hibernate:
-    backgroundBootstrap: true
+    asyncBootstrap: true
 ----
 
 The mapping metadata is still built on the thread that creates the datastore, so the mapping of every domain class is complete when the datastore is created, exactly as without the setting. The `SessionFactory` the datastore hands out waits for the build the first time one of its methods is called, and throws what the build threw if it failed. The setting is off by default.

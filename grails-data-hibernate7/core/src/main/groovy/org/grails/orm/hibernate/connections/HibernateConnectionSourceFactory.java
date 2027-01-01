@@ -219,7 +219,7 @@ public class HibernateConnectionSourceFactory
                 ConnectionSource.DEFAULT.equals(name) ? "sessionFactory" : "sessionFactory_" + name);
         configuration.addProperties(settings.toProperties());
         QueryTailSessionFactoryObserver.install(settings.getQueryTail(), configuration);
-        if (hibernateSettings.isBackgroundBootstrap()) {
+        if (hibernateSettings.isAsyncBootstrap()) {
             configuration.setBootstrapExecutor(resolveBootstrapExecutor(name));
         }
         return configuration;

@@ -92,7 +92,7 @@ class HibernateConnectionSourceSettings extends ConnectionSourceSettings {
          *
          * @since 10.0
          */
-        boolean backgroundBootstrap = false
+        boolean asyncBootstrap = false
 
         /**
          * Whether to use Hibernate's dirty checking instead of Grails'

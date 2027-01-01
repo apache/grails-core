@@ -47,11 +47,11 @@ import org.grails.orm.hibernate.HibernateDatastore
 import org.grails.orm.hibernate.cfg.HibernateMappingContextConfiguration
 
 /**
- * The {@code hibernate.backgroundBootstrap} setting: the session factory is built on another thread while the
+ * The {@code hibernate.asyncBootstrap} setting: the session factory is built on another thread while the
  * thread that creates the datastore goes on, and a failure of the build is thrown to whoever waits for it.
  */
 @RestoreSystemProperties
-class BackgroundBootstrapSpec extends Specification {
+class AsyncBootstrapSpec extends Specification {
 
     @AutoCleanup
     HibernateDatastore datastore
@@ -80,7 +80,7 @@ class BackgroundBootstrapSpec extends Specification {
     void 'with the setting the session factory is built on a thread of its own and the datastore is usable'() {
         when:
         datastore = new HibernateDatastore(
-                DatastoreUtils.createPropertyResolver(config('background') + ['hibernate.backgroundBootstrap': true]),
+                DatastoreUtils.createPropertyResolver(config('background') + ['hibernate.asyncBootstrap': true]),
                 BackgroundBook)
         Long count = BackgroundBook.withTransaction {
             new BackgroundBook(title: 'The Stand').save(flush: true)
@@ -103,7 +103,7 @@ class BackgroundBootstrapSpec extends Specification {
 
         when:
         datastore = new HibernateDatastore(
-                DatastoreUtils.createPropertyResolver(config('held') + ['hibernate.backgroundBootstrap': true]),
+                DatastoreUtils.createPropertyResolver(config('held') + ['hibernate.asyncBootstrap': true]),
                 BackgroundBook)
 
         then: 'the constructor returned with the mapping metadata, the transaction manager and the GORM API in place'
@@ -125,7 +125,7 @@ class BackgroundBootstrapSpec extends Specification {
     void 'the session factory of the datastore is equal to the one Hibernate built and hands to its listeners'() {
         given:
         datastore = new HibernateDatastore(
-                DatastoreUtils.createPropertyResolver(config('events') + ['hibernate.backgroundBootstrap': true]),
+                DatastoreUtils.createPropertyResolver(config('events') + ['hibernate.asyncBootstrap': true]),
                 BackgroundBook)
 
         when:
@@ -142,7 +142,7 @@ class BackgroundBootstrapSpec extends Specification {
         given: 'a build that is held, and that uses the session factory of the datastore before it ends'
         BuildThreads.hold = new CountDownLatch(1)
         datastore = new HibernateDatastore(
-                DatastoreUtils.createPropertyResolver(config('reentrant') + ['hibernate.backgroundBootstrap': true]),
+                DatastoreUtils.createPropertyResolver(config('reentrant') + ['hibernate.asyncBootstrap': true]),
                 BackgroundBook)
         SessionFactory sessionFactory = datastore.sessionFactory
         BuildThreads.duringBuild = { sessionFactory.openSession() }
@@ -159,7 +159,7 @@ class BackgroundBootstrapSpec extends Specification {
     void 'a failure of the build is thrown to the first use of the session factory and to the wait for it'() {
         given: 'a schema that does not match the mapping, which Hibernate finds as it builds the session factory'
         Map settings = config('failing') + [
-                'hibernate.backgroundBootstrap': true,
+                'hibernate.asyncBootstrap': true,
                 'dataSource.dbCreate'          : 'validate',
                 'hibernate.hbm2ddl.auto'       : 'validate',
         ]
@@ -195,7 +195,7 @@ class BackgroundBootstrapSpec extends Specification {
     void 'an application context does not start when the build of a session factory fails'() {
         given:
         Map settings = config('context') + [
-                'hibernate.backgroundBootstrap': true,
+                'hibernate.asyncBootstrap': true,
                 'dataSource.dbCreate'          : 'validate',
                 'hibernate.hbm2ddl.auto'       : 'validate',
         ]
@@ -227,7 +227,7 @@ class BackgroundBootstrapSpec extends Specification {
         } as Supplier<HibernateConnectionSourceFactory>)
         applicationContext.registerBean('hibernateDatastore', HibernateDatastore, {
             new HibernateDatastore(
-                    DatastoreUtils.createPropertyResolver(config('executor') + ['hibernate.backgroundBootstrap': true]),
+                    DatastoreUtils.createPropertyResolver(config('executor') + ['hibernate.asyncBootstrap': true]),
                     applicationContext.getBean(HibernateConnectionSourceFactory),
                     new ConfigurableApplicationContextEventPublisher(applicationContext))
         } as Supplier<HibernateDatastore>)
@@ -244,8 +244,8 @@ class BackgroundBootstrapSpec extends Specification {
     void 'each data source has its session factory built on a thread of its own'() {
         given:
         Map settings = config('multiple') + [
-                'hibernate.backgroundBootstrap': true,
-                'dataSources.archive.url'      : "jdbc:h2:mem:backgroundBootstrapArchive;LOCK_TIMEOUT=10000",
+                'hibernate.asyncBootstrap': true,
+                'dataSources.archive.url'      : "jdbc:h2:mem:asyncBootstrapArchive;LOCK_TIMEOUT=10000",
         ]
 
         when:
@@ -266,14 +266,14 @@ class BackgroundBootstrapSpec extends Specification {
         archived == 1
         BackgroundArchivedBook.withNewSession { session ->
             session.doReturningWork { it.metaData.URL }
-        } == 'jdbc:h2:mem:backgroundBootstrapArchive'
+        } == 'jdbc:h2:mem:asyncBootstrapArchive'
     }
 
     void 'multi-tenancy in #mode mode works with session factories built in the background'() {
         given:
         BackgroundTenantResolver.tenantIds = tenants
         Map settings = config("tenancy${mode}") + [
-                'hibernate.backgroundBootstrap'               : true,
+                'hibernate.asyncBootstrap'               : true,
                 'grails.gorm.multiTenancy.mode'               : mode,
                 'grails.gorm.multiTenancy.tenantResolverClass': BackgroundTenantResolver,
         ] + extra
@@ -298,8 +298,8 @@ class BackgroundBootstrapSpec extends Specification {
         MultiTenancySettings.MultiTenancyMode.DISCRIMINATOR | BackgroundPartitionedBook | []             | 1                | [:]
         MultiTenancySettings.MultiTenancyMode.SCHEMA        | BackgroundTenantBook      | ['one', 'two'] | 3                | [:]
         MultiTenancySettings.MultiTenancyMode.DATABASE      | BackgroundTenantBook      | []             | 3                | [
-                'dataSources.one.url': 'jdbc:h2:mem:backgroundBootstrapOne;LOCK_TIMEOUT=10000',
-                'dataSources.two.url': 'jdbc:h2:mem:backgroundBootstrapTwo;LOCK_TIMEOUT=10000',
+                'dataSources.one.url': 'jdbc:h2:mem:asyncBootstrapOne;LOCK_TIMEOUT=10000',
+                'dataSources.two.url': 'jdbc:h2:mem:asyncBootstrapTwo;LOCK_TIMEOUT=10000',
         ]
     }
 
@@ -307,7 +307,7 @@ class BackgroundBootstrapSpec extends Specification {
         given:
         BackgroundTenantResolver.tenantIds = ['one']
         Map settings = config('addTenant') + [
-                'hibernate.backgroundBootstrap'               : true,
+                'hibernate.asyncBootstrap'               : true,
                 'grails.gorm.multiTenancy.mode'               : MultiTenancySettings.MultiTenancyMode.SCHEMA,
                 'grails.gorm.multiTenancy.tenantResolverClass': BackgroundTenantResolver,
         ]
@@ -326,18 +326,18 @@ class BackgroundBootstrapSpec extends Specification {
     void 'the setting is a setting of the Hibernate connection source and is off by default'() {
         when:
         HibernateConnectionSourceSettings settings = new HibernateConnectionSourceSettingsBuilder(
-                DatastoreUtils.createPropertyResolver(['hibernate.backgroundBootstrap': 'true'])).build()
+                DatastoreUtils.createPropertyResolver(['hibernate.asyncBootstrap': 'true'])).build()
 
         then:
-        settings.hibernate.backgroundBootstrap
+        settings.hibernate.asyncBootstrap
 
         and: 'it is off unless set'
-        !new HibernateConnectionSourceSettings().hibernate.backgroundBootstrap
+        !new HibernateConnectionSourceSettings().hibernate.asyncBootstrap
     }
 
     private static Map config(String database) {
         [
-                'dataSource.url'                    : "jdbc:h2:mem:backgroundBootstrap_${database};LOCK_TIMEOUT=10000".toString(),
+                'dataSource.url'                    : "jdbc:h2:mem:asyncBootstrap_${database};LOCK_TIMEOUT=10000".toString(),
                 'dataSource.dbCreate'               : 'create-drop',
                 'dataSource.dialect'                : H2Dialect.name,
                 'hibernate.hbm2ddl.auto'            : 'create-drop',
