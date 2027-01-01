@@ -81,6 +81,26 @@ class DottedAssociationLegacyEngineSpec extends AutoStartedMongoSpec {
         where:
         part << ['refs.$id', 'refs.$ref']
     }
+
+    void 'the advice for a renamed reference collection gives the query of this engine'() {
+        given:
+        LegacyTarget target
+        LegacyReferrer.withNewSession {
+            LegacyReferrer.DB.drop()
+            target = new LegacyTarget(sourceId: 's', referenceCode: 'r').save(flush: true, failOnError: true)
+            new LegacyReferrer(label: 'East', refs: [target]).save(flush: true, failOnError: true)
+        }
+
+        when:
+        DottedWarnings run = DottedWarnings.during {
+            LegacyReferrer.withNewSession { LegacyReferrer.createCriteria().count { eq('refs.sourceId', 's') } }
+        }
+
+        then:
+        run.messages.size() == 1
+        run.messages[0].contains("or eq('refs.\$id', id) with the 'mapping' engine")
+        LegacyReferrer.withNewSession { LegacyReferrer.createCriteria().count { eq('refs.$id', target.id) } } == 1
+    }
 }
 
 @Entity

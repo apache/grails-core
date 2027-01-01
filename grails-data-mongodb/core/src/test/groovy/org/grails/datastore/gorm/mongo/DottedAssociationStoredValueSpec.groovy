@@ -46,7 +46,7 @@ class DottedAssociationStoredValueSpec extends AutoStartedMongoSpec {
         datastore = new MongoDatastore([
                 (MongoSettings.SETTING_HOST): mongoHost,
                 (MongoSettings.SETTING_PORT): mongoPort,
-        ], ValueCrew, ValueNameOnly, ValueNamed, ValueEmbeddedList, ValueEnum, ValueUuid, ValueCalendar, ValueLocale,
+        ], ValueCrew, ValueNameOnly, ValueRenamed, ValueNamed, ValueEmbeddedList, ValueEnum, ValueUuid, ValueCalendar, ValueLocale,
                 ValueStrings, ValueMap, ValueMember, ValueGuest, ValueStaff, ValueOffice)
     }
 
@@ -70,7 +70,7 @@ class DottedAssociationStoredValueSpec extends AutoStartedMongoSpec {
 
         then:
         update.messages.any { it.contains('[team.id]') }
-        delete.messages.any { it.contains('[team.id]') }
+        delete.messages == []
         update.result == 2
         delete.result == 2
 
@@ -169,6 +169,32 @@ class ValueBadge {
 
 class ValueTag {
     String name
+
+    void 'the advice for a renamed collection gives queries that find the instance'() {
+        given:
+        ValueCrew red = ValueCrew.withNewSession {
+            ValueRenamed.DB.drop()
+            ValueCrew crew = new ValueCrew(name: 'red').save(flush: true, failOnError: true)
+            new ValueRenamed(label: 'East', refs: [crew], members: [crew]).save(flush: true, failOnError: true)
+            crew
+        }
+
+        when:
+        DottedWarnings run = DottedWarnings.during {
+            ValueRenamed.withNewSession {
+                ValueRenamed.createCriteria().count { eq('refs.name', 'red') }
+                ValueRenamed.createCriteria().count { eq('members.name', 'red') }
+            }
+        }
+
+        then:
+        run.messages.size() == 2
+        run.messages[0].contains("eq('crewRefs.\$id', id)")
+        run.messages[1].contains("eq('members', value)")
+        run.messages[1].contains("stores this collection as 'members' and reads it as 'crewIds'")
+        ValueRenamed.withNewSession { ValueRenamed.createCriteria().count { eq('crewRefs.$id', red.id) } } == 1
+        ValueRenamed.withNewSession { ValueRenamed.createCriteria().count { eq('members', red) } } == 1
+    }
 }
 
 @Entity
@@ -304,4 +330,17 @@ class ValueStaff {
     Long id
     String label
     ValueOffice office
+}
+
+@Entity
+class ValueRenamed {
+
+    Long id
+    String label
+
+    static hasMany = [refs: ValueCrew, members: ValueCrew]
+    static mapping = {
+        refs field: 'crewRefs', reference: true
+        members field: 'crewIds'
+    }
 }

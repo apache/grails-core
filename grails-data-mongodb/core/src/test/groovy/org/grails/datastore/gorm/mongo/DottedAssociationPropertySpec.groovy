@@ -309,7 +309,7 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
         }
 
         then:
-        update.messages && delete.messages
+        update.messages
         update.result == 1
         delete.result == 1
     }
@@ -352,6 +352,26 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
             DottedMember.createCriteria().list { eq('teams.0', red.id) }
             DottedMember.createCriteria().list { eq('team', red) }
         }.messages == []
+    }
+
+    void 'a dotted name is logged once, without the rest of what the caller passed'() {
+        given:
+        seed()
+
+        when:
+        DottedWarnings run = DottedWarnings.during {
+            DottedMember.list(sort: 'team.name.\nFORGED line')
+            DottedMember.list(sort: 'team.name')
+            DottedMember.createCriteria().list { eq('team.name', 'red') }
+            DottedMember.createCriteria().list { eq('team.id', 1L) }
+        }
+
+        then:
+        run.messages.size() == 2
+        run.messages[0].contains('[team.name]')
+        run.messages[1].contains('[team.id]')
+        !run.messages.any { it.contains('FORGED') }
+        run.messages[0].contains('with a null value eq matches every document')
     }
 
     void 'the association block is still refused'() {

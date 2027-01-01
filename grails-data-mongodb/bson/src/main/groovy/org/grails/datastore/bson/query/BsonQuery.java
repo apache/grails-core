@@ -25,6 +25,7 @@ import java.time.temporal.Temporal;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Currency;
 import java.util.Date;
 import java.util.HashMap;
@@ -35,6 +36,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.UUID;
+import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 import org.codehaus.groovy.runtime.NullObject;
@@ -110,6 +113,8 @@ public abstract class BsonQuery extends Query {
     /** Matches MongoDB's own document nesting limit, so no value the server would accept is refused. */
     private static final int MAX_CRITERION_VALUE_DEPTH = 100;
     private static final Logger LOG = LoggerFactory.getLogger(BsonQuery.class);
+    // what has been logged, which the properties of a mapping bound, and which goes when the mapping does
+    private static final Map<MappingContext, Set<String>> WARNED = Collections.synchronizedMap(new WeakHashMap<>());
     protected static Map<Class, QueryHandler> queryHandlers = new HashMap<>();
     protected static Map<String, OperatorHandler> operatorHandlers = new HashMap<>();
     protected static Map<Class, ProjectionHandler> groupByProjectionHandlers = new HashMap<>();
@@ -753,42 +758,65 @@ public abstract class BsonQuery extends Query {
     /**
      * A name such as {@code team.name} is a property of the associated entity, which is a join. MongoDB does not join, so
      * the name is read as a field of this document. When no document stores such a field the query matches nothing, or
-     * everything, which is logged. A name whose next segment is not a property or the identity of the associated entity,
-     * or that goes through a map or a collection of basic values, is not checked, and neither is one that reaches a field
-     * the document can store, as {@link #storesFieldAt} tells.
+     * everything, which is logged once for each association and property. A name whose next segment is not a property or
+     * the identity of the associated entity, or that goes through a map or a collection of basic values, is not checked,
+     * and neither is one that reaches a field the document can store, as {@link #storesFieldAt} tells. The check only
+     * logs, so a failure of it does not fail the query.
      */
     private static void warnPropertyOfAssociation(PersistentEntity entity, String propertyName) {
         int dot = propertyName == null ? -1 : propertyName.indexOf('.');
         if (dot > 0 && LOG.isWarnEnabled()) {
-            String firstSegment = propertyName.substring(0, dot);
-            PersistentProperty first = entity.getPropertyByName(firstSegment);
-            if (first instanceof Association && !(first instanceof Embedded) && !(first instanceof EmbeddedCollection)) {
-                PersistentEntity associated = ((Association) first).getAssociatedEntity();
-                if (associated != null) {
-                    String rest = propertyName.substring(dot + 1);
-                    int next = rest.indexOf('.');
-                    String segment = next > 0 ? rest.substring(0, next) : rest;
-                    if (!isStoredField(entity, firstSegment, segment) &&
-                            (associated.getPropertyByName(segment) != null || associated.isIdentityName(segment))) {
-                        LOG.warn("Query of [{}] on [{}], a property of the association [{}]: MongoDB does not join, so the name " +
-                                "is read as a field of this document. If no document stores it, eq matches nothing, ne and " +
-                                "isNull match every document (deleteAll and updateAll then change them all) and a sort has no " +
-                                "effect. {}", entity.getName(), propertyName, firstSegment, adviceFor((Association) first));
-                    }
-                }
+            try {
+                warnUnstoredProperty(entity, propertyName.substring(0, dot), propertyName.substring(dot + 1));
+            }
+            catch (RuntimeException e) {
+                LOG.debug("A dotted name in a query of [{}] could not be checked", entity.getName(), e);
             }
         }
     }
 
-    private static String adviceFor(Association association) {
-        String name = association.getName();
-        if (association instanceof ToOne ? !((ToOne) association).isForeignKeyInChild() : isStoredInThisDocument(association)) {
-            if (association instanceof ToMany && isStoredAsReference(association)) {
-                return "To restrict by the associated instance, use its identifier, as in eq('" + name + ".$id', id)";
-            }
-            return "To restrict by the associated instance, query the association itself, as in eq('" + name + "', value)";
+    private static void warnUnstoredProperty(PersistentEntity entity, String firstSegment, String rest) {
+        PersistentProperty first = entity.getPropertyByName(firstSegment);
+        if (!isEntityAssociation(first)) {
+            return;
         }
-        return "The association is stored on the associated entity, not on this one: query that entity and find this one from it";
+        Association association = (Association) first;
+        PersistentEntity associated = association.getAssociatedEntity();
+        if (associated == null) {
+            return;
+        }
+        int next = rest.indexOf('.');
+        String segment = next > 0 ? rest.substring(0, next) : rest;
+        boolean ofAssociated = associated.getPropertyByName(segment) != null ||
+                associated.getIdentity() != null && associated.isIdentityName(segment);
+        // only the two names that the mapping declares are logged, never the rest of what the caller passed
+        String name = firstSegment + "." + segment;
+        if (ofAssociated && !isStoredField(entity, firstSegment, segment) &&
+                WARNED.computeIfAbsent(entity.getMappingContext(), key -> ConcurrentHashMap.newKeySet())
+                        .add(entity.getName() + ' ' + name)) {
+            LOG.warn("Query of [{}] on [{}], a property of the association [{}]: MongoDB does not join, so the name is read " +
+                    "as a field of this document. If no document stores it, eq matches nothing, ne and isNull match every " +
+                    "document (deleteAll and updateAll then change them all) and a sort has no effect; with a null value eq " +
+                    "matches every document and ne none. {} This is logged once.",
+                    entity.getName(), name, firstSegment, adviceFor(association));
+        }
+    }
+
+    private static String adviceFor(Association association) {
+        if (association instanceof ToOne ? ((ToOne) association).isForeignKeyInChild() : !isStoredInThisDocument(association)) {
+            return "The association is stored on the associated entity, not on this one: query that entity and find this one from it.";
+        }
+        String name = association.getName();
+        String field = MappingUtils.getTargetKey(association);
+        boolean renamedCollection = association instanceof ToMany && !name.equals(field);
+        if (association instanceof ToMany && isStoredAsReference(association)) {
+            String advice = "To restrict by the associated instance, use its identifier, as in eq('" +
+                    (renamedCollection ? field : name) + ".$id', id)";
+            return renamedCollection ? advice + ", or eq('" + name + ".$id', id) with the 'mapping' engine." : advice + ".";
+        }
+        String advice = "To restrict by the associated instance, query the association itself, as in eq('" + name + "', value).";
+        return renamedCollection ? advice + " The 'mapping' engine stores this collection as '" + name + "' and reads it as '" +
+                field + "', so there no criterion on it finds the instance." : advice;
     }
 
     /**

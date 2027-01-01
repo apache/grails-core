@@ -1175,9 +1175,9 @@ With `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate ca
 
 ## GORM for MongoDB: a dotted property of an association is warned about
 
-- A criteria query, a detached criteria or a `where` query that names a property of an association with a dotted name (`eq('team.name', 'red')`, `ne('team.id', id)`, `list(sort: 'team.name')`) returns what it did before. As of Grails 7.0.19 it also logs a warning on `org.grails.datastore.bson.query.BsonQuery`.
-- MongoDB does not join. When the document has no such field, `eq` and `inList` match nothing, `ne` and `isNull` match every instance (so `deleteAll()` and `updateAll()` change them all), and a sort has no effect.
-- Search for these names and for the warning. Query the association itself for a to-one whose key the document stores or a collection of identifiers (`eq('team', team)`), the reference identifier for a collection of references (`eq('teams.$id', id)`), and the associated entity for a `hasOne` or a bidirectional one-to-many. Confirm the change in results is the one you want before applying it to a `deleteAll()` or `updateAll()`.
+- A criteria query or a detached criteria that names a property of an association with a dotted name (`eq('team.name', 'red')`, `ne('team.id', id)`, `list(sort: 'team.name')`) returns what it did before. As of Grails 7.0.19 it also logs a warning on `org.grails.datastore.bson.query.BsonQuery`, once for each association and property. A dotted name in a `where` query is not this case: it throws, as before.
+- MongoDB does not join. When the document has no such field, `eq` and `inList` match nothing, `ne` and `isNull` match every instance (so `deleteAll()` and `updateAll()` change them all), and a sort has no effect. With a `null` value `eq` matches everything and `ne` nothing. A sort of a projection or of `get()` is not checked.
+- Search for these names and for the warning. Query the association itself for a to-one whose key the document stores or a collection of identifiers (`eq('team', team)`), the reference identifier for a collection of references (`eq('teams.$id', id)`; for a renamed field use that field, or the property name with the `mapping` engine), and the associated entity for a `hasOne` or a bidirectional one-to-many. Confirm the change in results is the one you want before applying it to a `deleteAll()` or `updateAll()`.
 
 ## Spring Security REST: unknown tokens
 

@@ -1782,15 +1782,15 @@ Name one of the four modes, or remove the option to get the default. A value tha
 
 ==== GORM for MongoDB warns about a dotted property of an association
 
-With GORM for MongoDB, a criteria query, a detached criteria or a `where` query can name a property of an association with a dotted name, as in `eq('team.name', 'red')`, `ne('team.name', 'red')` or `eq('team.id', id)`. MongoDB does not join, so the name is sent to the server as the name of a field of the document. When the document has no such field, `eq` and `inList` match no instance, `ne` and `isNull` match every instance, and a sort has no effect. That includes the `deleteAll()` and `updateAll()` of a detached criteria: with `ne`, they change every instance.
+With GORM for MongoDB, a criteria query or a detached criteria can name a property of an association with a dotted name, as in `eq('team.name', 'red')`, `ne('team.name', 'red')` or `eq('team.id', id)`. MongoDB does not join, so the name is sent to the server as the name of a field of the document. When the document has no such field, `eq` and `inList` match no instance, `ne` and `isNull` match every instance, and a sort has no effect. With a `null` value it is the other way round: `eq` matches every instance and `ne` none. That includes the `deleteAll()` and `updateAll()` of a detached criteria: with `ne`, they change every instance.
 
-Results are the same as before. As of Grails 7.0.19 such a query also logs a warning on the `org.grails.datastore.bson.query.BsonQuery` logger, naming the property and what to write instead:
+Results are the same as before. As of Grails 7.0.19 such a criterion, or a sort of the instances by such a name, also logs a warning, once for each association and property, on the `org.grails.datastore.bson.query.BsonQuery` logger, naming the property and what to write instead:
 
 * for a to-one association whose key this document stores, or a collection stored as identifiers, query the association itself, as in `eq('team', team)`;
-* for a collection stored as references (`reference: true`), use the identifier of the reference, as in `eq('teams.$id', id)`;
+* for a collection stored as references (`reference: true`), use the identifier of the reference, as in `eq('teams.$id', id)`. When the mapping renames the field of the collection, as `teams field: 'crews'`, that is `eq('crews.$id', id)`, and `eq('teams.$id', id)` with `grails.mongodb.engine: mapping`, which stores the collection under the property name. With that engine no criterion reaches a renamed collection of identifiers;
 * for a `hasOne` or a bidirectional one-to-many, query the associated entity and find this one from it.
 
-No warning is logged for a name that the document can store, such as the property of an embedded value, `eq('address.city', 'Paris')`, the parts of a reference, `eq('ref.$id', id)`, or an element of a collection, `eq('teams.0', id)`. The check reads the mapping, not the data, so it can miss a name that no document stores, for example one under a value written by your own type marshaller. Only the first segment of the name is checked.
+No warning is logged for a name that the document can store, such as the property of an embedded value, `eq('address.city', 'Paris')`, the parts of a reference, `eq('ref.$id', id)`, or an element of a collection, `eq('teams.0', id)`. The check reads the mapping, not the data, so it can miss a name that no document stores, for example one under a value written by your own type marshaller. Only the first segment of the name is checked. A sort of a projection or of `get()` is not checked. A dotted name in a `where` query, such as `team.name == 'red'`, is not affected: it throws an `UnsupportedOperationException`, as before.
 
 ==== Unknown tokens in Spring Security REST
 
