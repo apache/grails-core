@@ -1083,8 +1083,8 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
         return withScopedSession(callable)
     }
 
-    // Dynamically dispatched, as in the other scoped methods, so that inConnectionScope can also be replaced through
-    // the metaclass or a category.
+    // Dynamically dispatched, as in the other scoped methods, so that inConnectionScope and execute can also be
+    // replaced through the metaclass, a GroovyInterceptable implementation, or a category.
     private <T1> T1 withScopedSession(Closure<T1> callable) {
         inConnectionScope {
             execute(new ClosureSessionCallback<T1>(callable))
@@ -1097,9 +1097,17 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
      */
     @CompileStatic
     private boolean usesDefaultConnectionScope() {
+        !ConnectionScopeOverride.INSTANCE.get(getClass()) && usesStockDispatch()
+    }
+
+    /**
+     * @return whether dynamic Groovy dispatch on {@code this} cannot redirect method calls through a custom
+     * metaclass, {@link GroovyInterceptable}, or an active category
+     */
+    @CompileStatic
+    private boolean usesStockDispatch() {
         // InvokerHelper, as a statically compiled getMetaClass() call always answers a HandleMetaClass wrapper
-        !ConnectionScopeOverride.INSTANCE.get(getClass()) &&
-                InvokerHelper.getMetaClass(this).getClass() == MetaClassImpl &&
+        InvokerHelper.getMetaClass(this).getClass() == MetaClassImpl &&
                 !(this instanceof GroovyInterceptable) &&
                 !GroovyCategorySupport.hasCategoryInCurrentThread()
     }
@@ -1111,7 +1119,19 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
         // withSession(): persistence adapters (e.g. Hibernate) override withSession() to expose the
         // native session (a raw org.hibernate.Session), whereas withDatastoreSession() must hand
         // back the GORM Session that callers such as DetachedCriteria rely on.
-        execute(new ClosureSessionCallback<T1>(callable))
+        SessionCallback<T1> callback = new ClosureSessionCallback<T1>(callable)
+        if (usesStockDispatch()) {
+            return execute(callback)
+        }
+        return dispatchExecute(callback)
+    }
+
+    // Dispatched dynamically via InvokerHelper rather than an implicit-this call so that an
+    // execute(SessionCallback) replaced on the metaclass (including on a GormStaticApi subclass),
+    // intercepted by GroovyInterceptable, or supplied by a category is honored.
+    @CompileStatic
+    private <T1> T1 dispatchExecute(SessionCallback<T1> callback) {
+        (T1) InvokerHelper.invokeMethod(this, 'execute', [callback] as Object[])
     }
 
     @Override
