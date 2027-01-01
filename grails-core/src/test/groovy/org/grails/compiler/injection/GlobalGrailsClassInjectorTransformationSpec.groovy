@@ -1219,10 +1219,10 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             e.message.contains('greeting(...) is a bean builder definition')
 
         where:
-            baseDecl                                                 | subDecl
-            'Closure greeting = { Class type -> type.name }'         | "String greeting = 'hello'"
+            baseDecl                                                   | subDecl
+            'Object greeting = { Class type -> type.name }'            | "String greeting = 'hello'"
             'protected Closure greeting = { Class type -> type.name }' | "private String greeting = 'hello'"
-            'Closure greeting = { Class type -> type.name }'         | "String getGreeting() { 'hello' }"
+            'Object greeting = { Class type -> type.name }'            | "String getGreeting() { 'hello' }"
     }
 
     void "an incompatible Groovy extension method does not suppress a bean builder migration error (#callText)"() {
