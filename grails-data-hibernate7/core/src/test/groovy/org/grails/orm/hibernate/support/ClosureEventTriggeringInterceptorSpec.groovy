@@ -386,14 +386,14 @@ class ClosureEventTriggeringInterceptorSpec extends HibernateGormDatastoreSpec {
         Long bookId = book.id
         session.clear()
 
-        when: "loading the child read-only and the parent writable, mutating the child, switching it to read-write, and flushing"
+        when: "loading the child read-only and the parent writable, switching the child to read-write, mutating it, and flushing"
         def nativeSession = sessionFactory.currentSession
         def readOnlyBook = InterceptorBook.read(bookId)
         def loadedShelf = InterceptorShelf.get(shelfId)
         assert nativeSession.isReadOnly(readOnlyBook)
         assert loadedShelf.books.contains(readOnlyBook)
-        readOnlyBook.title = "Endymion"
         nativeSession.setReadOnly(readOnlyBook, false)
+        readOnlyBook.title = "Endymion"
         nativeSession.flush()
         session.clear()
 

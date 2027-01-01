@@ -995,8 +995,8 @@ public class HibernateQuery extends Query {
             for (Embedded<?> association : persistentEntity.getEmbedded()) {
                 if (DirtyCheckable.class.isAssignableFrom(association.getType())) {
                     Object embedded = association.getReader().read(instance);
-                    if (embedded instanceof DirtyCheckable embeddedCheck
-                            && embeddedCheck.listDirtyPropertyNames().isEmpty()) {
+                    if (embedded instanceof DirtyCheckable embeddedCheck &&
+                            embeddedCheck.listDirtyPropertyNames().isEmpty()) {
                         embeddedCheck.trackChanges();
                     }
                 }

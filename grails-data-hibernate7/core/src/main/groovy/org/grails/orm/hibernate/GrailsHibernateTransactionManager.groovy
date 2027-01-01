@@ -22,12 +22,12 @@ import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
 import javax.sql.DataSource
 import org.hibernate.FlushMode
+import org.hibernate.Session
 import org.hibernate.SessionFactory
 
 import org.grails.orm.hibernate.support.hibernate7.HibernateTransactionManager
 import org.grails.orm.hibernate.support.hibernate7.SessionHolder
 import org.springframework.transaction.TransactionDefinition
-import org.springframework.transaction.support.TransactionSynchronizationManager
 
 /**
  * Extends the standard class to always set the flush mode to manual when in a read-only transaction.
@@ -49,28 +49,18 @@ class GrailsHibernateTransactionManager extends HibernateTransactionManager {
     }
 
     @Override
-    protected void doBegin(Object transaction, TransactionDefinition definition) {
-        super.doBegin transaction, definition
-
+    protected void prepareSessionForTransaction(Session session, SessionHolder sessionHolder, TransactionDefinition definition) {
         if (definition.isReadOnly()) {
-            // transaction is HibernateTransactionManager.HibernateTransactionObject private class instance
             // always set to manual; the base class doesn't because the OSIV has already registered a session
-
-            SessionHolder holder = (SessionHolder) TransactionSynchronizationManager.getResource(sessionFactory)
-            if (holder != null) {
-                FlushMode currentFlushMode = holder.session.getHibernateFlushMode()
-                if (currentFlushMode != FlushMode.MANUAL) {
-                    if (holder.previousFlushMode == null) {
-                        holder.previousFlushMode = currentFlushMode
-                    }
-                    holder.session.setHibernateFlushMode(FlushMode.MANUAL)
+            FlushMode currentFlushMode = session.getHibernateFlushMode()
+            if (currentFlushMode != FlushMode.MANUAL) {
+                if (sessionHolder.previousFlushMode == null) {
+                    sessionHolder.previousFlushMode = currentFlushMode
                 }
+                session.setHibernateFlushMode(FlushMode.MANUAL)
             }
         } else if (defaultFlushMode != FlushMode.AUTO) {
-            SessionHolder holder = (SessionHolder) TransactionSynchronizationManager.getResource(sessionFactory)
-            if (holder != null) {
-                holder.session.setHibernateFlushMode(defaultFlushMode)
-            }
+            session.setHibernateFlushMode(defaultFlushMode)
         }
     }
 }

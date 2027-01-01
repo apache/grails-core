@@ -64,6 +64,7 @@ import org.grails.datastore.gorm.GormInstanceApi
 import org.grails.datastore.gorm.GormValidateable
 import org.grails.datastore.gorm.internal.RefreshLockArguments
 import org.grails.datastore.mapping.core.Datastore
+import org.grails.datastore.mapping.dirty.checking.DirtyCheckable
 import org.grails.datastore.mapping.engine.event.ValidationEvent
 import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.PersistentProperty
@@ -156,9 +157,10 @@ class HibernateGormInstanceApi<D> extends GormInstanceApi<D> {
                     }
                     return null
                 }
-                setObjectToReadWrite(target)
             }
         }
+
+        setObjectToReadWrite(target)
 
         autoRetrieveAssociations datastore, domainClass, target
 
@@ -373,6 +375,7 @@ class HibernateGormInstanceApi<D> extends GormInstanceApi<D> {
                 // a second PersistentCollection for the same role+key ("two representations").
                 // Just use the entity as-is; dirty-checking + cascade will handle children.
                 merged = target
+                markUntrackedManagedEntityDirty(target)
             } else {
                 reconcileCollections(session, target)
                 merged = (D) session.merge(target)
@@ -631,6 +634,21 @@ class HibernateGormInstanceApi<D> extends GormInstanceApi<D> {
 
     void setObjectToReadWrite(Object target) {
         GrailsHibernateUtil.setObjectToReadWrite(target, sessionFactory)
+    }
+
+    private void markUntrackedManagedEntityDirty(Object target) {
+        if (!Hibernate.isInitialized(target)) {
+            return
+        }
+        Object unwrapped = Hibernate.unproxy(target)
+        if (unwrapped instanceof DirtyCheckable) {
+            PersistentEntity entity = datastore.mappingContext.getPersistentEntity(unwrapped.getClass().name) ?: persistentEntity
+            if (entity.reflector.getDirtyCheckingState(unwrapped) == null) {
+                DirtyCheckable dirtyCheckable = (DirtyCheckable) unwrapped
+                dirtyCheckable.trackChanges()
+                dirtyCheckable.markDirty()
+            }
+        }
     }
 
     void setObjectToReadOnly(Object target) {

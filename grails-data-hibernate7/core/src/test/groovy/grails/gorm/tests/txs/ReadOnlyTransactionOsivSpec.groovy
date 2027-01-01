@@ -18,12 +18,18 @@
  */
 package grails.gorm.tests.txs
 
+import javax.sql.DataSource
 import org.hibernate.FlushMode
+import org.hibernate.HibernateException
 import org.hibernate.Session
 import org.hibernate.SessionFactory
-import org.hibernate.engine.spi.SessionFactoryImplementor
+import org.hibernate.cfg.AvailableSettings
+import org.hibernate.stat.Statistics
+import org.springframework.transaction.CannotCreateTransactionException
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.annotation.Propagation
-import org.springframework.transaction.support.TransactionSynchronizationManager
+import org.springframework.transaction.support.DefaultTransactionDefinition
+import org.springframework.transaction.support.TransactionTemplate
 import spock.lang.AutoCleanup
 import spock.lang.Shared
 import spock.lang.Specification
@@ -34,6 +40,7 @@ import grails.gorm.hibernate.HibernateEntity
 import grails.gorm.transactions.ReadOnly
 import grails.gorm.transactions.Transactional
 import org.grails.datastore.mapping.core.DatastoreUtils
+import org.grails.orm.hibernate.GrailsHibernateTransactionManager
 import org.grails.orm.hibernate.HibernateDatastore
 import org.grails.orm.hibernate.support.hibernate7.SessionHolder
 
@@ -65,19 +72,10 @@ class ReadOnlyTransactionOsivSpec extends Specification {
     }
 
     private <T> T withOsivSession(boolean defaultReadOnly = false, FlushMode flushMode = FlushMode.COMMIT, Closure<T> action) {
-        SessionFactory sf = datastore.sessionFactory
-        Session osivSession = sf.openSession()
-        osivSession.setHibernateFlushMode(flushMode)
-        osivSession.setDefaultReadOnly(defaultReadOnly)
-        SessionHolder holder = new SessionHolder(osivSession)
-        TransactionSynchronizationManager.bindResource(sf, holder)
-        try {
-            return action.call(osivSession)
-        } finally {
-            TransactionSynchronizationManager.unbindResourceIfPossible(sf)
-            if (osivSession.isOpen()) {
-                osivSession.close()
-            }
+        datastore.withNewSession { Session osivSession ->
+            osivSession.setHibernateFlushMode(flushMode)
+            osivSession.setDefaultReadOnly(defaultReadOnly)
+            action.call(osivSession)
         }
     }
 
@@ -223,73 +221,181 @@ class ReadOnlyTransactionOsivSpec extends Specification {
         OsivReadOnlyItem.withNewTransaction { OsivReadOnlyItem.get(itemId).name } == 'written-from-readonly-osiv'
     }
 
-    void "Domain.read(id) and readOnly queries skip dirty tracking, and explicit setReadOnly(false) plus save or flush still persists"() {
+    void "Domain.read(id), readOnly queries, and OSIV @ReadOnly entities handle promotion and save with or without validation"() {
         given:
         Long id1 = OsivReadOnlyItem.withNewTransaction { OsivReadOnlyItem.findByName('item-1').id }
         Long id2 = OsivReadOnlyItem.withNewTransaction { OsivReadOnlyItem.findByName('item-2').id }
         Long id3 = OsivReadOnlyItem.withNewTransaction { OsivReadOnlyItem.findByName('item-3').id }
+        Long id4 = OsivReadOnlyItem.withNewTransaction { OsivReadOnlyItem.findByName('item-4').id }
+        Long id5 = OsivReadOnlyItem.withNewTransaction { OsivReadOnlyItem.findByName('item-5').id }
+        Statistics stats = datastore.sessionFactory.statistics
+        stats.statisticsEnabled = true
+        stats.clear()
 
-        when: "loading via Domain.read(id), mutating, then calling session.setReadOnly(entity, false) and save(flush: true)"
-        Map readCheck = OsivReadOnlyItem.withNewTransaction {
+        when: "1) Domain.read(id) -> setReadOnly(false) -> flush() without mutation emits zero UPDATEs and keeps version unchanged"
+        Map unchangedCheck = OsivReadOnlyItem.withNewTransaction {
             Session s = datastore.sessionFactory.currentSession
             OsivReadOnlyItem item = OsivReadOnlyItem.read(id1)
             boolean readOnly = s.isReadOnly(item)
-            boolean dirtyBefore = item.isDirty()
-            item.name = 'read-then-saved'
-            item.detail.summary = 'summary-saved'
-            List<String> trackedAfterMutate = item.listDirtyPropertyNames()
+            long initialVersion = item.version
+            stats.clear()
             s.setReadOnly(item, false)
-            item.save(flush: true, failOnError: true)
-            [readOnly: readOnly, dirtyBefore: dirtyBefore, trackedAfterMutate: trackedAfterMutate]
+            s.flush()
+            [
+                    readOnly: readOnly,
+                    initialVersion: initialVersion,
+                    versionAfterFlush: item.version,
+                    updateCount: stats.entityUpdateCount
+            ]
         }
 
-        and: "loading via query with readOnly: true, mutating, calling setReadOnly(false) and flushing directly"
+        and: "2) Domain.read(id) -> setReadOnly(false) -> mutate -> flush() persists the change"
+        Map promoteThenMutateCheck = OsivReadOnlyItem.withNewTransaction {
+            Session s = datastore.sessionFactory.currentSession
+            OsivReadOnlyItem item = OsivReadOnlyItem.read(id2)
+            boolean readOnly = s.isReadOnly(item)
+            boolean dirtyBefore = item.isDirty()
+            stats.clear()
+            s.setReadOnly(item, false)
+            item.name = 'promoted-then-mutated'
+            item.detail.summary = 'promoted-summary'
+            s.flush()
+            [
+                    readOnly: readOnly,
+                    dirtyBefore: dirtyBefore,
+                    updateCount: stats.entityUpdateCount
+            ]
+        }
+
+        and: "3) query with readOnly: true -> setReadOnly(false) -> mutate -> flush() persists the change"
         Map queryCheck = OsivReadOnlyItem.withNewTransaction {
             Session s = datastore.sessionFactory.currentSession
             OsivReadOnlyItem item = OsivReadOnlyItem.executeQuery(
-                    'from OsivReadOnlyItem i where i.id = :id', [id: id2], [readOnly: true]
+                    'from OsivReadOnlyItem i where i.id = :id', [id: id3], [readOnly: true]
             )[0] as OsivReadOnlyItem
             boolean readOnly = s.isReadOnly(item)
-            item.name = 'query-readonly-then-flushed'
-            List<String> trackedAfterMutate = item.listDirtyPropertyNames()
+            stats.clear()
             s.setReadOnly(item, false)
+            item.name = 'query-readonly-then-flushed'
             s.flush()
-            [readOnly: readOnly, trackedAfterMutate: trackedAfterMutate]
+            [readOnly: readOnly, updateCount: stats.entityUpdateCount]
         }
 
-        and: "loading via @ReadOnly in OSIV session and saving in a subsequent @Transactional in the SAME OSIV session"
-        withOsivSession {
-            OsivReadOnlyItem item = service.readItemById(id3)
-            service.mutateAndSaveExistingInstance(item, 'osiv-readonly-then-saved')
+        and: "4) OSIV @ReadOnly -> mutate in subsequent writable @Transactional -> save(flush: true) persists"
+        long saveValidateTrueUpdates = withOsivSession {
+            OsivReadOnlyItem item = service.readItemById(id4)
+            stats.clear()
+            service.mutateAndSaveExistingInstance(item, 'osiv-readonly-then-saved', 'summary-saved-validated')
+            stats.entityUpdateCount
         }
 
-        then: "dirty tracking activation was skipped on read-only loads"
-        readCheck.readOnly == true
-        readCheck.dirtyBefore == false
-        readCheck.trackedAfterMutate == []
+        and: "5) OSIV @ReadOnly -> mutate in subsequent writable @Transactional -> save(validate: false, flush: true) persists"
+        long saveValidateFalseUpdates = withOsivSession {
+            OsivReadOnlyItem item = service.readItemById(id5)
+            stats.clear()
+            service.mutateAndSaveWithoutValidation(item, 'osiv-readonly-saved-no-validate', 'summary-saved-no-validate')
+            stats.entityUpdateCount
+        }
+
+        then: "unchanged read-only promotion triggers zero UPDATEs and keeps version unchanged"
+        unchangedCheck.readOnly == true
+        unchangedCheck.updateCount == 0L
+        unchangedCheck.versionAfterFlush == unchangedCheck.initialVersion
+
+        and: "promoted-then-mutated and readOnly-query-then-promoted each execute one UPDATE"
+        promoteThenMutateCheck.readOnly == true
+        promoteThenMutateCheck.dirtyBefore == false
+        promoteThenMutateCheck.updateCount == 1L
         queryCheck.readOnly == true
-        queryCheck.trackedAfterMutate == []
+        queryCheck.updateCount == 1L
 
-        and: "all three explicit writes persisted to the database"
+        and: "both save(flush: true) and save(validate: false, flush: true) under OSIV execute one UPDATE"
+        saveValidateTrueUpdates == 1L
+        saveValidateFalseUpdates == 1L
+
+        and: "fresh-session reload confirms all persisted values and unchanged version for item-1"
         OsivReadOnlyItem.withNewTransaction {
             OsivReadOnlyItem r1 = OsivReadOnlyItem.get(id1)
             OsivReadOnlyItem r2 = OsivReadOnlyItem.get(id2)
             OsivReadOnlyItem r3 = OsivReadOnlyItem.get(id3)
-            r1.name == 'read-then-saved' &&
-                    r1.detail.summary == 'summary-saved' &&
-                    r2.name == 'query-readonly-then-flushed' &&
-                    r3.name == 'osiv-readonly-then-saved'
+            OsivReadOnlyItem r4 = OsivReadOnlyItem.get(id4)
+            OsivReadOnlyItem r5 = OsivReadOnlyItem.get(id5)
+            r1.name == 'item-1' &&
+                    r1.version == unchangedCheck.initialVersion &&
+                    r2.name == 'promoted-then-mutated' &&
+                    r2.detail.summary == 'promoted-summary' &&
+                    r3.name == 'query-readonly-then-flushed' &&
+                    r4.name == 'osiv-readonly-then-saved' &&
+                    r4.detail.summary == 'summary-saved-validated' &&
+                    r5.name == 'osiv-readonly-saved-no-validate' &&
+                    r5.detail.summary == 'summary-saved-no-validate'
         }
+
+        cleanup:
+        stats.statisticsEnabled = false
+    }
+
+    void "failure during prepareSessionForTransaction in doBegin restores defaultReadOnly, flushMode, and transaction state on OSIV session"() {
+        given:
+        Long itemId = OsivReadOnlyItem.withNewTransaction { OsivReadOnlyItem.findByName('item-1').id }
+        DefaultTransactionDefinition readOnlyDef = new DefaultTransactionDefinition()
+        readOnlyDef.setReadOnly(true)
+
+        GrailsHibernateTransactionManager failingTxManager = new FailingPrepareSessionTransactionManager(
+                datastore.sessionFactory,
+                datastore.dataSource,
+                applySuperFirst
+        )
+
+        when: "starting a read-only transaction under OSIV fails inside prepareSessionForTransaction"
+        Map observed = withOsivSession(false, FlushMode.COMMIT) { Session osivSession ->
+            Throwable caught = null
+            try {
+                new TransactionTemplate(failingTxManager, readOnlyDef).execute {
+                    OsivReadOnlyItem.get(itemId)
+                }
+            } catch (Throwable expected) {
+                caught = expected
+            }
+
+            boolean restoredDefaultReadOnly = osivSession.isDefaultReadOnly()
+            FlushMode restoredFlushMode = osivSession.getHibernateFlushMode()
+            boolean txStillActive = osivSession.getTransaction().isActive()
+
+            // A subsequent writable transaction on the same OSIV session must succeed cleanly
+            service.updateItemName(itemId, "recovered-after-begin-failure-${applySuperFirst}")
+            [
+                    caught: caught,
+                    restoredDefaultReadOnly: restoredDefaultReadOnly,
+                    restoredFlushMode: restoredFlushMode,
+                    txStillActive: txStillActive
+            ]
+        }
+
+        then:
+        observed.caught instanceof CannotCreateTransactionException
+        observed.caught.cause instanceof HibernateException
+        observed.caught.cause.message == 'simulated prepareSessionForTransaction failure'
+        observed.restoredDefaultReadOnly == false
+        observed.restoredFlushMode == FlushMode.COMMIT
+        observed.txStillActive == false
+        OsivReadOnlyItem.withNewTransaction { OsivReadOnlyItem.get(itemId).name } == "recovered-after-begin-failure-${applySuperFirst}"
+
+        where:
+        applySuperFirst << [false, true]
     }
 
     void "hibernate.query.in_clause_parameter_padding defaults to true on SessionFactory and can be overridden to false"() {
         given:
-        SessionFactoryImplementor defaultSfi = datastore.sessionFactory.unwrap(SessionFactoryImplementor)
+        Object defaultProperty = datastore.sessionFactory.properties[AvailableSettings.IN_CLAUSE_PARAMETER_PADDING]
         List<Long> allIds = OsivReadOnlyItem.withNewTransaction {
             OsivReadOnlyItem.list(sort: 'id')*.id
         }
+        Statistics defaultStats = datastore.sessionFactory.statistics
+        defaultStats.statisticsEnabled = true
+        defaultStats.clear()
 
-        when: "querying with varying IN-clause sizes (1, 2, 3, 5, 7)"
+        when: "querying with varying IN-clause sizes (1, 2, 3, 5, 7) and checking query plan cache reuse across sizes 3 and 4"
         List<Integer> counts = OsivReadOnlyItem.withNewTransaction {
             [1, 2, 3, 5, 7].collect { int n ->
                 List<Long> subset = allIds.take(n)
@@ -302,6 +408,12 @@ class ReadOnlyTransactionOsivSpec extends Specification {
                 criteriaCount
             }
         }
+        defaultStats.clear()
+        OsivReadOnlyItem.withNewTransaction {
+            assert OsivReadOnlyItem.executeQuery('from OsivReadOnlyItem where id in (:ids)', [ids: allIds.take(3)]).size() == 3
+            assert OsivReadOnlyItem.executeQuery('from OsivReadOnlyItem where id in (:ids)', [ids: allIds.take(4)]).size() == 4
+        }
+        long paddedPlanHits = defaultStats.queryPlanCacheHitCount
 
         and: "creating a datastore that explicitly disables in_clause_parameter_padding"
         HibernateDatastore disabledDatastore = new HibernateDatastore(
@@ -312,17 +424,16 @@ class ReadOnlyTransactionOsivSpec extends Specification {
                 ]),
                 OsivReadOnlyItem
         )
-        boolean disabledFlag = disabledDatastore.sessionFactory
-                .unwrap(SessionFactoryImplementor)
-                .sessionFactoryOptions
-                .inClauseParameterPaddingEnabled()
+        Object disabledProperty = disabledDatastore.sessionFactory.properties[AvailableSettings.IN_CLAUSE_PARAMETER_PADDING]
 
         then:
-        defaultSfi.sessionFactoryOptions.inClauseParameterPaddingEnabled() == true
+        defaultProperty.toString() == 'true'
+        paddedPlanHits >= 1L
         counts == [1, 2, 3, 5, 7]
-        disabledFlag == false
+        disabledProperty.toString() == 'false'
 
         cleanup:
+        defaultStats.statisticsEnabled = false
         disabledDatastore?.close()
     }
 }
@@ -412,9 +523,21 @@ class OsivReadOnlyItemService {
     }
 
     @Transactional
-    void mutateAndSaveExistingInstance(OsivReadOnlyItem item, String newName) {
+    void mutateAndSaveExistingInstance(OsivReadOnlyItem item, String newName, String newSummary = null) {
         item.name = newName
+        if (newSummary != null) {
+            item.detail.summary = newSummary
+        }
         item.save(flush: true, failOnError: true)
+    }
+
+    @Transactional
+    void mutateAndSaveWithoutValidation(OsivReadOnlyItem item, String newName, String newSummary = null) {
+        item.name = newName
+        if (newSummary != null) {
+            item.detail.summary = newSummary
+        }
+        item.save(validate: false, flush: true)
     }
 
     @Transactional
@@ -470,5 +593,27 @@ class OsivReadOnlyDetail {
 
     static constraints = {
         summary nullable: true
+    }
+}
+
+class FailingPrepareSessionTransactionManager extends GrailsHibernateTransactionManager {
+
+    private final boolean applySuperFirst
+
+    FailingPrepareSessionTransactionManager(
+            SessionFactory sessionFactory,
+            DataSource dataSource,
+            boolean applySuperFirst
+    ) {
+        super(sessionFactory, dataSource)
+        this.applySuperFirst = applySuperFirst
+    }
+
+    @Override
+    protected void prepareSessionForTransaction(Session session, SessionHolder sessionHolder, TransactionDefinition definition) {
+        if (applySuperFirst) {
+            super.prepareSessionForTransaction(session, sessionHolder, definition)
+        }
+        throw new HibernateException('simulated prepareSessionForTransaction failure')
     }
 }

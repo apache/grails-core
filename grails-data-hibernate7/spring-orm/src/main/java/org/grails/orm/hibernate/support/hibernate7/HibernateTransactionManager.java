@@ -550,6 +550,8 @@ public class HibernateTransactionManager extends AbstractPlatformTransactionMana
                 }
             }
 
+            prepareSessionForTransaction(session, txObject.getSessionHolder(), definition);
+
             Transaction hibTx;
 
             // Register transaction timeout.
@@ -608,17 +610,47 @@ public class HibernateTransactionManager extends AbstractPlatformTransactionMana
             }
             else if (session != null && txObject.hasSessionHolder()) {
                 SessionHolder holder = txObject.getSessionHolder();
-                if (holder.getPreviousFlushMode() != null) {
-                    session.setHibernateFlushMode(holder.getPreviousFlushMode());
-                    holder.setPreviousFlushMode(null);
+                try {
+                    if (session.getTransaction().getStatus() == TransactionStatus.ACTIVE) {
+                        session.getTransaction().rollback();
+                    }
                 }
-                if (holder.getPreviousDefaultReadOnly() != null) {
-                    session.setDefaultReadOnly(holder.getPreviousDefaultReadOnly());
-                    holder.setPreviousDefaultReadOnly(null);
+                catch (Throwable ex2) {
+                    logger.debug("Could not rollback Session after failed transaction begin", ex2);
+                }
+                finally {
+                    if (getDataSource() != null && txObject.hasConnectionHolder() &&
+                            TransactionSynchronizationManager.getResource(getDataSource()) == txObject.getConnectionHolder()) {
+                        TransactionSynchronizationManager.unbindResource(getDataSource());
+                    }
+                    holder.setTransaction(null);
+                    if (holder.getPreviousFlushMode() != null) {
+                        session.setHibernateFlushMode(holder.getPreviousFlushMode());
+                        holder.setPreviousFlushMode(null);
+                    }
+                    if (holder.getPreviousDefaultReadOnly() != null) {
+                        session.setDefaultReadOnly(holder.getPreviousDefaultReadOnly());
+                        holder.setPreviousDefaultReadOnly(null);
+                    }
+                    resetConnectionAfterTransaction(txObject, session);
                 }
             }
             throw new CannotCreateTransactionException("Could not open Hibernate Session for transaction", ex);
         }
+    }
+
+    /**
+     * Prepare the Hibernate {@link Session} for the transaction being started,
+     * after default flush mode and read-only settings have been applied and
+     * before the underlying Hibernate transaction is begun.
+     * <p>Invoked inside {@link #doBegin}'s {@code try} block so that any exception
+     * thrown here triggers full session and resource restoration.
+     * @param session the Hibernate Session for the transaction
+     * @param sessionHolder the corresponding SessionHolder
+     * @param definition the TransactionDefinition instance
+     */
+    protected void prepareSessionForTransaction(
+            Session session, SessionHolder sessionHolder, TransactionDefinition definition) {
     }
 
     @Override
@@ -741,27 +773,7 @@ public class HibernateTransactionManager extends AbstractPlatformTransactionMana
         }
 
         SessionImplementor session = txObject.getSessionHolder().getSession().unwrap(SessionImplementor.class);
-        if (txObject.needsConnectionReset() &&
-                session.getJdbcCoordinator().getLogicalConnection().isPhysicallyConnected()) {
-            // We're running with connection release mode ON_CLOSE: We're able to reset
-            // the isolation level and/or read-only flag of the JDBC Connection here.
-            // Else, we need to rely on the connection pool to perform proper cleanup.
-            try {
-                Connection con = session.getJdbcCoordinator().getLogicalConnection().getPhysicalConnection();
-                Integer previousHoldability = txObject.getPreviousHoldability();
-                if (previousHoldability != null) {
-                    con.setHoldability(previousHoldability);
-                }
-                DataSourceUtils.resetConnectionAfterTransaction(
-                        con, txObject.getPreviousIsolationLevel(), txObject.isReadOnly());
-            }
-            catch (HibernateException ex) {
-                logger.debug("Could not access JDBC Connection of Hibernate Session", ex);
-            }
-            catch (Throwable ex) {
-                logger.debug("Could not reset JDBC Connection after transaction", ex);
-            }
-        }
+        resetConnectionAfterTransaction(txObject, session);
 
         if (txObject.isNewSession()) {
             if (logger.isDebugEnabled()) {
@@ -784,6 +796,30 @@ public class HibernateTransactionManager extends AbstractPlatformTransactionMana
             }
         }
         txObject.getSessionHolder().clear();
+    }
+
+    private void resetConnectionAfterTransaction(HibernateTransactionObject txObject, SessionImplementor session) {
+        if (txObject.needsConnectionReset() &&
+                session.getJdbcCoordinator().getLogicalConnection().isPhysicallyConnected()) {
+            // We're running with connection release mode ON_CLOSE: We're able to reset
+            // the isolation level and/or read-only flag of the JDBC Connection here.
+            // Else, we need to rely on the connection pool to perform proper cleanup.
+            try {
+                Connection con = session.getJdbcCoordinator().getLogicalConnection().getPhysicalConnection();
+                Integer previousHoldability = txObject.getPreviousHoldability();
+                if (previousHoldability != null) {
+                    con.setHoldability(previousHoldability);
+                }
+                DataSourceUtils.resetConnectionAfterTransaction(
+                        con, txObject.getPreviousIsolationLevel(), txObject.isReadOnly());
+            }
+            catch (HibernateException ex) {
+                logger.debug("Could not access JDBC Connection of Hibernate Session", ex);
+            }
+            catch (Throwable ex) {
+                logger.debug("Could not reset JDBC Connection after transaction", ex);
+            }
+        }
     }
 
     /**

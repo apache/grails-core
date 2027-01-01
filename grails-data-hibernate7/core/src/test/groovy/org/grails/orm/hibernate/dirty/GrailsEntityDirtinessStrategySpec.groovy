@@ -144,21 +144,81 @@ class GrailsEntityDirtinessStrategySpec extends HibernateGormDatastoreSpec {
         !book.hasChanged()
     }
 
-    def "resetDirty skips activating dirty tracking for Status.READ_ONLY entities"() {
+    def "flushing a session does not activate dirty tracking on Status.READ_ONLY entities"() {
         given:
-        def strategy = new GrailsEntityDirtinessStrategy()
         def nativeSession = sessionFactory.getCurrentSession()
         def saved = new DSBook(title: "RO1").save(flush: true)
         nativeSession.clear()
 
         when:
         DSBook readOnlyBook = DSBook.read(saved.id)
-        strategy.resetDirty(readOnlyBook, null, nativeSession)
+        nativeSession.flush()
+        boolean hasChangedAfterFlush = readOnlyBook.hasChanged()
         readOnlyBook.title = "RO2"
 
         then:
         nativeSession.isReadOnly(readOnlyBook)
+        hasChangedAfterFlush
         readOnlyBook.listDirtyPropertyNames().isEmpty()
+    }
+
+    def "promoting an unchanged read-only entity to read-write and flushing does not execute a spurious UPDATE"() {
+        given:
+        def nativeSession = sessionFactory.getCurrentSession()
+        def saved = new DSBook(title: "Unchanged").save(flush: true)
+        Long bookId = saved.id
+        nativeSession.clear()
+        def stats = sessionFactory.statistics
+        stats.statisticsEnabled = true
+        stats.clear()
+
+        when:
+        DSBook readOnlyBook = DSBook.read(bookId)
+        long initialVersion = readOnlyBook.version
+        nativeSession.setReadOnly(readOnlyBook, false)
+        nativeSession.flush()
+        long updates = stats.entityUpdateCount
+        long versionAfterFlush = readOnlyBook.version
+        nativeSession.clear()
+        DSBook reloaded = DSBook.get(bookId)
+
+        then:
+        updates == 0L
+        versionAfterFlush == initialVersion
+        reloaded.version == initialVersion
+        reloaded.title == "Unchanged"
+
+        cleanup:
+        stats.statisticsEnabled = false
+    }
+
+    def "promoting a read-only entity to read-write before mutating persists the update on flush"() {
+        given:
+        def nativeSession = sessionFactory.getCurrentSession()
+        def saved = new DSBook(title: "Before").save(flush: true)
+        Long bookId = saved.id
+        nativeSession.clear()
+        def stats = sessionFactory.statistics
+        stats.statisticsEnabled = true
+        stats.clear()
+
+        when:
+        DSBook readOnlyBook = DSBook.read(bookId)
+        long initialVersion = readOnlyBook.version
+        nativeSession.setReadOnly(readOnlyBook, false)
+        readOnlyBook.title = "After"
+        nativeSession.flush()
+        long updates = stats.entityUpdateCount
+        nativeSession.clear()
+        DSBook reloaded = DSBook.get(bookId)
+
+        then:
+        updates == 1L
+        reloaded.title == "After"
+        reloaded.version == initialVersion + 1L
+
+        cleanup:
+        stats.statisticsEnabled = false
     }
 }
 
