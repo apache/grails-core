@@ -28,7 +28,8 @@ import org.grails.orm.hibernate.cfg.Settings;
 import org.grails.orm.hibernate.connections.HibernateConnectionSourceSettings;
 
 /**
- * A datastore for a specific connection in a multiple data source setup.
+ * A datastore for a specific connection in a multiple data source setup. Its auto timestamp event listener is created
+ * by the factory of its parent.
  */
 public class ChildHibernateDatastore extends HibernateDatastore {
 
@@ -40,7 +41,7 @@ public class ChildHibernateDatastore extends HibernateDatastore {
             HibernateMappingContext mappingContext,
             ConfigurableApplicationEventPublisher eventPublisher) {
         super(connectionSources, mappingContext, eventPublisher,
-            connectionSources.getDefaultConnectionSource().getSource());
+            connectionSources.getDefaultConnectionSource().getSource(), parent.autoTimestampEventListenerFactory);
         this.parent = parent;
     }
 
