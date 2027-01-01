@@ -237,26 +237,26 @@ The web and domain class test traits register their beans the same way (see <<un
 
 The traits still replace the URL mappings holder and link generator of the URL mappings plugin, where a test includes the `controllers` or `urlMappings` plugin, the framework's GSP beans, and the domain class plugin's `grailsDomainClassMappingContext` and constraints evaluator with their own, as a trait needs its own there. They now remove the plugin's or the framework's bean before they register their own, rather than registering theirs over it, so these tests also start with `spring.main.allow-bean-definition-overriding` set to `false`. Any other bean of the framework or of an included plugin under one of these names is kept: the URL converter and composite view resolver of the controllers and URL mappings plugins, which are the traits' own classes, configured the same way, are no longer replaced.
 
-A controller a test mocks is now registered once for the test, where the traits registered it again in each feature; it is still created anew for each request. Services, interceptors, domain classes and the URL mappings holder of a `UrlMappingsUnitTest` are covered in the next section.
+Only the beans the traits supply give way to a bean the test registers. An artefact a test mocks is the mock, as in Grails 9: a controller, service, interceptor or domain class a test mocks takes the place of a bean the test registered under its name, and a tag library a test mocks, or a data service, keeps such a bean. How the traits register a controller, service, interceptor or domain class mocked more than once, and the URL mappings holder of a `UrlMappingsUnitTest`, is covered in the next section.
 
 ===== Required Actions
 
-A test that relied on a trait replacing a bean the test registered under one of these names gets its own bean now. To get the trait's bean, remove the test's bean, or register it under another name.
+A test that relied on a trait replacing a bean the test registered under the name of one of the beans the traits supply gets its own bean now. To get the trait's bean, remove the test's bean, or register it under another name.
 
-==== 9. Unit Tests of URL Mappings, Interceptors, Services and Domain Classes No Longer Need Bean Definition Overriding
+==== 9. Unit Tests of Controllers, URL Mappings, Interceptors, Services and Domain Classes No Longer Need Bean Definition Overriding
 
-A `UrlMappingsUnitTest` now removes the URL mappings holder before it registers its own for each feature, where it
-registered its own over it. A service or interceptor a test mocks again, as `ServiceUnitTest` and `InterceptorUnitTest`
-mock the class they test in each feature, is now created from the definition registered when it was first mocked, where
-the traits registered the definition again, and a domain class mocked again, as a test that calls `mockDomain` in
-`setup()` does, has its beans registered in place of the earlier ones rather than over them.
+A controller a test mocks is now registered once for the test, where the traits registered it again in each feature. A
+`UrlMappingsUnitTest` now removes the URL mappings holder before it registers its own for each feature, where it
+registered its own over it. A service or interceptor a test mocks again, as `ServiceUnitTest` and
+`InterceptorUnitTest` mock the class they test in each feature, is now created from the definition registered when it
+was first mocked, where the traits registered the definition again, and a domain class mocked again, as a test that
+calls `mockDomain` in `setup()` does, has its beans registered in place of the earlier ones rather than over them.
 
-Each feature still gets a new URL mappings holder, service, interceptor and domain class validator, a URL mappings
-holder the test registers is still replaced with one of the URL mappings it tests, and a bean the test registers under
-the name of a service or interceptor it mocks is still replaced with the mock. So these tests now start with
-`spring.main.allow-bean-definition-overriding` set to `false`, as other unit tests whose own beans define no name twice
-do (see <<unitTestingCommonFunctionality,Beans the testing traits register>>), where they failed with a
-`BeanDefinitionOverrideException` on Grails 9.
+Each request still gets a new controller, each feature still gets a new URL mappings holder, service, interceptor and
+domain class validator, and a URL mappings holder the test registers is still replaced with one of the URL mappings it
+tests. So these tests now start with `spring.main.allow-bean-definition-overriding` set to `false`, as other unit tests
+whose own beans define no name twice do (see <<unitTestingCommonFunctionality,Beans the testing traits register>>),
+where they failed with a `BeanDefinitionOverrideException` on Grails 9.
 
 ===== Required Actions
 

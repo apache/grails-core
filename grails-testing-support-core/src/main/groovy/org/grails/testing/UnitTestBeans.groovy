@@ -117,9 +117,10 @@ final class UnitTestBeans {
      * Registers the bean of a class a unit test trait mocks, which a test may mock again, as each of its features does
      * when the trait mocks the class it tests. The first time, whatever is registered under the name is removed, as
      * {@link #remove} removes it, and the trait's definition registered in its place. When the class is mocked again
-     * under the name, the definition is kept and its singleton destroyed instead, so the test gets a new bean, as it
-     * would from a new definition, without the context having to allow a bean definition to be overridden. Either way
-     * the singletons are then created, as {@link GrailsUnitTest#defineBeans(Closure)} creates them.
+     * under the name, the definition is kept and its singleton, where the bean is one, destroyed instead, so the test
+     * gets a new bean, as it would from a new definition, without the context having to allow a bean definition to be
+     * overridden; a prototype, such as a controller, gives a new bean for each request from the same definition.
+     * Either way the singletons are then created, as {@link GrailsUnitTest#defineBeans(Closure)} creates them.
      *
      * @param test the test
      * @param name the name of the bean
