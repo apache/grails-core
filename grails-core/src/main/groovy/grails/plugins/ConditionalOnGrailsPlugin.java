@@ -60,7 +60,7 @@ import org.grails.plugins.OnGrailsPluginCondition;
  * before Spring Boot reads its auto-configurations, so the condition can be evaluated on an
  * auto-configuration, on a configuration class it imports and on their {@code @Bean} methods.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target({ElementType.TYPE, ElementType.METHOD})

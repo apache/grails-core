@@ -51,7 +51,7 @@ import org.springframework.util.ClassUtils;
  * <p>The bean a property is given is recorded as a dependency of the bean being created, so it is
  * destroyed after it.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 public final class AutowireByNameSupport {
 

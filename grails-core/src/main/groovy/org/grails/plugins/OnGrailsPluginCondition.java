@@ -44,7 +44,7 @@ import grails.util.Environment;
  * counts, so the condition does not match in a context whose parent is the Grails application, where
  * the beans of the plugins are not registered either.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 public class OnGrailsPluginCondition extends SpringBootCondition {
 

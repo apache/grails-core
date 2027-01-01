@@ -77,7 +77,7 @@ import org.grails.web.util.GrailsApplicationAttributes
  * definitions exist before the auto-configurations are read and a bean that backs off when one of
  * these names is taken - the core plugin's {@code grailsResourceLocator}, say - backs off.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @Slf4j
 @CompileStatic
