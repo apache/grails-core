@@ -801,6 +801,27 @@ grails:
 
 See the {gspTagsRef}flashMessages.html[flashMessages] tag reference for full details.
 
+===== 2.12 Data Services Use the Data Source of Their Domain Class
+
+A GORM data service that doesn't name a connection now uses the first data source in the `mapping` of its domain class. Previously it used the default data source.
+
+* *The domain class has one data source of its own*, such as `datasource 'lookup'`: the service works without `@Transactional(connection = 'lookup')`. Previously it failed with `No Session found for current thread`. You can keep the annotation.
+* *The domain class has several data sources and `DEFAULT` is not the first*, such as `datasources(['lookup', 'DEFAULT'])`: name the connection on the service. Without it, the methods that worked on the default data source now fail with `No Session found for current thread`.
+
+To keep using the default data source:
+
+[source,groovy]
+----
+@Service(ZipCode)
+@Transactional(connection = 'DEFAULT')
+abstract class ZipCodeService {
+
+    abstract ZipCode save(ZipCode zipCode)
+}
+----
+
+Nothing changes for a domain class without a data source in its `mapping`, or with `DEFAULT` as the first one.
+
 [[grails-7-1-1]]
 === Grails 7.1.1
 

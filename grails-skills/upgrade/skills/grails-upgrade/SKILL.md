@@ -1192,7 +1192,7 @@ Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document th
 
 # Grails 7.1.0
 
-The sections of this part come from the guide chapter "Upgrading from Grails 7.0 to Grails 7.1". The first five change what an application does by default, break compilation, or deprecate an API. The rest are additions that change nothing until the application uses them.
+The sections of this part come from the guide chapter "Upgrading from Grails 7.0 to Grails 7.1". The first seven change what an application does by default, break compilation, or deprecate an API. The rest are additions that change nothing until the application uses them.
 
 ## Invokedynamic is disabled by the Grails Gradle plugins
 
@@ -1286,6 +1286,24 @@ grails:
 - Search `application.yml` for `server.servlet.context-path`. If it is set, search the functional tests that extend `ContainerGebSpec` and their Geb pages for URLs.
 - Page URLs stay relative to the context root, such as `static url = 'greeting'`. Do not include the context path in them. With the context path `/myapp`, `to(GreetingPage)` resolves to `http://host:port/myapp/greeting`.
 - The guide gives no setting that restores the previous base URL.
+
+## Data services and the data source of the domain class
+
+A GORM data service that doesn't name a connection uses the first data source in the `mapping` of its domain class. Previously it used the default data source.
+
+- Search the domain classes for `datasource` and `datasources` in `static mapping`, and find the `@Service` classes for them that have no `@Transactional(connection = '...')`.
+- One data source, such as `datasource 'lookup'`: no change is required. The service now works without the annotation. Previously it failed with `No Session found for current thread`.
+- Several data sources where `DEFAULT` is not the first, such as `datasources(['lookup', 'DEFAULT'])`: name the connection on the service. Without it, the methods that worked on the default data source now fail with `No Session found for current thread`. To keep the default data source:
+
+```groovy
+@Service(ZipCode)
+@Transactional(connection = 'DEFAULT')
+abstract class ZipCodeService {
+    abstract ZipCode save(ZipCode zipCode)
+}
+```
+
+- Nothing changes for a domain class without a data source in its `mapping`, or with `DEFAULT` as the first one.
 
 ## Audit annotations
 
