@@ -38,6 +38,7 @@ import org.springframework.beans.factory.BeanFactory
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.annotation.AnnotatedBeanDefinition
 import org.springframework.beans.factory.config.BeanDefinition
+import org.springframework.beans.factory.config.BeanReference
 import org.springframework.beans.factory.config.ConfigurableBeanFactory
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.config.ConstructorArgumentValues
@@ -59,6 +60,7 @@ import org.springframework.context.annotation.AnnotationConfigRegistry
 import org.springframework.context.annotation.AnnotationConfigUtils
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.ConfigurationBeanNameGenerator
 import org.springframework.context.annotation.FullyQualifiedAnnotationBeanNameGenerator
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
@@ -75,6 +77,7 @@ import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.io.ResourceLoader
 import org.springframework.core.type.AnnotationMetadata
+import org.springframework.core.type.MethodMetadata
 import org.springframework.util.ClassUtils
 import org.springframework.util.ReflectionUtils
 import org.springframework.web.context.ConfigurableWebApplicationContext
@@ -328,32 +331,48 @@ class GrailsApplicationBuilder {
     }
 
     private static void installTemporaryBeanNameGenerator(BeanDefinitionRegistry registry, String testClassName) {
+        BeanNameGenerator singletonGenerator = null
         if (registry instanceof DefaultSingletonBeanRegistry &&
                 ((DefaultSingletonBeanRegistry) registry)
                         .containsSingleton(AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR)) {
             Object existing = ((DefaultSingletonBeanRegistry) registry)
                     .getSingleton(AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR)
-            if (existing instanceof BeanNameGenerator && !(existing instanceof TemporaryTestImportBeanNameGenerator)) {
+            if (existing instanceof TemporaryTestImportBeanNameGenerator) {
+                return
+            }
+            if (existing instanceof ConfigurationBeanNameGenerator) {
+                // ConfigurationClassPostProcessor refuses a separate local BeanNameGenerator when a
+                // ConfigurationBeanNameGenerator singleton is present, so wrap the singleton itself.
                 ((DefaultSingletonBeanRegistry) registry)
                         .destroySingleton(AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR)
                 ((DefaultSingletonBeanRegistry) registry).registerSingleton(
                         AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR,
-                        new TemporaryTestImportBeanNameGenerator(testClassName, (BeanNameGenerator) existing)
+                        new TemporaryTestImportConfigurationBeanNameGenerator(
+                                testClassName, (ConfigurationBeanNameGenerator) existing
+                        )
                 )
+                return
             }
-            return
+            if (existing instanceof BeanNameGenerator) {
+                singletonGenerator = (BeanNameGenerator) existing
+            }
         }
         if (registry.containsBeanDefinition(AnnotationConfigUtils.CONFIGURATION_ANNOTATION_PROCESSOR_BEAN_NAME)) {
             BeanDefinition processorDefinition = registry
                     .getBeanDefinition(AnnotationConfigUtils.CONFIGURATION_ANNOTATION_PROCESSOR_BEAN_NAME)
             Object existing = processorDefinition.propertyValues.get('beanNameGenerator')
-            if (!(existing instanceof TemporaryTestImportBeanNameGenerator)) {
-                BeanNameGenerator delegate = existing instanceof BeanNameGenerator ? (BeanNameGenerator) existing : null
-                processorDefinition.propertyValues.add(
-                        'beanNameGenerator',
-                        new TemporaryTestImportBeanNameGenerator(testClassName, delegate)
-                )
+            if (existing instanceof TemporaryTestImportBeanNameGenerator) {
+                return
             }
+            BeanNameGenerator delegate = existing instanceof BeanNameGenerator
+                    ? (BeanNameGenerator) existing
+                    : singletonGenerator
+            String delegateBeanName = existing instanceof BeanReference ? ((BeanReference) existing).beanName : null
+            BeanFactory beanFactory = registry instanceof BeanFactory ? (BeanFactory) registry : null
+            processorDefinition.propertyValues.add(
+                    'beanNameGenerator',
+                    new TemporaryTestImportBeanNameGenerator(testClassName, delegate, beanFactory, delegateBeanName)
+            )
         }
     }
 
@@ -830,22 +849,38 @@ class GrailsApplicationBuilder {
         private final String testClassName
         private final String temporaryBeanName
         final BeanNameGenerator delegate
+        private final BeanFactory beanFactory
+        private final String delegateBeanName
 
-        TemporaryTestImportBeanNameGenerator(String testClassName, BeanNameGenerator delegate = null) {
+        TemporaryTestImportBeanNameGenerator(String testClassName, BeanNameGenerator delegate = null,
+                BeanFactory beanFactory = null, String delegateBeanName = null) {
             this.testClassName = testClassName
             this.temporaryBeanName = TEMPORARY_TEST_BEAN_NAME_PREFIX + testClassName
             this.delegate = delegate
+            this.beanFactory = beanFactory
+            this.delegateBeanName = delegateBeanName
         }
 
         @Override
         String generateBeanName(BeanDefinition definition, BeanDefinitionRegistry registry) {
+            BeanNameGenerator resolvedDelegate = resolveDelegate()
             if (definition instanceof ScannedGenericBeanDefinition) {
-                return (delegate ?: AnnotationBeanNameGenerator.INSTANCE).generateBeanName(definition, registry)
+                return (resolvedDelegate ?: AnnotationBeanNameGenerator.INSTANCE).generateBeanName(definition, registry)
             }
             if (isTemporaryTestClassDefinition(definition, testClassName)) {
                 return uniqueTemporaryBeanName(registry)
             }
-            (delegate ?: FullyQualifiedAnnotationBeanNameGenerator.INSTANCE).generateBeanName(definition, registry)
+            (resolvedDelegate ?: FullyQualifiedAnnotationBeanNameGenerator.INSTANCE).generateBeanName(definition, registry)
+        }
+
+        private BeanNameGenerator resolveDelegate() {
+            if (delegate != null) {
+                return delegate
+            }
+            if (beanFactory != null && delegateBeanName) {
+                return beanFactory.getBean(delegateBeanName, BeanNameGenerator)
+            }
+            null
         }
 
         private String uniqueTemporaryBeanName(BeanDefinitionRegistry registry) {
@@ -856,6 +891,24 @@ class GrailsApplicationBuilder {
                 candidate = "${temporaryBeanName}#${++suffix}"
             }
             candidate
+        }
+    }
+
+    @CompileStatic
+    static class TemporaryTestImportConfigurationBeanNameGenerator extends TemporaryTestImportBeanNameGenerator
+            implements ConfigurationBeanNameGenerator {
+
+        private final ConfigurationBeanNameGenerator configurationDelegate
+
+        TemporaryTestImportConfigurationBeanNameGenerator(String testClassName,
+                ConfigurationBeanNameGenerator delegate) {
+            super(testClassName, delegate)
+            this.configurationDelegate = delegate
+        }
+
+        @Override
+        String deriveBeanName(MethodMetadata beanMethod, String beanName) {
+            configurationDelegate.deriveBeanName(beanMethod, beanName)
         }
     }
 
