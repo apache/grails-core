@@ -32,15 +32,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.grails.datastore.mapping.core.connections.ConnectionSourceSettings;
-import org.grails.orm.hibernate.connections.HibernateConnectionSourceFactory;
 import org.grails.orm.hibernate.connections.HibernateConnectionSourceSettings;
 
 /**
  * A {@link HibernateMappingContext} that is built on a thread of its own, started before the
- * {@link HibernateConnectionSourceFactory} that is to use it exists, so that the domain classes are mapped while the
+ * {@link org.grails.orm.hibernate.connections.HibernateConnectionSourceFactory} that is to use it exists, so that the domain classes are mapped while the
  * thread that starts the application goes on.
  *
- * <p>The factory is handed it with {@link HibernateConnectionSourceFactory#setBackgroundMappingContext}, and
+ * <p>The factory is handed it with {@link org.grails.orm.hibernate.connections.HibernateConnectionSourceFactory#setBackgroundMappingContext}, and
  * {@link #take takes} it in place of building a mapping context of its own only when it builds one from the same
  * inputs: the same persistent classes, the same context object, and settings of the default connection source that
  * agree on everything the mapping context is built from, the multi-tenancy mode, the custom types and the default
@@ -85,7 +84,7 @@ public final class BackgroundMappingContext implements AutoCloseable {
 
     /**
      * Starts building the mapping context of the given classes on a daemon thread named {@value #THREAD_NAME}, as
-     * {@link HibernateConnectionSourceFactory} builds it for the default connection source.
+     * {@link org.grails.orm.hibernate.connections.HibernateConnectionSourceFactory} builds it for the default connection source.
      *
      * @param settings the settings of the default connection source
      * @param contextObject the object the mapping and constraints closures of the classes are called with, the
