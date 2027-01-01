@@ -731,14 +731,25 @@ public class HibernateDatastore extends AbstractDatastore
     }
 
     /**
-     * Publishes a {@link DatastoreInitializedEvent} for the datastore of each other connection that was given the
-     * application context, and then one for this datastore, once every singleton of the context exists. Published
-     * while this datastore was still being created, the event had the context create each listener bean there and
-     * then, and a listener bean that needs this datastore, such as the {@code hibernateAutoTimestampEventListener}
-     * bean, would need it before it existed.
+     * Completes this datastore once every singleton of the context exists.
+     * <p>
+     * Waits first for the session factories of this datastore that are built in the background, so that an
+     * application context does not start with a session factory that failed to build, and has its schema managed
+     * before the context is refreshed. Without {@code hibernate.backgroundBootstrap} there is nothing to wait for.
+     * <p>
+     * Then publishes a {@link DatastoreInitializedEvent} for the datastore of each other connection that was given
+     * the application context, and one for this datastore. Published while this datastore was still being created,
+     * the event had the context create each listener bean there and then, and a listener bean that needs this
+     * datastore, such as the {@code hibernateAutoTimestampEventListener} bean, would need it before it existed.
+     *
+     * @throws RuntimeException what the build of a session factory threw
      */
     @Override
     public void afterSingletonsInstantiated() {
+        for (ConnectionSource<SessionFactory, HibernateConnectionSourceSettings> connectionSource :
+                connectionSources.getAllConnectionSources()) {
+            BackgroundSessionFactory.await(connectionSource.getSource());
+        }
         ConfigurableApplicationContext applicationContext = getApplicationContext();
         if (applicationContext == null) {
             return;
@@ -856,22 +867,6 @@ public class HibernateDatastore extends AbstractDatastore
 
     public final Metadata getMetadata() {
         return metadata;
-    }
-
-    /**
-     * Waits for the session factories of this datastore that are built in the background, so that an application
-     * context does not start with a session factory that failed to build, and has its schema managed before the
-     * context is refreshed. Without {@code hibernate.backgroundBootstrap} there is nothing to wait for.
-     *
-     * @throws RuntimeException what the build of a session factory threw
-     * @since 10.0
-     */
-    @Override
-    public void afterSingletonsInstantiated() {
-        for (ConnectionSource<SessionFactory, HibernateConnectionSourceSettings> connectionSource :
-                connectionSources.getAllConnectionSources()) {
-            BackgroundSessionFactory.await(connectionSource.getSource());
-        }
     }
 
     protected void registerAllEntitiesWithEnhancer() {
