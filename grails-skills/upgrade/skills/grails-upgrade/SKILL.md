@@ -65,6 +65,8 @@ Grails 10 is in development. Read the guide of the target version for the change
 
 With Hibernate 7 and Open Session in View enabled, Grails 10 adds the optional `hibernate.osiv.lazy` setting. Its default of `false` keeps eager session opening. Set it to `true` to open a session only when the request first needs that datasource. Check that the application can handle session setup failures on first use and that views can still load associations.
 
+- When rendering `grails.converters.JSON` to an `HttpServletResponse` (including `render(value as JSON)` in controllers), Grails no longer flushes the response writer before closing it: responses fitting within the servlet container's response buffer (such as Tomcat's default 8 KB buffer) now emit `Content-Length` instead of `Transfer-Encoding: chunked` on Tomcat HTTP/1.1 (allowing headers and body in a single socket write), while larger responses still stream chunked. Standard HTTP/1.1 clients need no changes; only tests or proxies asserting `Transfer-Encoding: chunked` on small JSON converter responses need adjustment. `JSON.render(Writer)` and `JSON` subclasses preserve the previous flush behavior.
+
 Verify these before touching application code:
 
 - The application is on the last Grails 9 release, builds, and passes its tests there.

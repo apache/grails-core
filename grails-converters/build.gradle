@@ -64,6 +64,9 @@ dependencies {
 
     testImplementation 'jakarta.servlet:jakarta.servlet-api'
     testImplementation 'org.springframework:spring-test'
+    // Test-only: JsonResponseRenderingSpec verifies Content-Length framing and single-write
+    // response commits in a real servlet container, which Spring mocks do not model.
+    testImplementation 'org.apache.tomcat.embed:tomcat-embed-core'
 
     testImplementation 'org.apache.groovy:groovy-test-junit5'
     testImplementation 'org.junit.jupiter:junit-jupiter-api'
