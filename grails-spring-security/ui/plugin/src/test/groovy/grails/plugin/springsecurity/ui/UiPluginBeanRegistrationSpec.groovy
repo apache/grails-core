@@ -22,6 +22,7 @@ import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource
 import org.springframework.beans.factory.support.AbstractBeanDefinition
+import org.springframework.beans.factory.support.GenericBeanDefinition
 import spock.lang.Specification
 
 import grails.boot.config.GrailsEarlyPluginRegistrationPostProcessor
@@ -30,6 +31,8 @@ import grails.plugin.springsecurity.ReflectionUtils
 import grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor
 import grails.plugin.springsecurity.SpringSecurityCoreGrailsPlugin
 import grails.plugin.springsecurity.SpringSecurityUtils
+import grails.plugin.springsecurity.ui.strategy.DefaultErrorsStrategy
+import grails.plugin.springsecurity.ui.strategy.DefaultPropertiesStrategy
 import grails.plugin.springsecurity.ui.strategy.MailPluginMailStrategy
 import grails.util.Environment
 import grails.util.Holders
@@ -67,9 +70,45 @@ class UiPluginBeanRegistrationSpec extends Specification {
         SpringSecurityUtils.securityConfig.ui
     }
 
-    private void start(Map<String, Object> securityConfig, List<Class> extraPlugins = []) {
+    void 'the UI service and the strategies it is given start in an application that allows no circular references'() {
+        given: 'the UI service, defined as the services plugin defines a service, whose strategies call back into it'
+        start([:], [], false) {
+            registerBeanDefinition('springSecurityUiService', new GenericBeanDefinition(
+                    beanClass: SpringSecurityUiService, autowireMode: AbstractBeanDefinition.AUTOWIRE_BY_NAME))
+        }
+
+        when: 'the interceptor, which is given the properties strategy, is created'
+        context.getBean('springSecurityUiInterceptor')
+
+        then: 'the service has its strategies'
+        SpringSecurityUiService service = context.getBean('springSecurityUiService', SpringSecurityUiService)
+        service.uiErrorsStrategy.is(context.getBean('uiErrorsStrategy'))
+        service.uiPropertiesStrategy.is(context.getBean('uiPropertiesStrategy'))
+        service.uiMailStrategy.is(context.getBean('uiMailStrategy'))
+
+        and: 'the strategies have the service'
+        context.getBean('uiErrorsStrategy', DefaultErrorsStrategy).springSecurityUiService.is(service)
+        context.getBean('uiPropertiesStrategy', DefaultPropertiesStrategy).springSecurityUiService.is(service)
+        context.getBean('uiMailStrategy', MailPluginMailStrategy).uiErrorsStrategy.is(context.getBean('uiErrorsStrategy'))
+    }
+
+    void 'a strategy keeps the service it is given'() {
+        given:
+        def service = new SpringSecurityUiService()
+
+        expect:
+        new DefaultErrorsStrategy(springSecurityUiService: service).springSecurityUiService.is(service)
+        new DefaultPropertiesStrategy(springSecurityUiService: service).springSecurityUiService.is(service)
+
+        and: 'one built outside the application context has none until it is given one'
+        new DefaultErrorsStrategy().springSecurityUiService == null
+    }
+
+    private void start(Map<String, Object> securityConfig, List<Class> extraPlugins = [], boolean allowCircularReferences = true,
+                       @DelegatesTo(AnnotationConfigApplicationContext) Closure<?> beforeRefresh = null) {
         context = new DefinitionsOnlyApplicationContext()
         context.allowBeanDefinitionOverriding = false
+        context.allowCircularReferences = allowCircularReferences
         Map<String, Object> properties = [
                 'grails.plugin.springsecurity.securityConfigType': 'InterceptUrlMap',
                 'grails.plugin.springsecurity.printStatusMessages': false]
@@ -82,6 +121,9 @@ class UiPluginBeanRegistrationSpec extends Specification {
         context.beanFactory.registerSingleton(GrailsEarlyPluginRegistrationPostProcessor.APPLICATION_SOURCE_CLASSES_BEAN_NAME,
                 [UiPluginBeanRegistrationSpec] as Class<?>[])
         new GrailsPluginLifecycleInitializer().initialize(context)
+        if (beforeRefresh != null) {
+            context.with(beforeRefresh)
+        }
         context.refresh()
     }
 

@@ -20,6 +20,9 @@ package grails.plugin.springsecurity.ui.strategy
 
 import groovy.transform.CompileStatic
 
+import org.springframework.beans.factory.ObjectProvider
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.transaction.TransactionStatus
 
 import grails.plugin.springsecurity.ui.SpringSecurityUiService
@@ -30,14 +33,37 @@ import grails.plugin.springsecurity.ui.SpringSecurityUiService
 @CompileStatic
 class DefaultErrorsStrategy implements ErrorsStrategy {
 
-    SpringSecurityUiService springSecurityUiService
+    private volatile SpringSecurityUiService springSecurityUiService
+
+    // The service is looked up when it is first needed rather than injected: the service is given this strategy as
+    // it is created, so a strategy given the service as it is created depends on a bean that depends on it.
+    @Autowired(required = false)
+    @Qualifier('springSecurityUiService')
+    private ObjectProvider<SpringSecurityUiService> springSecurityUiServiceProvider
+
+    /**
+     * @return The service this strategy was given, or else the {@code springSecurityUiService} bean, looked up the
+     * first time it is asked for
+     */
+    SpringSecurityUiService getSpringSecurityUiService() {
+        SpringSecurityUiService service = springSecurityUiService
+        if (service == null && springSecurityUiServiceProvider != null) {
+            service = springSecurityUiServiceProvider.getObject()
+            springSecurityUiService = service
+        }
+        return service
+    }
+
+    void setSpringSecurityUiService(SpringSecurityUiService springSecurityUiService) {
+        this.springSecurityUiService = springSecurityUiService
+    }
 
     void handleValidationErrors(bean, source, String operation, TransactionStatus transactionStatus) {
-        springSecurityUiService.handleValidationErrors bean, source, operation, transactionStatus
+        getSpringSecurityUiService().handleValidationErrors bean, source, operation, transactionStatus
     }
 
     void handleException(Throwable t, bean, Map properties, source, String operation,
                          TransactionStatus transactionStatus) {
-        springSecurityUiService.handleException t, bean, properties, source, operation, transactionStatus
+        getSpringSecurityUiService().handleException t, bean, properties, source, operation, transactionStatus
     }
 }

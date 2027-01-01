@@ -88,9 +88,7 @@ class SpringSecurityUiGrailsPlugin extends Plugin {
         def beans = new SpringSecurityBeanDefinitionsPostProcessor(PLUGIN_NAME, SpringSecurityBeanDefinitionsPostProcessor.EXTENSION_ORDER)
 
         [uiAclStrategy: DefaultAclStrategy,
-         uiErrorsStrategy: DefaultErrorsStrategy,
          uiPersistentLoginStrategy: DefaultPersistentLoginStrategy,
-         uiPropertiesStrategy: DefaultPropertiesStrategy,
          uiQueryStrategy: DefaultQueryStrategy,
          uiRegistrationCodeStrategy: DefaultRegistrationCodeStrategy,
          uiRequestmapStrategy: DefaultRequestmapStrategy,
@@ -99,6 +97,11 @@ class SpringSecurityUiGrailsPlugin extends Plugin {
             beans.bean(beanName, strategyClass)
                     .property('springSecurityUiService', ref('springSecurityUiService'))
         }
+
+        // The service is given these two strategies as it is created, so they look the service up when they first
+        // need it rather than being given it as they are created
+        beans.bean('uiErrorsStrategy', DefaultErrorsStrategy)
+        beans.bean('uiPropertiesStrategy', DefaultPropertiesStrategy)
 
         // can't explicitly add a dependency for the mailService bean (mailService = ref('mailService'))
         // since the mail plugin might not be installed
