@@ -209,7 +209,7 @@ class ExampleGrailsPlugin extends Plugin {
 
 The condition matches when the application's plugin manager has loaded a plugin of that name, and the plugin supports the current environment and the active profiles: the plugins whose `doWithSpring` and `beanRegistrar()` run. It does not match for a plugin that is not on the class path, that is disabled, that failed to load, that `grails.plugin.excludes` or `grails.plugin.includes` leaves out, or whose `environments` leave out the current environment. The name is the one the plugin is known by, such as `springSecurityUi` for `SpringSecurityUiGrailsPlugin`, or the same name with hyphens, such as `spring-security-ui`. Spring Boot's condition evaluation report, which the `--debug` switch prints, says why the condition did not match.
 
-A Spring Boot application that uses a Grails module without being a Grails application has no plugin manager, so the condition does not match there either, and a context whose parent is the Grails application does not match on its parent's plugin manager. A module whose beans such an application needs leaves the annotation off. The condition is also evaluated in a unit test, for a plugin the test includes.
+A Spring Boot application that uses a Grails module without being a Grails application has no plugin manager, so the condition does not match there either, and a context whose parent is the Grails application does not match on its parent's plugin manager. A module whose beans such an application needs leaves the annotation off. In a unit test, the condition matches for a plugin the test includes.
 
 One bean of the block can be made conditional on a plugin, the block's own or another one, with `.annotate(ConditionalOnGrailsPlugin, value: 'mail')`.
 
