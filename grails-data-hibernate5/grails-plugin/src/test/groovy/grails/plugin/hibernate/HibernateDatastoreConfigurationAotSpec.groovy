@@ -62,10 +62,10 @@ import spock.lang.Specification
 /**
  * Generates the bean definitions of {@link HibernateDatastoreConfiguration} ahead of time, as an application's
  * {@code processAot} does, compiles what was generated, and starts a context from it: the {@code @Bean} methods, whose
- * parameters are qualified and some of them providers, the factory beans of the default data source, which the
- * post-processor the plugin registers adds, and of the session factory and the transaction manager of an additional
- * data source, which hold an expression, the factory method bean of the additional data source, the factory bean
- * of a data service, and the alias of the listener of the default data source, which the registrar registers.
+ * parameters are qualified and some of them providers, the factory beans of the default and of an additional data
+ * source, which the post-processor the plugin registers adds, and of the session factory and the transaction manager
+ * of the additional data source, which hold an expression, the factory bean of a data service, and the alias of the
+ * listener of the default data source, which the registrar registers.
  */
 @Requires({ ToolProvider.systemJavaCompiler != null })
 class HibernateDatastoreConfigurationAotSpec extends Specification {
@@ -90,7 +90,7 @@ class HibernateDatastoreConfigurationAotSpec extends Specification {
     }
 
     void 'the configuration is generated ahead of time and starts from what was generated'() {
-        given: 'a context with the configuration, a setup the generated code can build, and the post-processor of the default data source'
+        given: 'a context with the configuration, a setup the generated code can build, and the post-processor of the data sources'
         built.environment.propertySources.addFirst(new MapPropertySource('aot', PROPERTIES))
         new AnnotatedBeanDefinitionReader(built).register(HibernateDatastoreConfiguration)
         RootBeanDefinition setup = new RootBeanDefinition(AotSetup)
@@ -98,7 +98,7 @@ class HibernateDatastoreConfigurationAotSpec extends Specification {
         setup.autowireMode = AutowireCapableBeanFactory.AUTOWIRE_CONSTRUCTOR
         built.registerBeanDefinition(HibernateDatastoreSetup.BEAN_NAME, setup)
         RootBeanDefinition connectionSourcesRegistrar = new RootBeanDefinition(HibernateDatastoreConnectionSourcesRegistrar)
-        connectionSourcesRegistrar.constructorArgumentValues.addIndexedArgumentValue(0, [ConnectionSource.DEFAULT])
+        connectionSourcesRegistrar.constructorArgumentValues.addIndexedArgumentValue(0, [ConnectionSource.DEFAULT, 'books'])
         built.registerBeanDefinition(HibernateGrailsPlugin.CONNECTION_SOURCES_REGISTRAR_BEAN_NAME, connectionSourcesRegistrar)
         InMemoryGeneratedFiles generatedFiles = new InMemoryGeneratedFiles()
         DefaultGenerationContext generationContext = new DefaultGenerationContext(
@@ -130,7 +130,7 @@ class HibernateDatastoreConfigurationAotSpec extends Specification {
         started.getBean('sessionFactory_books', SessionFactory).is(datastore.getDatastoreForConnection('books').sessionFactory)
         started.getBean('transactionManager_books', PlatformTransactionManager).is(datastore.getDatastoreForConnection('books').transactionManager)
 
-        and: 'the factory method bean of the additional data source is the datastore\'s'
+        and: 'the factory bean of the additional data source makes the data source the datastore connects to'
         started.getBean('dataSource_books', DataSource).is(started.getBean('dataSourceConnectionSourceFactory', DataSourceConnectionSourceFactory)
                 .create('books', started.environment).source)
 

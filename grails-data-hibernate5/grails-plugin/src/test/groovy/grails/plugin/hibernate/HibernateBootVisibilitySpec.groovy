@@ -51,15 +51,15 @@ import spock.lang.Unroll
  * which {@code dataSource} the context has, whether Boot's {@code jdbcTemplate}, its transaction manager and its
  * transaction management configuration exist, and what they are built from.
  *
- * <p>The plugin's auto-configuration is read before Boot's, so Boot's conditions see the beans it registers: an
- * additional data source's {@code dataSource_books} and the {@code transactionManager}. The default {@code dataSource}
- * of the datastore is registered as before, by the post-processor the plugin's {@code beanRegistrar()} registers, which
- * runs after the configuration classes, auto-configurations included, are read, so Boot's conditions do not see it:
- * with a single data source Boot registers a {@code dataSource} of its own, the post-processor then leaves the name
- * alone, and Boot's {@code jdbcTemplate} uses Boot's data source. With an additional data source Boot sees
- * {@code dataSource_books} and backs off from a data source of its own, the post-processor registers the datastore's
- * {@code dataSource}, and the {@code jdbcTemplate}, whose condition saw one candidate, is given the datastore's
- * {@code dataSource} by its parameter name.</p>
+ * <p>The plugin's auto-configuration is read before Boot's, so Boot's conditions see the beans it registers, such as
+ * the {@code transactionManager}. The data source beans of the datastore, {@code dataSource} of the default data source
+ * and {@code dataSource_books} of an additional one, are registered as in Grails 9, by the post-processor the plugin's
+ * {@code beanRegistrar()} registers, which runs after the configuration classes, auto-configurations included, are
+ * read, so Boot's conditions see none of them: Boot registers a {@code dataSource} of its own, where the application
+ * reads its {@code DataSourceAutoConfiguration}, the post-processor then leaves the name alone, and Boot's
+ * {@code jdbcTemplate} uses Boot's data source, with or without an additional data source.
+ * {@link HibernateJdbcAutoConfigurationConditionsSpec} pins what they decide in an application that leaves out
+ * {@code DataSourceAutoConfiguration}, as the {@code Application} class of a Grails application does.</p>
  */
 class HibernateBootVisibilitySpec extends Specification {
 
@@ -100,21 +100,22 @@ class HibernateBootVisibilitySpec extends Specification {
         where:
         withBooks || dataSource | jdbcTemplate | bootTransactionManager | transactionManagement | dataSourceNames
         false     || BOOT       | true         | false                  | true                  | ['dataSource']
-        true      || DATASTORE  | true         | false                  | true                  | ['dataSource', 'dataSource_books']
+        true      || BOOT       | true         | false                  | true                  | ['dataSource', 'dataSource_books']
     }
 
     @Unroll
-    void 'books data source #withBooks: the configuration classes are read before the default dataSource is registered'() {
+    void 'books data source #withBooks: the configuration classes are read before the data source beans are registered'() {
         when:
         context = HibernatePluginContexts.start([HibernateGrailsPlugin, RegistrationProbeGrailsPlugin], VisibilityProbeApplication,
                 HibernatePluginContexts.dataSourceSettings("bootVisibilityProbe${withBooks}", withBooks), false)
         RegistrationProbe probe = context.getBean(RegistrationProbe)
 
-        then: 'once the configuration classes are read, the datastore\'s beans are defined and the default dataSource is not'
-        probe.definedNames == ['hibernateDatastore', 'transactionManager'] + (withBooks ? ['dataSource_books'] : [])
+        then: 'once the configuration classes are read, the datastore\'s beans are defined and the data source beans are not'
+        probe.definedNames == ['hibernateDatastore', 'transactionManager']
 
-        and: 'the post-processor registers it afterwards'
+        and: 'the post-processor registers them afterwards, the default data source first'
         context.getBean('dataSource').is(context.getBean('hibernateDatastore', HibernateDatastore).dataSource)
+        context.getBeanNamesForType(DataSource).toList() == ['dataSource'] + (withBooks ? ['dataSource_books'] : [])
 
         where:
         withBooks << [false, true]
@@ -134,7 +135,7 @@ class RegistrationProbe implements BeanDefinitionRegistryPostProcessor, Ordered 
     @Override
     int getOrder() {
         // after the configuration class post-processor, which is PriorityOrdered, and before the post-processor that
-        // registers the default dataSource, which runs at HIGHEST_PRECEDENCE + 100
+        // registers the data source beans, which runs at HIGHEST_PRECEDENCE + 100
         HIGHEST_PRECEDENCE
     }
 }

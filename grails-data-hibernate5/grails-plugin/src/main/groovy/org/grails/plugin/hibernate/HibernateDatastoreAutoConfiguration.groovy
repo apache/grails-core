@@ -40,8 +40,10 @@ import grails.plugins.ConditionalOnGrailsPlugin
  * declare. Only an auto-configuration that declares itself to be read before this one, or one of the highest order
  * whose class name sorts before this one's, is read before it.</p>
  *
- * <p>The {@code dataSource} bean of the default data source is registered by the plugin's {@code beanRegistrar()},
- * through a post-processor that registers it after the configuration classes are read.</p>
+ * <p>The data source beans, {@code dataSource} of the default data source and {@code dataSource_<name>} of each
+ * additional one, are registered by the plugin's {@code beanRegistrar()}, through a post-processor that registers them
+ * after the configuration classes are read, so that the conditions of Spring Boot's JDBC auto-configurations see none
+ * of them, as in Grails 9.</p>
  *
  * @since 10.0
  */

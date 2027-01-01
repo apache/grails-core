@@ -31,7 +31,6 @@ import grails.config.Config
 import grails.orm.bootstrap.HibernateDatastoreSpringInitializer
 import grails.plugins.Plugin
 import org.grails.datastore.gorm.plugin.support.ConfigSupport
-import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.grails.orm.hibernate.support.HibernateDatastoreConnectionSourcesRegistrar
 import org.grails.plugin.hibernate.HibernateDatastoreSetup
 
@@ -41,7 +40,8 @@ import org.grails.plugin.hibernate.HibernateDatastoreSetup
  * <p>The beans of GORM for Hibernate are registered by an auto-configuration that is read only while this plugin is
  * loaded, after the application's own configuration classes, and each only when the context has no bean of its
  * name. The plugin's {@code beanRegistrar()} prepares the configuration, and registers the post-processor that
- * registers the {@code dataSource} bean of the default data source after the configuration classes are read.</p>
+ * registers the {@code dataSource} bean of the default data source and the {@code dataSource_<name>} bean of each
+ * additional data source after the configuration classes are read.</p>
  *
  * @author Graeme Rocher
  * @since 3.0
@@ -51,7 +51,7 @@ class HibernateGrailsPlugin extends Plugin {
 
     public static final String DEFAULT_DATA_SOURCE_NAME = HibernateDatastoreSpringInitializer.DEFAULT_DATA_SOURCE_NAME
 
-    /** The name of the post-processor that registers the {@code dataSource} bean of the default data source. */
+    /** The name of the post-processor that registers the data source beans. */
     static final String CONNECTION_SOURCES_REGISTRAR_BEAN_NAME = 'hibernateDatastoreConnectionSourcesRegistrar'
 
     def grailsVersion = '8.0.0-SNAPSHOT > *'
@@ -75,11 +75,13 @@ class HibernateGrailsPlugin extends Plugin {
 
     /**
      * Prepares the configuration, so that it converts a {@code String} to a {@code Class}, and registers the
-     * post-processor that registers the {@code dataSource} bean of the default data source, when the context has
-     * no bean of that name once the configuration classes have been read. The other beans are registered by the
+     * post-processor that registers the {@code dataSource} bean of the default data source and the
+     * {@code dataSource_<name>} bean of each additional data source, in that order, each when the context has no bean
+     * of its name once the configuration classes have been read, as in Grails 9. So Spring Boot's JDBC
+     * auto-configurations see no data source of GORM while they decide. The other beans are registered by the
      * auto-configuration this plugin enables.
      *
-     * <p>The post-processor is registered as a bean definition that holds the name of the data source, as a bean
+     * <p>The post-processor is registered as a bean definition that holds the names of the data sources, as a bean
      * definition the bean builder describes does, so that code generated ahead of time can build it. A bean another
      * plugin registered under its name before is kept.</p>
      */
@@ -93,7 +95,7 @@ class HibernateGrailsPlugin extends Plugin {
             BeanDefinitionRegistry definitionRegistry = (BeanDefinitionRegistry) applicationContext
             if (!definitionRegistry.isBeanNameInUse(CONNECTION_SOURCES_REGISTRAR_BEAN_NAME)) {
                 RootBeanDefinition definition = new RootBeanDefinition(HibernateDatastoreConnectionSourcesRegistrar)
-                definition.constructorArgumentValues.addIndexedArgumentValue(0, [ConnectionSource.DEFAULT])
+                definition.constructorArgumentValues.addIndexedArgumentValue(0, new ArrayList<String>(dataSourceNames))
                 definitionRegistry.registerBeanDefinition(CONNECTION_SOURCES_REGISTRAR_BEAN_NAME, definition)
             }
         } as BeanRegistrar

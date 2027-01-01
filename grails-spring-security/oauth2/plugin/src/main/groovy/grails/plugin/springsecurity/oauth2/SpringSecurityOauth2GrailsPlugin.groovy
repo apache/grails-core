@@ -25,8 +25,10 @@ import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.core.env.Environment
 
+import grails.plugin.springsecurity.ReflectionUtils
 import grails.plugin.springsecurity.SpringSecurityUtils
 import grails.plugins.Plugin
+import grails.spring.BeanBuilder
 
 @Slf4j
 class SpringSecurityOauth2GrailsPlugin extends Plugin {
@@ -45,21 +47,52 @@ This plugin provides the capability to authenticate via oauth. Depends on grails
     def profiles = ['web']
     def license = 'APACHE'
 
+    private boolean securityConfigured
+
     /**
-     * Registers no beans: it loads the OAuth2 defaults into the security configuration and opens the
-     * OAuth2 endpoints, before the core plugin reads the static rules when the application context is
-     * ready. The core plugin has set up {@link SpringSecurityUtils} for this application before any
-     * bean registrar runs, and the plugins whose {@code doWithSpring} hooks ran since have registered
-     * their filters and providers there, so it is left as it is.
+     * Defines no beans: it loads the OAuth2 defaults into the security configuration and opens the OAuth2
+     * endpoints while the plugins run their {@code doWithSpring}, as it did when it defined its beans there, so the
+     * {@code doWithSpring} of a plugin loaded after this one, every bean registrar and the application read them,
+     * and the core plugin reads the static rules when the application context is ready. The application's own
+     * settings take precedence over the defaults.
+     *
+     * <p>Nothing orders the plugin after the core plugin. Where it runs first, it sets {@link SpringSecurityUtils}
+     * up for the application, which the core plugin then does again. Where the core plugin has run, it leaves
+     * {@link SpringSecurityUtils} as it is, with the filters and providers the plugins whose {@code doWithSpring}
+     * ran since have registered there.</p>
+     */
+    @Override
+    void doWithSpring(BeanBuilder beans) {
+        if (!corePluginHasRun()) {
+            ReflectionUtils.application = grailsApplication
+            SpringSecurityUtils.application = grailsApplication
+        }
+        configureSecurity()
+    }
+
+    /**
+     * Registers no beans: it configures the security of the plugin, as {@code doWithSpring} does, only where the
+     * plugin was applied without its {@code doWithSpring}. The core plugin has set up {@link SpringSecurityUtils} for
+     * the application by then, and the plugins may have registered their filters and providers there, so it is left
+     * as it is.
      */
     @Override
     BeanRegistrar beanRegistrar() {
         { BeanRegistry registry, Environment env ->
-            configureSecurity()
+            if (!securityConfigured) {
+                configureSecurity()
+            }
         } as BeanRegistrar
     }
 
+    private boolean corePluginHasRun() {
+        List<String> names = manager.allPlugins*.name
+        int core = names.indexOf('springSecurityCore')
+        core >= 0 && core < names.indexOf(plugin.name)
+    }
+
     private void configureSecurity() {
+        securityConfigured = true
         // Check if there is an SpringSecurity configuration
         def coreConf = SpringSecurityUtils.securityConfig
         boolean printStatusMessages = (coreConf.printStatusMessages instanceof Boolean) ? coreConf.printStatusMessages : true

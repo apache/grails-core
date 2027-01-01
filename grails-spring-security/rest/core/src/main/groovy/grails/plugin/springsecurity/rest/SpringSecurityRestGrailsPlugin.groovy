@@ -71,6 +71,7 @@ import grails.plugin.springsecurity.rest.token.rendering.DefaultAccessTokenJsonR
 import grails.plugin.springsecurity.rest.token.storage.jwt.JwtTokenStorageService
 import grails.plugin.springsecurity.userdetails.NoStackUsernameNotFoundException
 import grails.plugins.Plugin
+import grails.spring.BeanBuilder
 
 import static grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor.ref
 
@@ -113,6 +114,19 @@ class SpringSecurityRestGrailsPlugin extends Plugin {
      */
     private static final int BEAN_DEFINITIONS_ORDER = SpringSecurityBeanDefinitionsPostProcessor.EXTENSION_ORDER + 1
 
+    private boolean defaultSettingsLoaded
+
+    /**
+     * Defines no beans. Loads the default settings of the plugin into the security configuration while the plugins
+     * run their {@code doWithSpring}, so the {@code doWithSpring} of a plugin loaded after this one, such as a token
+     * storage plugin, every {@link #beanRegistrar() bean registrar} and the application read them. The application's
+     * own settings take precedence over them.
+     */
+    @Override
+    void doWithSpring(BeanBuilder beans) {
+        loadDefaultSettings()
+    }
+
     @Override
     BeanRegistrar beanRegistrar() {
         { BeanRegistry registry, Environment env ->
@@ -122,7 +136,11 @@ class SpringSecurityRestGrailsPlugin extends Plugin {
     }
 
     private SpringSecurityBeanDefinitionsPostProcessor buildBeanDefinitions(BeanRegistry registry) {
-        if (!springSecurityPluginsAreActive()) {
+        if (!defaultSettingsLoaded) {
+            // the plugin was applied without its doWithSpring
+            loadDefaultSettings()
+        }
+        if (!restIsActive()) {
             return null
         }
 
@@ -402,18 +420,21 @@ class SpringSecurityRestGrailsPlugin extends Plugin {
     }
 
     private boolean springSecurityPluginsAreActive() {
+        loadDefaultSettings()
+        restIsActive()
+    }
+
+    private void loadDefaultSettings() {
+        defaultSettingsLoaded = true
         def conf = SpringSecurityUtils.securityConfig
-        if (!conf || !conf.active) {
-            return false
+        if (conf && conf.active) {
+            SpringSecurityUtils.loadSecondaryConfig 'DefaultRestSecurityConfig'
         }
+    }
 
-        SpringSecurityUtils.loadSecondaryConfig 'DefaultRestSecurityConfig'
-        conf = SpringSecurityUtils.securityConfig
-
-        if (!conf.rest.active) {
-            return false
-        }
-        return true
+    private static boolean restIsActive() {
+        def conf = SpringSecurityUtils.securityConfig
+        conf && conf.active && conf.rest.active
     }
 
 }
