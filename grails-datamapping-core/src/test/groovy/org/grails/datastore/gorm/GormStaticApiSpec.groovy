@@ -1562,6 +1562,33 @@ class GormStaticApiSpec extends Specification {
         selected?.disconnect()
     }
 
+    void "withSession and withDatastoreSession honor execute intercepted by a MetaClassImpl subclass overriding 3-arg invokeMethod"() {
+        given:
+        Session selected = datastore.connect()
+        def api = new GormStaticApi(GormStaticApiThing, datastore, [])
+        def stock = new GormStaticApi(GormStaticApiThing, datastore, [])
+        def customMetaClass = new MetaClassImpl(GormStaticApi) {
+            @Override
+            Object invokeMethod(Object object, String methodName, Object[] arguments) {
+                if (methodName == 'execute' && arguments?.length == 1 && arguments[0] instanceof SessionCallback) {
+                    return ((SessionCallback) arguments[0]).doInSession(selected)
+                }
+                return super.invokeMethod(object, methodName, arguments)
+            }
+        }
+        customMetaClass.initialize()
+        api.metaClass = customMetaClass
+
+        expect:
+        api.withSession { it }.is(selected)
+        api.withDatastoreSession { it }.is(selected)
+        !stock.withSession { it }.is(selected)
+        !stock.withDatastoreSession { it }.is(selected)
+
+        cleanup:
+        selected?.disconnect()
+    }
+
     void "withSession and withDatastoreSession honor execute intercepted by a GroovyInterceptable api"() {
         given:
         Session selected = datastore.connect()

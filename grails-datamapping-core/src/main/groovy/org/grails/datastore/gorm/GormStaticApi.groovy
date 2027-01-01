@@ -144,9 +144,6 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
 
         @Override
         protected Boolean computeValue(Class<?> type) {
-            if (MetaClassImpl.isAssignableFrom(type)) {
-                return true
-            }
             try {
                 Class<?> threeArgDeclarer = type.getMethod('invokeMethod', Object, String, Object[]).declaringClass
                 Class<?> sixArgDeclarer = type.getMethod(
