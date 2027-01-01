@@ -18,6 +18,7 @@
  */
 package org.grails.datastore.gorm.finders;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -25,11 +26,13 @@ import java.util.Collections;
 import java.util.List;
 
 import groovy.lang.Range;
+import groovy.transform.Generated;
 
 import org.springframework.core.convert.ConversionService;
 import org.springframework.core.convert.TypeDescriptor;
 import org.springframework.util.Assert;
 
+import grails.gorm.annotation.Entity;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.annotation.InjectedIdentity;
@@ -526,7 +529,19 @@ public abstract class MethodExpression {
         Class<?> javaClass = persistentEntity.getJavaClass();
         while (javaClass != null && javaClass != Object.class) {
             try {
-                return javaClass.getDeclaredField(propertyName).isAnnotationPresent(InjectedIdentity.class);
+                Field field = javaClass.getDeclaredField(propertyName);
+                if (field.isAnnotationPresent(InjectedIdentity.class)) {
+                    return true;
+                }
+                // Before the marker, GORM emitted a package-access backing field and a
+                // generated getter. An ordinary Groovy property has a private field;
+                // JPA mappings may expose a separate persistent property named id.
+                return javaClass.isAnnotationPresent(Entity.class) &&
+                        !javaClass.isAnnotationPresent(jakarta.persistence.Entity.class) &&
+                        field.getModifiers() == 0 && javaClass.getDeclaredMethod("getId").isAnnotationPresent(Generated.class);
+            }
+            catch (NoSuchMethodException ignored) {
+                return false;
             }
             catch (NoSuchFieldException ignored) {
                 javaClass = javaClass.getSuperclass();

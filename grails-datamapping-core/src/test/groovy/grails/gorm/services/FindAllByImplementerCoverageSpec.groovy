@@ -616,34 +616,60 @@ interface InheritedIdentityBoundsService {
         operator << ['Between', 'NotBetween']
     }
 
-    void 'identity bounds use a mapped String identifier from a separately compiled domain'() {
+    void 'service compiles against a separately compiled entity with #scenario'() {
         given:
-        File classesDirectory = new File(temporaryDirectory, 'classes')
-        classesDirectory.mkdirs()
         def domainLoader = new GroovyClassLoader(getClass().classLoader,
-                new CompilerConfiguration(targetDirectory: classesDirectory))
-        domainLoader.parseClass('''
+                new CompilerConfiguration(targetDirectory: temporaryDirectory))
+        domainLoader.parseClass("""
 import grails.gorm.annotation.Entity
 @Entity
-class SeparatelyCompiledIdentityBoundsRecord {
+class CompiledFinderParent {
     String code
-    String title
-    static mapping = {
-        id name: 'code', generator: 'assigned'
-    }
+    static mapping = $mapping
 }
-''')
+""")
         domainLoader.close()
         def serviceLoader = new GroovyClassLoader(getClass().classLoader)
-        serviceLoader.addClasspath(classesDirectory.absolutePath)
+        serviceLoader.addClasspath(temporaryDirectory.absolutePath)
 
         when:
-        serviceLoader.parseClass('''
+        serviceLoader.parseClass("""
+import grails.gorm.annotation.Entity
 import grails.gorm.services.Service
-@Service(SeparatelyCompiledIdentityBoundsRecord)
-interface SeparatelyCompiledIdentityBoundsService {
-    List<SeparatelyCompiledIdentityBoundsRecord> findAllByIdBetween(String lower, String upper)
-    List<SeparatelyCompiledIdentityBoundsRecord> findAllByIdNotBetween(String lower, String upper)
+$child
+@Service($domain)
+interface CompiledFinderService {
+    List<$domain> findAllById($type id)
+    List<$domain> findAllByIdBetween($type lower, $type upper)
+    List<$domain> findAllByIdNotBetween($type lower, $type upper)
+}
+""")
+
+        then:
+        noExceptionThrown()
+
+        cleanup:
+        serviceLoader.close()
+
+        where:
+        scenario                | mapping                                    | type     | domain                | child
+        'a zero-arg closure'    | "{ -> table 'compiled_finder' }"           | 'Long'   | 'CompiledFinderParent' | ''
+        'a named identity'      | "{ id name: 'code', generator: 'assigned' }" | 'String' | 'CompiledFinderParent' | ''
+        'an inherited identity' | "{ id name: 'code', generator: 'assigned' }" | 'String' | 'CompiledFinderChild'  | '@Entity class CompiledFinderChild extends CompiledFinderParent {}'
+    }
+
+    void 'compound finder recognizes an inherited property before accessors are generated'() {
+        given:
+        def loader = new GroovyClassLoader(getClass().classLoader)
+
+        when:
+        loader.parseClass('''
+import grails.gorm.annotation.Entity
+import grails.gorm.services.Service
+@Entity class FinderPublication { String title }
+@Entity class FinderBook extends FinderPublication { String author }
+@Service(FinderBook) interface PublicationFinderService {
+    FinderBook findByIdAndTitleIsNotNull(Long id)
 }
 ''')
 
@@ -651,7 +677,7 @@ interface SeparatelyCompiledIdentityBoundsService {
         noExceptionThrown()
 
         cleanup:
-        serviceLoader.close()
+        loader.close()
     }
 
     @Issue('https://github.com/apache/grails-core/pull/17365#discussion_r4830780408')

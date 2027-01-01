@@ -28,6 +28,7 @@ import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
+import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.ListExpression
 import org.codehaus.groovy.ast.expr.MapExpression
@@ -43,12 +44,9 @@ import org.grails.datastore.gorm.finders.DynamicFinder
 import org.grails.datastore.gorm.finders.MatchSpec
 import org.grails.datastore.gorm.finders.MethodExpression
 import org.grails.datastore.gorm.services.transform.ServiceTransformation
-import org.grails.datastore.mapping.config.Entity
-import org.grails.datastore.mapping.config.Property
-import org.grails.datastore.mapping.config.groovy.DefaultMappingConfigurationBuilder
+import org.grails.datastore.gorm.transform.AstPropertyResolveUtils
 import org.grails.datastore.mapping.core.Ordered
 import org.grails.datastore.mapping.model.config.GormProperties
-import org.grails.datastore.mapping.reflect.ClassPropertyFetcher
 
 import static org.codehaus.groovy.ast.tools.GeneralUtils.args
 import static org.codehaus.groovy.ast.tools.GeneralUtils.callX
@@ -60,7 +58,7 @@ import static org.codehaus.groovy.ast.tools.GeneralUtils.ternaryX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.varX
 import static org.grails.datastore.mapping.reflect.AstUtils.error
 import static org.grails.datastore.mapping.reflect.AstUtils.findAnnotation
-import static org.grails.datastore.mapping.reflect.AstUtils.hasProperty
+import static org.grails.datastore.mapping.reflect.AstUtils.hasOrInheritsProperty
 import static org.grails.datastore.mapping.reflect.AstUtils.isSubclassOfOrImplementsInterface
 import static org.grails.datastore.mapping.reflect.AstUtils.mapX
 
@@ -150,15 +148,15 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
                     error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement dynamic finder [$methodName] for domain class [$domainClassNode.name]. Not enough arguments for property [$propertyName].")
                     return
                 }
-                if (propertyName != GormProperties.IDENTITY && !hasProperty(domainClassNode, propertyName)) {
+                if (propertyName != GormProperties.IDENTITY && !hasOrInheritsProperty(domainClassNode, propertyName)) {
                     error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement finder for non-existent property [$propertyName] of class [$domainClassNode.name]")
                 }
                 else {
+                    ClassNode propertyType = resolveFinderPropertyType(domainClassNode, propertyName)
                     for (int argumentIndex = 0; argumentIndex < methodExpression.argumentsRequired; argumentIndex++) {
                         Parameter parameter = parameters[parameterIndex + argumentIndex]
-                        if (!isValidFinderParameter(domainClassNode, parameter, methodExpression)) {
-                            ClassNode propertyType = resolveFinderPropertyType(domainClassNode, propertyName)
-                            error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement dynamic finder [$methodName] for domain class [$domainClassNode.name]. The property [$propertyName] has type [$propertyType.name] which is not compatible with the argument type [$parameter.type.name].")
+                        if (!isValidFinderParameter(domainClassNode, parameter, methodExpression, propertyType)) {
+                            error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement dynamic finder [$methodName] for domain class [$domainClassNode.name]. The property [$propertyName] has type [${propertyType?.name ?: 'unknown'}] which is not compatible with the argument type [$parameter.type.name].")
                         }
                     }
                 }
@@ -193,7 +191,7 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
 
     }
 
-    private boolean isValidFinderParameter(ClassNode domainClassNode, Parameter parameter, MethodExpression methodExpression) {
+    private boolean isValidFinderParameter(ClassNode domainClassNode, Parameter parameter, MethodExpression methodExpression, ClassNode propertyType) {
         Class<? extends MethodExpression> expressionType = methodExpression.expressionType
         if (MethodExpression.InList.isAssignableFrom(expressionType) || MethodExpression.NotInList.isAssignableFrom(expressionType)) {
             return isSubclassOfOrImplementsInterface(parameter.type, Collection.name)
@@ -201,68 +199,46 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
         if (MethodExpression.InRange.isAssignableFrom(expressionType)) {
             return isSubclassOfOrImplementsInterface(parameter.type, Range.name)
         }
-        ClassNode propertyType = resolveFinderPropertyType(domainClassNode, methodExpression.propertyName)
         if (propertyType != null && ClassHelper.getWrapper(propertyType) == ClassHelper.getWrapper(parameter.type)) {
             return true
         }
         if (methodExpression.propertyName == GormProperties.IDENTITY && MethodExpression.Between.isAssignableFrom(expressionType)) {
-            return propertyType != null && isSubclassOfOrImplementsInterface(parameter.type, propertyType.name)
+            return propertyType == null || isSubclassOfOrImplementsInterface(parameter.type, propertyType.name)
         }
         return isValidParameter(domainClassNode, parameter, methodExpression.propertyName)
     }
 
     private ClassNode resolveFinderPropertyType(ClassNode domainClassNode, String propertyName) {
-        if (propertyName == GormProperties.IDENTITY && !hasDeclaredIdentityProperty(domainClassNode)) {
-            String mappedIdentityName = resolveMappedIdentityName(domainClassNode)
-            if (mappedIdentityName != null && mappedIdentityName != GormProperties.IDENTITY) {
-                return org.grails.datastore.gorm.transform.AstPropertyResolveUtils.getPropertyType(domainClassNode, mappedIdentityName)
+        if (propertyName == GormProperties.IDENTITY) {
+            ClassNode node = domainClassNode
+            while (node != null && node != ClassHelper.OBJECT_TYPE) {
+                def id = node.getProperty(GormProperties.IDENTITY)
+                if (id != null && (id.lineNumber > 0 || id.field?.lineNumber > 0)) {
+                    return id.type
+                }
+                def mapping = node.getDeclaredField(GormProperties.MAPPING)
+                if (mapping != null) {
+                    // Never run application mapping code during service compilation. A classpath
+                    // field, builder call or computed name can only be resolved by the datastore.
+                    if (!(mapping.initialExpression instanceof ClosureExpression)) {
+                        return null
+                    }
+                    String name = literalIdentityName((ClosureExpression) mapping.initialExpression)
+                    if (name == null) {
+                        return null
+                    }
+                    if (name != GormProperties.IDENTITY) {
+                        return AstPropertyResolveUtils.getPropertyType(domainClassNode, name)
+                    }
+                }
+                node = node.superClass
             }
         }
-        return org.grails.datastore.gorm.transform.AstPropertyResolveUtils.getPropertyType(domainClassNode, propertyName)
+        return AstPropertyResolveUtils.getPropertyType(domainClassNode, propertyName)
     }
 
-    private boolean hasDeclaredIdentityProperty(ClassNode domainClassNode) {
-        def identityProperty = domainClassNode.getProperty(GormProperties.IDENTITY)
-        return identityProperty != null && (identityProperty.lineNumber > 0 || identityProperty.field?.lineNumber > 0)
-    }
-
-    private String resolveMappedIdentityName(ClassNode domainClassNode) {
-        String resolvedIdentityName = resolveMappedIdentityNameFromClass(domainClassNode)
-        if (resolvedIdentityName != null) {
-            return resolvedIdentityName
-        }
-        ClassNode currentNode = domainClassNode
-        while (currentNode != null && currentNode != ClassHelper.OBJECT_TYPE) {
-            String identityName = resolveMappedIdentityName(currentNode.getDeclaredField(GormProperties.MAPPING)?.initialExpression)
-            if (identityName != null) {
-                return identityName
-            }
-            currentNode = currentNode.superClass
-        }
-        return null
-    }
-
-    private String resolveMappedIdentityNameFromClass(ClassNode domainClassNode) {
-        if (!domainClassNode.resolved) {
-            return null
-        }
-        Entity<Property> entity = new Entity<Property>()
-        DefaultMappingConfigurationBuilder builder = new DefaultMappingConfigurationBuilder(entity, Property)
-        List<Object> mappings = ClassPropertyFetcher.getStaticPropertyValuesFromInheritanceHierarchy(
-                domainClassNode.typeClass, GormProperties.MAPPING, Object)
-        for (Object mapping in mappings) {
-            if (mapping instanceof Closure) {
-                builder.evaluate((Closure) mapping)
-            }
-        }
-        return builder.properties[GormProperties.IDENTITY]?.name
-    }
-
-    private String resolveMappedIdentityName(Expression mappingExpression) {
-        if (!(mappingExpression instanceof ClosureExpression)) {
-            return null
-        }
-        Statement mappingCode = ((ClosureExpression) mappingExpression).code
+    private String literalIdentityName(ClosureExpression mapping) {
+        Statement mappingCode = mapping.code
         if (!(mappingCode instanceof BlockStatement)) {
             return null
         }
@@ -285,12 +261,15 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
                         def nameEntry = ((MapExpression) argument).mapEntryExpressions.find {
                             it.keyExpression.text == 'name'
                         }
-                        return nameEntry?.valueExpression?.text
+                        if (nameEntry != null) {
+                            def value = nameEntry.valueExpression
+                            return value instanceof ConstantExpression && value.value instanceof String ? (String) value.value : null
+                        }
                     }
                 }
             }
         }
-        return null
+        return GormProperties.IDENTITY
     }
 
     private boolean hasQueryOptionsParameter(Parameter[] parameters, int predicateArgumentCount) {

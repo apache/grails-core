@@ -26,7 +26,7 @@ import java.lang.annotation.Target;
 /**
  * Marks an identity field added by a GORM AST transformation.
  *
- * @since 8.0.1
+ * @since 8.0.3
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.FIELD)

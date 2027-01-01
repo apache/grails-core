@@ -19,13 +19,14 @@
 package grails.gorm.tests.services
 
 import grails.gorm.annotation.Entity
+import grails.gorm.hibernate.mapping.MappingBuilder
 import grails.gorm.services.Service
 import grails.gorm.tests.HibernateGormDatastoreSpec
 
 class MappedIdentityFinderSpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
-        manager.registerDomainClasses(MappedIdentityFinderRecord)
+        manager.registerDomainClasses(MappedIdentityFinderRecord, ComputedIdentityRecord, BuilderIdentityRecord)
     }
 
     void 'compound #method uses the mapped String identifier and preserves its predicate through #caller'() {
@@ -98,6 +99,17 @@ class MappedIdentityFinderSpec extends HibernateGormDatastoreSpec {
         service.findAllByPayloadIsNotNullAndIdNotBetween('A', 'C', [sort: 'code'])*.code == ['D']
     }
 
+    void 'Between bounds use the runtime identity when the mapping is not a literal'() {
+        given:
+        new ComputedIdentityRecord(code: 'B').save(failOnError: true)
+        new BuilderIdentityRecord(code: 'B').save(flush: true, failOnError: true)
+        sessionFactory.currentSession.clear()
+
+        expect:
+        datastore.getService(ComputedIdentityService).findAllByIdBetween('A', 'C')*.code == ['B']
+        datastore.getService(BuilderIdentityService).findAllByIdBetween('A', 'C')*.code == ['B']
+    }
+
     void 'collection identity finders use the mapped identifier for argument conversion'() {
         given:
         new MappedIdentityFinderRecord(code: 'NAMED-1', payload: 'content').save(flush: true, failOnError: true)
@@ -145,4 +157,31 @@ interface MappedIdentityFinderService {
     MappedIdentityFinderRecord findByCodeAndPayloadIsNotNull(String code)
     List<MappedIdentityFinderRecord> findAllByIdInList(List<String> ids)
     List<MappedIdentityFinderRecord> findAllByIdNotInList(List<String> ids)
+}
+
+@Entity
+class ComputedIdentityRecord {
+    String code
+    static mapping = {
+        String keyName = 'code'
+        id name: keyName, generator: 'assigned'
+    }
+}
+
+@Service(ComputedIdentityRecord)
+interface ComputedIdentityService {
+    List<ComputedIdentityRecord> findAllByIdBetween(String lower, String upper)
+}
+
+@Entity
+class BuilderIdentityRecord {
+    String code
+    static mapping = MappingBuilder.define {
+        id name: 'code', generator: 'assigned'
+    }
+}
+
+@Service(BuilderIdentityRecord)
+interface BuilderIdentityService {
+    List<BuilderIdentityRecord> findAllByIdBetween(String lower, String upper)
 }
