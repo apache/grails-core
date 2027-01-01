@@ -959,6 +959,22 @@ grails:
         staticparts: none # already framework default
 ----
 
+==== The liquibase-hibernate5.version BOM property is replaced
+
+Up to Grails 7.0.10, the BOM property `liquibase-hibernate5.version` set the version of Liquibase and of its Hibernate extension. Two properties replace it:
+
+* `liquibase.version` sets the version of `org.liquibase:liquibase`, `liquibase-core` and `liquibase-cdi`.
+* `liquibase-hibernate.version` sets the version of `org.liquibase.ext:liquibase-hibernate5`.
+
+If your build overrides `liquibase-hibernate5.version`, set both new properties instead. The old property no longer has an effect, and the build does not report it:
+
+[source,groovy]
+.build.gradle
+----
+ext['liquibase.version'] = '<version>'
+ext['liquibase-hibernate.version'] = '<version>'
+----
+
 ==== grails-micronaut-bom Required when using Micronaut
 
 Grails 7 introduces a dedicated `grails-micronaut-bom` for projects that integrate with Micronaut.
