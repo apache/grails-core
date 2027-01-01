@@ -21,8 +21,10 @@ package org.grails.async.factory.rxjava3
 
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 
 import groovy.transform.AutoFinal
 import groovy.transform.CompileStatic
@@ -30,6 +32,7 @@ import groovy.transform.PackageScope
 
 import io.reactivex.rxjava3.core.Scheduler
 import io.reactivex.rxjava3.core.Single
+import io.reactivex.rxjava3.core.SingleEmitter
 import io.reactivex.rxjava3.disposables.Disposable
 
 import grails.async.Promise
@@ -72,10 +75,10 @@ class RxPromise<T> implements Promise<T> {
         this.promiseFactory = promiseFactory
         this.withoutTask = false
         this.result = Single.fromCompletionStage(future)
-        this.subscription = subscribe(Single.fromCallable {
+        this.subscription = subscribe(onScheduler(scheduler, Single.fromCallable {
             started = true
             future.isCancelled() ? NULL_VALUE : outcome { callable.call() }
-        }.subscribeOn(scheduler))
+        }))
     }
 
     RxPromise(RxPromiseFactory promiseFactory, Single<?> source) {
@@ -99,6 +102,26 @@ class RxPromise<T> implements Promise<T> {
         source.subscribe({ Object value ->
             value instanceof Failure ? future.completeExceptionally(((Failure) value).cause) : future.complete(value)
         }, { Throwable failure -> future.completeExceptionally(failure) })
+    }
+
+    /**
+     * Subscribes to the source on the scheduler, as {@code subscribeOn} does, and fails with a
+     * {@link RejectedExecutionException} when the scheduler does not accept the work. RxJava reports a task its
+     * scheduler rejects to {@code RxJavaPlugins} and signals nothing, which would leave the promise without a
+     * result for ever.
+     */
+    static <R> Single<R> onScheduler(Scheduler scheduler, Single<R> source) {
+        return Single.<R>create { SingleEmitter<R> emitter ->
+            AtomicBoolean ran = new AtomicBoolean()
+            Disposable task = scheduler.scheduleDirect {
+                ran.set(true)
+                source.subscribe({ R value -> emitter.onSuccess(value) }, { Throwable failure -> emitter.tryOnError(failure) })
+            }
+            emitter.setDisposable(task)
+            if (task.disposed && !ran.get()) {
+                emitter.tryOnError(new RejectedExecutionException('The scheduler did not accept the task'))
+            }
+        }
     }
 
     /**

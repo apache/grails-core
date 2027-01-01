@@ -18,8 +18,12 @@
  */
 package org.grails.async.factory.reactor
 
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -27,6 +31,7 @@ import grails.async.Promise
 import grails.async.PromiseList
 import grails.async.Promises
 import org.grails.async.factory.SynchronousPromise
+import reactor.core.scheduler.Schedulers
 import spock.lang.Specification
 import spock.util.concurrent.PollingConditions
 
@@ -260,5 +265,33 @@ class ReactorPromiseListSpec extends Specification {
             'a bound promise'              | 'after a pending task' | true      | { Throwable error -> Promises.createBoundPromise(null).then { throw error } }
             'a promise of another factory' | 'alone'                | false     | { Throwable error -> new SynchronousPromise({ throw error }) }
             'a promise of another factory' | 'after a pending task' | true      | { Throwable error -> new SynchronousPromise({ throw error }) }
+    }
+
+    void 'a list fails when the scheduler does not accept the read of a promise of another factory'() {
+        given: 'a scheduler with one thread and room for one waiting task, and a task for each'
+            def executor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<Runnable>(1))
+            def factory = new ReactorPromiseFactory(Schedulers.fromExecutorService(executor))
+            def release = new CountDownLatch(1)
+            def started = new CountDownLatch(1)
+            factory.createPromise { started.countDown(); release.await(60, TimeUnit.SECONDS) }
+            assert started.await(30, TimeUnit.SECONDS)
+            factory.createPromise { 'waiting' }
+            def seen = new LinkedBlockingQueue()
+
+        when: 'a list that holds the promise of another factory gets an error callback, and is read'
+            Promise result = factory.onError([new SynchronousPromise({ 1 })]) { Throwable failure -> seen.add(failure) }
+            result.get(30, TimeUnit.SECONDS)
+
+        then: 'the list fails with what the scheduler reported'
+            ExecutionException e = thrown()
+            e.cause instanceof RejectedExecutionException
+
+        and: 'the callback received it once'
+            seen.poll(30, TimeUnit.SECONDS) instanceof RejectedExecutionException
+            seen.poll(300, TimeUnit.MILLISECONDS) == null
+
+        cleanup:
+            release.countDown()
+            executor?.shutdownNow()
     }
 }

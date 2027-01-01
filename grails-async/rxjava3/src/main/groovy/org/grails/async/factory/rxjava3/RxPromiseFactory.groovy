@@ -155,7 +155,8 @@ class RxPromiseFactory extends AbstractPromiseFactory {
      * the list, without the {@link java.util.concurrent.ExecutionException} another factory wraps it in: RxJava
      * rethrows an error it considers fatal to the JVM, such as a {@link LinkageError}, on the thread that reads the
      * promise instead of signalling it, which would leave the list without a result for ever. Only a bound promise
-     * is read on the subscribing thread, since it never blocks; any other is read on the scheduler.
+     * is read on the subscribing thread, since it never blocks; any other is read on the scheduler, and fails the
+     * list when the scheduler does not accept the read.
      */
     private <T> Single<List<T>> values(List<Promise<T>> promises) {
         List<Single<Object>> sources = promises.collect { Promise<T> p ->
@@ -170,7 +171,7 @@ class RxPromiseFactory extends AbstractPromiseFactory {
                     return Single.<Object>error(CompletableFuturePromise.unwrap(failure))
                 }
             }
-            return p instanceof BoundPromise ? value : value.subscribeOn(scheduler)
+            return p instanceof BoundPromise ? value : RxPromise.onScheduler(scheduler, value)
         }
         return Single.concat(sources).toList().map { List<Object> values ->
             values.collect { Object value -> (T) RxPromise.unwrap(value) } as List<T>

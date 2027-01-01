@@ -27,6 +27,7 @@ import grails.async.decorator.PromiseDecoratorLookupStrategy
 import spock.lang.Specification
 import spock.util.concurrent.PollingConditions
 
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -34,11 +35,14 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 
 import io.reactivex.rxjava3.core.Scheduler
+import io.reactivex.rxjava3.plugins.RxJavaPlugins
 import io.reactivex.rxjava3.schedulers.Schedulers
 
 import org.grails.async.factory.SynchronousPromise
@@ -58,6 +62,7 @@ class RxPromiseSpec extends Specification {
 
     void cleanup() {
         executors*.shutdownNow()
+        RxJavaPlugins.setErrorHandler(null)
     }
 
     void 'Test that the promise factory is of the correct type'() {
@@ -592,6 +597,45 @@ class RxPromiseSpec extends Specification {
         expect:
             factory.createPromise([task: { 'task' }, value: 'value', promise: existing], [explicit]).get() ==
                     [task: 'lookup-explicit-task', value: 'value', promise: 'promise']
+    }
+
+    void 'a task the scheduler does not accept fails its promise, and its error callback receives the failure'() {
+        given: 'a scheduler with one thread and room for one waiting task, and a task for each'
+            RxJavaPlugins.setErrorHandler { }
+            def executor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<Runnable>(1))
+            def factory = new RxPromiseFactory(Schedulers.from(executor))
+            def release = new CountDownLatch(1)
+            def started = new CountDownLatch(1)
+            Promise<String> running = factory.createPromise { started.countDown(); release.await(60, TimeUnit.SECONDS); 'running' }
+            assert started.await(30, TimeUnit.SECONDS)
+            Promise<String> waiting = factory.createPromise { 'waiting' }
+
+        when: 'a third task is created, with an error callback'
+            Promise<String> rejected = factory.createPromise { 'rejected' }
+            Promise recovered = rejected.onError { Throwable failure -> failure }
+            def received = recovered.get(30, TimeUnit.SECONDS)
+
+        then: 'the promise is done, and the callback received what the scheduler reported'
+            rejected.done
+            received instanceof RejectedExecutionException
+
+        when: 'the promise is read'
+            rejected.get(30, TimeUnit.SECONDS)
+
+        then:
+            ExecutionException e = thrown()
+            e.cause instanceof RejectedExecutionException
+
+        when: 'the scheduler has room again'
+            release.countDown()
+
+        then: 'the tasks it accepted finish'
+            running.get(30, TimeUnit.SECONDS) == 'running'
+            waiting.get(30, TimeUnit.SECONDS) == 'waiting'
+
+        cleanup:
+            release.countDown()
+            executor?.shutdownNow()
     }
 
     void 'a promise created without a task is completed by accept, and its callback receives the value'() {
