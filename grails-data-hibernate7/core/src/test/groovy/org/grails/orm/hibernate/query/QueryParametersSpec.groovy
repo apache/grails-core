@@ -253,4 +253,19 @@ class QueryParametersSpec extends Specification {
         alternatingResult == [1L, 'two', 3L]
         linkedResult == [1L, 'mid', 3L]
     }
+
+    void "of preserves typed ArrayList array containing an empty ArrayList"() {
+        given:
+        ArrayList[] lists = [new ArrayList(), new ArrayList([1L, 2L])] as ArrayList[]
+
+        when:
+        QueryParameters params = QueryParameters.of([lists: lists], null)
+        lists[0].add(99L)
+
+        then:
+        ArrayList[] stored = params.named()['lists'] as ArrayList[]
+        stored.length == 2
+        stored[0] == []
+        stored[1] == [1L, 2L]
+    }
 }

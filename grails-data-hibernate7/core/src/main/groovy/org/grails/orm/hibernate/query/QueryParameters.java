@@ -267,9 +267,6 @@ public record QueryParameters(
             return value.toString();
         }
         if (value instanceof Collection<?> coll) {
-            if (coll.isEmpty()) {
-                return Collections.emptyList();
-            }
             List<Object> converted = new ArrayList<>(coll.size());
             for (Object item : coll) {
                 converted.add(convertValue(item));
