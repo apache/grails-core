@@ -43,7 +43,6 @@ import org.grails.taglib.GrailsTagException;
 public abstract class GroovySyntaxTag implements GrailsTag {
 
     private static final String ERROR_NO_VAR_WITH_STATUS = "When using <g:each> with a [status] attribute, you must also define a [var]. eg. <g:each var=\"myVar\">";
-    private static final String ERROR_NO_VAR_WITH_COMPILE_STATIC = "When using <g:each> in CompileStatic mode, you must also define a [var]. eg. <g:each var=\"myVar\">";
     protected static final String ATTRIBUTE_IN = "in";
     protected static final String ATTRIBUTE_VAR = "var";
     protected static final String ATTRIBUTES_STATUS = "status";
@@ -54,6 +53,7 @@ public abstract class GroovySyntaxTag implements GrailsTag {
     protected GroovyPageParser parser;
 
     protected String foreachRenamedIt;
+    private String implicitItSuffix;
 
     @SuppressWarnings("rawtypes")
     public void init(Map context) {
@@ -146,11 +146,15 @@ public abstract class GroovySyntaxTag implements GrailsTag {
             out.println("int " + status + " = 0");
         }
         if (!hasVar) {
-            if (isCompileStaticMode()) {
-                throw new GrailsTagException(ERROR_NO_VAR_WITH_COMPILE_STATIC, parser.getPageName(), parser.getCurrentOutputLineNumber());
-            }
             var = "_it" + Math.abs(System.identityHashCode(this));
             foreachRenamedIt = var;
+            if (isCompileStaticMode()) {
+                implicitItSuffix = String.valueOf(parser.nextImplicitItIndex());
+                out.println("$grails_gsp_it" + implicitItSuffix + ":{");
+                out.println("final boolean $grails_gsp_hadIt" + implicitItSuffix + " = getBinding().hasVariable('it')");
+                out.println("final Object $grails_gsp_prevIt" + implicitItSuffix + " = $grails_gsp_hadIt" + implicitItSuffix + " ? getBinding().getVariable('it') : null");
+                out.println("try {");
+            }
         }
 
         String[] entryVars = null;
@@ -183,6 +187,22 @@ public abstract class GroovySyntaxTag implements GrailsTag {
             out.println("}");
         }
         out.println("}");
+        endImplicitItScope();
+    }
+
+    protected void endImplicitItScope() {
+        if (implicitItSuffix != null) {
+            out.println("} finally {");
+            out.println("if ($grails_gsp_hadIt" + implicitItSuffix + ") {");
+            out.println("changeItVariable($grails_gsp_prevIt" + implicitItSuffix + ")");
+            out.println("} else if (getBinding() instanceof org.grails.taglib.AbstractTemplateVariableBinding) {");
+            out.println("((org.grails.taglib.AbstractTemplateVariableBinding) getBinding()).getVariablesMap().remove('it')");
+            out.println("} else {");
+            out.println("getBinding().getVariables().remove('it')");
+            out.println("}");
+            out.println("}");
+            out.println("}");
+        }
     }
 
     protected String extractAttributeValue(String attr) {

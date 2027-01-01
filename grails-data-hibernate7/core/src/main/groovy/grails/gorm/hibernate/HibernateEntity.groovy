@@ -20,11 +20,15 @@ package grails.gorm.hibernate
 
 import groovy.transform.CompileStatic
 import groovy.transform.Generated
+import groovy.transform.stc.ClosureParams
+import groovy.transform.stc.SimpleType
 
 import org.codehaus.groovy.runtime.InvokerHelper
 
 import org.grails.datastore.gorm.GormEnhancer
 import org.grails.datastore.gorm.GormEntity
+import org.grails.datastore.gorm.GormRegistry
+import org.grails.datastore.gorm.GormStaticApi
 import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.types.Association
 import org.grails.datastore.mapping.model.types.ToOne
@@ -88,6 +92,38 @@ trait HibernateEntity<D> extends GormEntity<D> {
     @Generated
     static D findWithSql(CharSequence sql, Map args) {
         currentHibernateStaticApi().findWithSql(sql, args)
+    }
+
+    /**
+     * Execute a closure whose first argument is a reference to the current Hibernate {@link org.hibernate.Session}.
+     *
+     * @param callable the closure
+     * @return The result of the closure
+     */
+    @Generated
+    static <T> T withSession(@ClosureParams(value = SimpleType, options = 'org.hibernate.Session') Closure<T> callable) {
+        resolveHibernateOrGormStaticApi().withSession(callable)
+    }
+
+    /**
+     * Creates and binds a new Hibernate {@link org.hibernate.Session} for the scope of the given closure.
+     *
+     * @param callable the closure
+     * @return The result of the closure
+     */
+    @Generated
+    static <T> T withNewSession(@ClosureParams(value = SimpleType, options = 'org.hibernate.Session') Closure<T> callable) {
+        resolveHibernateOrGormStaticApi().withNewSession(callable)
+    }
+
+    @Generated
+    private static GormStaticApi<D> resolveHibernateOrGormStaticApi() {
+        Class<D> cls = (Class<D>) this
+        GormStaticApi<D> api = GormRegistry.instance.resolveStaticApi(cls)
+        if (api == null) {
+            throw new IllegalStateException("No GORM implementation configured for class [${cls.name}]. Ensure GORM has been initialized correctly")
+        }
+        api
     }
 
     @Generated

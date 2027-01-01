@@ -110,6 +110,16 @@ A page introduces names of its own through the `var` and `status` attributes of 
 Total: ${total}
 ----
 
+Iteration tags (`<g:each>`, `<g:collect>`, `<g:findAll>`, and `<g:grep>`) may also omit `var` and reference the implicit `it` variable inside the tag body, just as in dynamically compiled pages:
+
+[,xml]
+----
+<%@ page compileStatic="true" %>
+<g:each in="${books}">${it.title}</g:each>
+----
+
+The implicit `it` variable is scoped to the tag body, restores any enclosing `it` across nested loops, and does not leak outside the loop or weaken type checking of closure `it` parameters (including under `strict` mode). Because the implicit `it` variable is resolved dynamically from the page scope, specify an explicit `var` when iterating over a typed collection if you want compile-time property checking or operator support on the element variable.
+
 What such a name holds is decided by the tag when the page renders, so it is read dynamically rather than reported. Reading a member from it is fine; applying an operator to it is not, because nothing established what it holds:
 
 [,xml]

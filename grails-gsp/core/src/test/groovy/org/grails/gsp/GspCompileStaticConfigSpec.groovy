@@ -304,10 +304,190 @@ class GspCompileStaticConfigSpec extends Specification {
                 '<g:set var="total" value="${1}"/>${total}',
                 '<g:set var="total" value="${1}"/>${total.intValue()}',
                 '<g:set var="rows" value="${[]}"/><g:each in="${rows}" var="row">${row.name}</g:each>',
+                '<g:set var="rows" value="${[]}"/><g:each in="${rows}">${it.name}</g:each>',
                 '<g:each in="${[]}" var="book" status="i">${i}. ${book.title}</g:each>',
                 '<g:eachError bean="${[:]}" var="error">${error.field}</g:eachError>',
                 '<g:set var="showNav" value="${true}"/><g:if test="${showNav}">x</g:if>',
                 '<g:set var="a" value="${[:]}"/><g:set var="b" value="${a.k}"/>${b.deeper}',
+        ]
+    }
+
+    void 'g:each without explicit var compiles and renders under strict mode without leaking it elsewhere'() {
+        given:
+        GroovyPagesTemplateEngine engine = engineFor(
+                'grails.views.gsp.compileStatic': true,
+                'grails.views.gsp.compileStaticConfig.strict': true)
+
+        when:
+        GroovyPageTemplate withEach = compile(engine, '<%@ page model="List<Date> dates" %><g:each in="${dates}">${it.getTime()},</g:each>')
+        GroovyPageTemplate withoutEach = compile(engine, '<%@ page model="List<Date> dates" %>${it}')
+
+        then:
+        withEach.metaInfo.compilationException == null
+        render(withEach, [dates: [new Date(10L), new Date(20L)]]) == '10,20,'
+        withoutEach.metaInfo.compilationException.message.contains('The variable [it] is undeclared.')
+    }
+
+    void 'strict mode rejects it outside an implicit iteration tag body'() {
+        given:
+        GroovyPagesTemplateEngine engine = engineFor(
+                'grails.views.gsp.compileStatic': true,
+                'grails.views.gsp.compileStaticConfig.strict': true)
+
+        when:
+        GroovyPageTemplate template = compile(engine, source)
+
+        then:
+        template.metaInfo.compilationException != null
+        template.metaInfo.compilationException.message.contains('The variable [it] is undeclared.')
+
+        where:
+        source << [
+                '<%-- <g:each> --%>${it}',
+                '<x:each/>${it}',
+                '<g:each in="${[1, 2]}">${it}</g:each>:${it}',
+                '<g:each in="${it}">${it}</g:each>',
+        ]
+    }
+
+    void 'implicit it in g:each does not weaken type checking of closure it parameters under strict mode'() {
+        given:
+        GroovyPagesTemplateEngine engine = engineFor(
+                'grails.views.gsp.compileStatic': true,
+                'grails.views.gsp.compileStaticConfig.strict': true)
+
+        when:
+        GroovyPageTemplate template = compile(engine, source)
+
+        then:
+        template.metaInfo.compilationException != null
+        template.metaInfo.compilationException.message.contains(expectedError)
+
+        where:
+        source                                                                                                                   || expectedError
+        '<%@ page model="List<String> items" %><g:each in="${items}">${it}</g:each>${items.collect { it.foo }}'                  || 'No such property: foo for class: java.lang.String'
+        '<%@ page model="List<String> items" %><g:each in="${items}">${items.collect { it.foo }}</g:each>'                       || 'No such property: foo for class: java.lang.String'
+        '<%@ page model="List<String> items" %><g:each in="${items}">${items.collect { it.substring(1).noSuchMethod() }}</g:each>' || 'Cannot find matching method java.lang.String#noSuchMethod()'
+        '<%@ page model="String it = \'outer\'; List<String> items" %><g:each in="${items}">${items.collect { it.foo }}</g:each>' || 'No such property: foo for class: java.lang.String'
+        '<%@ page model="String it = \'outer\'" %>${it.nonExistent}<g:each in="${[\'inner\']}">${it}</g:each>'                   || 'No such property: nonExistent for class: java.lang.String'
+    }
+
+    void 'strict mode supports chained method calls and property accesses on implicit it'() {
+        given:
+        GroovyPagesTemplateEngine engine = engineFor(
+                'grails.views.gsp.compileStatic': true,
+                'grails.views.gsp.compileStaticConfig.strict': true)
+
+        when:
+        GroovyPageTemplate template = compile(engine, source)
+
+        then:
+        template.metaInfo.compilationException == null
+        render(template, model) == expected
+
+        where:
+        source                                                                                              || model                                             || expected
+        '<g:each in="${[\' hello \']}">${it.substring(1).trim().toUpperCase()}</g:each>'                    || [:]                                               || 'HELLO'
+        '<g:each in="${[[a: [b: [c: \'deep\']]]]}">${it.a.b.c}</g:each>'                                    || [:]                                               || 'deep'
+        '<g:each in="${[[a: \' hi \']]}">${it.a.trim().toUpperCase()}</g:each>'                             || [:]                                               || 'HI'
+        '<g:each in="${[\'hello\']}">${it.substring(1).bytes.length}</g:each>'                              || [:]                                               || '4'
+        '<g:each in="${[[a: [b: \'hi\']]]}">${it.get(\'a\').b.toUpperCase()}</g:each>'                      || [:]                                               || 'HI'
+        '<g:each in="${[\' hello \', null]}">${it?.substring(1)?.trim()?.toUpperCase()},</g:each>'          || [:]                                               || 'HELLO,null,'
+        '<g:collect in="${[\' hello \']}" expr="it">${it.substring(1).trim().toUpperCase()}</g:collect>'    || [:]                                               || 'HELLO'
+        '<g:findAll in="${[\' hello \']}" expr="true">${it.substring(1).trim().toUpperCase()}</g:findAll>'  || [:]                                               || 'HELLO'
+        '<g:grep in="${[\' hello \']}" filter="${~/.*hello.*/}">${it.substring(1).trim().toUpperCase()}</g:grep>' || [:]                                         || 'HELLO'
+        '<%@ page model="List<String> items" %><g:each in="${items}">${it.substring(1).trim().toUpperCase()}</g:each>' || [items: [' world ']]                  || 'WORLD'
+    }
+
+    void 'strict mode supports implicit it inside nested loops and tag bodies'() {
+        given:
+        GroovyPagesTemplateEngine engine = engineFor(
+                'grails.views.gsp.compileStatic': true,
+                'grails.views.gsp.compileStaticConfig.strict': true)
+
+        when:
+        GroovyPageTemplate template = compile(engine, source)
+
+        then:
+        template.metaInfo.compilationException == null
+        render(template) == expected
+
+        where:
+        source                                                                                     || expected
+        '<g:each in="${[1]}"><g:each in="${[2]}">${it}</g:each>:${it}</g:each>'                    || '2:1'
+        '<g:if test="${true}"><g:each in="${[\'a\', \'b\']}">${it}</g:each></g:if>'                || 'ab'
+        '<g:link action="index"><g:each in="${[\'a\', \'b\']}">${it}</g:each></g:link>'            || '<a href="/index">ab</a>'
+        '<g:each in="${[\'a\', \'b\']}"><g:link action="index">${it}</g:link></g:each>'            || '<a href="/index">a</a><a href="/index">b</a>'
+    }
+
+    void 'implicit it shadows a declared model field named it inside iteration tags while preserving it outside'() {
+        given:
+        GroovyPagesTemplateEngine engine = engineFor(
+                'grails.views.gsp.compileStatic': true,
+                'grails.views.gsp.compileStaticConfig.strict': true)
+
+        when:
+        GroovyPageTemplate template = compile(engine, source)
+
+        then:
+        template.metaInfo.compilationException == null
+        render(template, model) == expected
+
+        where:
+        source                                                                                                                                                                                  || model                  || expected
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}">${it}</g:each>:${it}'                                                                                       || [:]                    || 'outer:inner:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}">${it}</g:each>:${it}'                                                                                       || [it: 'supplied']       || 'supplied:inner:supplied'
+        '<%@ page model="Date it = new Date(123L)" %>${it.time}:<g:each in="${[\' hello \']}">${it.substring(1).trim().toUpperCase()}</g:each>:${it.time}'                                      || [:]                    || '123:HELLO:123'
+        '<%@ page model="List<String> it" %><g:each in="${it}">${it.toUpperCase()},</g:each>:${it.size()}'                                                                                      || [it: ['a', 'b']]       || 'A,B,:2'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[[name: \'O\', items: [\'I1\', \'I2\']]]}">${it.name}(<g:each in="${it.items}">${it},</g:each>):${it.name}</g:each>:${it}' || [:]                    || 'outer:O(I1,I2,):O:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:collect in="${[\'a\', \'b\']}" expr="it.toUpperCase()">${it},</g:collect>:${it}'                                                     || [:]                    || 'outer:A,B,:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:findAll in="${[\'alpha\', \'beta\']}" expr="it.startsWith(\'a\')">${it},</g:findAll>:${it}'                                          || [:]                    || 'outer:alpha,:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:grep in="${[\'alpha\', \'beta\']}" filter="${~/^b.*/}">${it},</g:grep>:${it}'                                                        || [:]                    || 'outer:beta,:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}"><g:link action="${it}">${it}</g:link></g:each>:${it}'                                                       || [:]                    || 'outer:<a href="/inner">inner</a>:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}">${this.it}/${it}</g:each>:${it}'                                                                            || [:]                    || 'outer:outer/inner:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}">${[1, 2].collect { n -> "${n}-${it}" }.join(\',\')}</g:each>:${it}'                                         || [:]                    || 'outer:1-inner,2-inner:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}"><% it = \'updated\' %>${it}</g:each>:${it}'                                                                 || [:]                    || 'outer:updated:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}">${(it = 7)}|${it}</g:each>:${it}'                                                                           || [:]                    || 'outer:7|7:outer'
+        '<%@ page model="String it = \'outer\'" %><% int counter = 10 %>${it}:<g:each in="${[\'inner\']}">${(it = counter++)}|${it}|${counter}</g:each>:${it}'                                   || [:]                    || 'outer:10|10|11:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}">${(it = \' hello \').trim()}|${it}</g:each>:${it}'                                                          || [:]                    || 'outer:hello| hello :outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}"><% def x = (it = \'chained\') %>${x}|${it}</g:each>:${it}'                                                  || [:]                    || 'outer:chained|chained:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}">${[1, 2].collect { n -> (it = n) }.join(\',\')}|${it}</g:each>:${it}'                                      || [:]                    || 'outer:1,2|2:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}"><% def b; (it, b) = [5, 6] %>${it},${b}</g:each>:${it}'                                                    || [:]                    || 'outer:5,6:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}"><% def b; (b, it) = [5, 6] %>${b},${it}</g:each>:${it}'                                                    || [:]                    || 'outer:5,6:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}"><% def b; (it, b) = [it, 6] %>${it},${b}</g:each>:${it}'                                                   || [:]                    || 'outer:inner,6:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}"><% (it, it) = [5, 6] %>${it}</g:each>:${it}'                                                                || [:]                    || 'outer:6:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[null, \'kept\']}">${(it ?= \'fallback\')}|${it},</g:each>:${it}'                                                         || [:]                    || 'outer:fallback|fallback,kept|kept,:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[[a: 1]]}"><% it.a = 2 %>${it.a}</g:each>:${it}'                                                                          || [:]                    || 'outer:2:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'outerLoop\']}"><g:each in="${[\'innerLoop\']}">${(it = 7)}|${it}</g:each>:${it}</g:each>:${it}'                        || [:]                    || 'outer:7|7:outerLoop:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'outerLoop\']}"><g:each in="${[\'innerLoop\']}"><% def b; (it, b) = [5, 6] %>${it},${b}</g:each>:${it}</g:each>:${it}'  || [:]                    || 'outer:5,6:outerLoop:outer'
+        '<%@ page model="String it = \'outer\'" %><% int calls = 0; def pair = { -> calls++; [5, 6] } %>${it}:<g:each in="${[\'inner\']}"><% def b; (it, b) = pair() %>${it},${b}|${calls}</g:each>:${it}' || [:]          || 'outer:5,6|1:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}"><% def b; def res = ((it, b) = [5, 6]) %>${res}|${it},${b}</g:each>:${it}'                                  || [:]                    || 'outer:[5, 6]|5,6:outer'
+        '<%@ page model="String it = \'outer\'" %><g:each in="${[\'inner\']}"><% def (it, b) = [5, 6]; out.print("${it},${b}") %></g:each>:${it}'                                               || [:]                    || '5,6:outer'
+        '<%@ page model="String it = \'outer\'" %><g:each in="${[\'inner\']}"><% def it = \'local\'; out.print(it) %></g:each>:${it}'                                                            || [:]                    || 'local:outer'
+        '<%@ page model="String it = \'outer\'; List<String> items" %><g:each in="${[\'inner\']}">${items.collect { it.toUpperCase() }.join(\',\')}:${items.collect { it -> it.toLowerCase() }.join(\',\')}:${it}</g:each>:${it}' || [items: ['a', 'B']] || 'A,B:a,b:inner:outer'
+    }
+
+    void 'operators on implicit it inside g:each report unknown type even when a model field named it exists'() {
+        given:
+        GroovyPagesTemplateEngine engine = engineFor(
+                'grails.views.gsp.compileStatic': true,
+                'grails.views.gsp.compileStaticConfig.strict': true)
+
+        when:
+        GroovyPageTemplate template = compile(engine, source)
+
+        then:
+        template.metaInfo.compilationException != null
+        template.metaInfo.compilationException.message.contains('is not known here')
+        !template.metaInfo.compilationException.message.contains('BUG!')
+        !template.metaInfo.compilationException.message.contains('groovy.lang.Binding')
+
+        where:
+        source << [
+                '<%@ page model="String it = \'outer\'" %><g:each in="${[1, 2]}">${it + 1}</g:each>',
+                '<%@ page model="String it = \'outer\'" %><g:each in="${[\'a\']}"><% it += \'b\' %>${it}</g:each>',
+                '<%@ page model="String it = \'outer\'" %><g:each in="${[1, 2]}">${it[0]}</g:each>',
+                '<%@ page model="Date it = new Date(0L)" %><g:each in="${[1, 2]}">${it * 2}</g:each>',
         ]
     }
 
@@ -714,9 +894,13 @@ class GspCompileStaticConfigSpec extends Specification {
 
 class ConfigSampleTagLib {
 
-    static returnObjectForTags = ['message']
+    static returnObjectForTags = ['message', 'link']
 
     Closure message = { attrs ->
         "Hello ${attrs.code}"
+    }
+
+    Closure link = { attrs, body ->
+        "<a href=\"/${attrs.action}\">${body()}</a>"
     }
 }

@@ -90,6 +90,142 @@ class GspCompileStaticSpec extends Specification {
         compileStatic << [true, false]
     }
 
+    def "should support g:each without explicit var in both compilation modes"() {
+        given:
+        def template = """<%@ model="List<Date> dates" compileStatic="$compileStatic"%><g:each in="\${dates}">\${it.time},</g:each>"""
+        def model = [dates: [new Date(123L), new Date(456L), new Date(789L)]]
+        when:
+        def rendered = renderTemplate(template, model, compileStatic)
+        then:
+        rendered == '123,456,789,'
+        where:
+        compileStatic << [true, false]
+    }
+
+    def "should support nested g:each without explicit var in both compilation modes"() {
+        given:
+        def template = """<%@ compileStatic="$compileStatic"%><g:each in="\${groups}">\${it.name}:<g:each in="\${it.items}">\${it},</g:each>;</g:each>"""
+        def model = [groups: [[name: 'a', items: ['x', 'y']], [name: 'b', items: ['z']]]]
+        when:
+        def rendered = renderTemplate(template, model, compileStatic)
+        then:
+        rendered == 'a:x,y,;b:z,;'
+        where:
+        compileStatic << [true, false]
+    }
+
+    def "should restore outer implicit it after nested g:each in compileStatic mode"() {
+        given:
+        def template = '<%@ compileStatic="true"%><g:each in="${[1]}"><g:each in="${[2]}">${it}</g:each>:${it}</g:each>'
+        when:
+        def rendered = renderTemplate(template, [:], true)
+        then:
+        rendered == '2:1'
+    }
+
+    def "should restore outer object implicit it after nested g:each in compileStatic mode"() {
+        given:
+        def template = '<%@ compileStatic="true"%><g:each in="${outer}"><g:each in="${it.inner}">${it.name}</g:each>:${it.name}</g:each>'
+        def model = [outer: [[name: 'O', inner: [[name: 'I']]]]]
+        when:
+        def rendered = renderTemplate(template, model, true)
+        then:
+        rendered == 'I:O'
+    }
+
+    def "should support implicit it inside g:if and tag bodies in compileStatic mode"() {
+        when:
+        def rendered = renderTemplate(template, [:], true)
+        then:
+        rendered == expected
+        where:
+        template                                                                                                     || expected
+        '<%@ compileStatic="true"%><g:if test="${true}"><g:each in="${[\'a\', \'b\']}">${it}</g:each></g:if>'         || 'ab'
+        '<%@ compileStatic="true"%><g:link action="index"><g:each in="${[\'a\', \'b\']}">${it}</g:each></g:link>'     || '<a href="/index">ab</a>'
+        '<%@ compileStatic="true"%><g:wrap><g:each in="${[\'a\', \'b\']}">${it}</g:each></g:wrap>'                   || '[ab]'
+        '<%@ compileStatic="true"%><g:each in="${[\'a\', \'b\']}"><g:wrap>${it}</g:wrap></g:each>'                   || '[a][b]'
+    }
+
+    def "should restore outer implicit it after nested g:collect, g:findAll, and g:grep in compileStatic mode"() {
+        given:
+        def model = [outer: ['O'], items: ['alpha', 'beta']]
+        when:
+        def rendered = renderTemplate(template, model, true)
+        then:
+        rendered == expected
+        where:
+        template                                                                                                                                      || expected
+        '<%@ compileStatic="true"%><g:each in="${outer}"><g:collect in="${items}" expr="it.toUpperCase()">${it},</g:collect>:${it}</g:each>'           || 'ALPHA,BETA,:O'
+        '<%@ compileStatic="true"%><g:each in="${outer}"><g:findAll in="${items}" expr="it.startsWith(\'a\')">${it},</g:findAll>:${it}</g:each>'       || 'alpha,:O'
+        '<%@ compileStatic="true"%><g:each in="${outer}"><g:grep in="${items}" filter="${~/^b.*/}">${it},</g:grep>:${it}</g:each>'                     || 'beta,:O'
+    }
+
+    def "should support g:each without explicit var alongside closures using it in compileStatic mode"() {
+        given:
+        def template = '''<%@ compileStatic="true"%><g:each in="${groups}">${it.name}:${it.items.collect { it.toString().toUpperCase() }.join('/')}:${it.items.collect { it -> it.toString().toLowerCase() }.join('/')};</g:each>'''
+        def model = [groups: [[name: 'g1', items: ['a', 'B']]]]
+        when:
+        def rendered = renderTemplate(template, model, true)
+        then:
+        rendered == 'g1:A/B:a/b;'
+    }
+
+    def "should support g:each with var and status in compileStatic mode"() {
+        given:
+        def template = '''<%@ compileStatic="true"%><g:each in="${items}" var="item" status="idx">${idx}:${item.name},</g:each>'''
+        def model = [items: [[name: 'first'], [name: 'second']]]
+        when:
+        def rendered = renderTemplate(template, model, true)
+        then:
+        rendered == '0:first,1:second,'
+    }
+
+    def "should support g:collect, g:findAll, and g:grep without explicit var in compileStatic mode"() {
+        given:
+        def model = [items: ['alpha', 'beta', 'apricot']]
+        when:
+        def rendered = renderTemplate(template, model, true)
+        then:
+        rendered == expected
+        where:
+        template                                                                                           || expected
+        '<%@ model="List<String> items"%><g:collect in="${items}" expr="it.toUpperCase()">${it},</g:collect>' || 'ALPHA,BETA,APRICOT,'
+        '<%@ model="List<String> items"%><g:findAll in="${items}" expr="it.startsWith(\'a\')">${it},</g:findAll>' || 'alpha,apricot,'
+        '<%@ model="List<String> items"%><g:grep in="${items}" filter="${~/^a.*/}">${it},</g:grep>'       || 'alpha,apricot,'
+    }
+
+    def "implicit it restoration locals do not shadow user model or loop variables"() {
+        given:
+        def modelTemplate = '''<%@ model="String _prevIt1"%>${_prevIt1}:<g:each in="${[1,2]}">${it}</g:each>:${_prevIt1}'''
+        def varTemplate = '''<%@ compileStatic="true"%><g:each in="${['x']}" var="_hadIt1">${_hadIt1}:<g:each in="${[1,2]}">${it}</g:each>:${_hadIt1}</g:each>'''
+
+        when:
+        def renderedModel = renderTemplate(modelTemplate, [_prevIt1: 'model', it: 'orig'], true)
+        def renderedVar = renderTemplate(varTemplate, [:], true)
+
+        then:
+        renderedModel == 'model:12:model'
+        renderedVar == 'x:12:x'
+    }
+
+    def "implicit it shadows a declared model field named it inside iteration tags and tag bodies"() {
+        when:
+        def rendered = renderTemplate(template, model, true)
+
+        then:
+        rendered == expected
+
+        where:
+        template                                                                                                                                      || model            || expected
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}">${it}</g:each>:${it}'                                             || [:]              || 'outer:inner:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}"><g:wrap>${it}</g:wrap></g:each>:${it}'                            || [:]              || 'outer:[inner]:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'x\']}"><g:collect in="${[\'a\', \'b\']}" expr="it.toUpperCase()">${it},</g:collect>:${it}</g:each>:${it}' || [:] || 'outer:A,B,:x:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\' hello \']}">${it.substring(1).trim().toUpperCase()}</g:each>:${it}'         || [:]              || 'outer:HELLO:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}">${it}</g:each>:${it}'                                             || [it: 'override'] || 'override:inner:override'
+        '<%@ page model="String it = \'outer\'" %><% int counter = 10 %>${it}:<g:each in="${[\'inner\']}"><g:wrap>${(it = counter++)}|${it}|${counter}</g:wrap>:${it}</g:each>:${it}' || [:] || 'outer:[10|10|11]:10:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}"><g:wrap><% def b; (it, b) = [5, 6] %>${it},${b}</g:wrap>:${it}</g:each>:${it}'                   || [:] || 'outer:[5,6]:5:outer'
+    }
+
     def "should support message tag invocation"() {
         given:
         def template = '<%@ compileStatic="true"%>${' + (gDotPrefix ? 'g.' : '') + '''message(code:'World')}'''
@@ -380,9 +516,17 @@ Date d4=new Date(123L)
 }
 
 class SampleTagLib {
-    static returnObjectForTags = ['message']
+    static returnObjectForTags = ['message', 'wrap', 'link']
 
     Closure message = { attrs ->
         "Hello ${attrs.code}"
+    }
+
+    Closure wrap = { attrs, body ->
+        "[${body()}]"
+    }
+
+    Closure link = { attrs, body ->
+        "<a href=\"/${attrs.action}\">${body()}</a>"
     }
 }

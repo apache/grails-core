@@ -38,6 +38,8 @@ class HibernateEntityTraitGeneratedSpec extends Specification {
         Club.getDeclaredMethod('findAllWithSql', CharSequence, Map).isAnnotationPresent(Generated)
         Club.getDeclaredMethod('findWithSql', CharSequence).isAnnotationPresent(Generated)
         Club.getDeclaredMethod('findWithSql', CharSequence, Map).isAnnotationPresent(Generated)
+        Club.getDeclaredMethod('withSession', Closure).isAnnotationPresent(Generated)
+        Club.getDeclaredMethod('withNewSession', Closure).isAnnotationPresent(Generated)
     }
 
 }

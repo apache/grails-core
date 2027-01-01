@@ -22,6 +22,8 @@ package grails.gorm.api
 import groovy.transform.CompileStatic
 import groovy.transform.NamedParam
 import groovy.transform.NamedParams
+import groovy.transform.stc.ClosureParams
+import groovy.transform.stc.SimpleType
 
 import jakarta.persistence.LockModeType
 
@@ -525,7 +527,7 @@ interface GormStaticOperations<D> {
      * @param callable the closure
      * @return The result of the closure
      */
-    <T> T  withDatastoreSession(Closure<T> callable)
+    <T> T withDatastoreSession(@ClosureParams(value = SimpleType, options = 'org.grails.datastore.mapping.core.Session') Closure<T> callable)
 
     /**
      * Executes the closure within the context of a transaction, creating one if none is present or joining
@@ -537,7 +539,7 @@ interface GormStaticOperations<D> {
      * @see #withNewTransaction(Closure)
      * @see #withNewTransaction(Map, Closure)
      */
-    <T> T  withTransaction(Closure<T> callable)
+    <T> T withTransaction(@ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T> callable)
 
     /**
      * Executes the closure within the context of a new transaction
@@ -548,7 +550,7 @@ interface GormStaticOperations<D> {
      * @see #withTransaction(Map, Closure)
      * @see #withNewTransaction(Map, Closure)
      */
-    <T> T  withNewTransaction(Closure<T> callable)
+    <T> T withNewTransaction(@ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T> callable)
 
     /**
      * Executes the closure within the context of a transaction which is
@@ -573,7 +575,7 @@ interface GormStaticOperations<D> {
      * @see #withNewTransaction(Map, Closure)
      * @see #withTransaction(Closure)
      */
-    <T> T  withTransaction(Map transactionProperties, Closure<T> callable)
+    <T> T withTransaction(Map transactionProperties, @ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T> callable)
 
     /**
      * Executes the closure within the context of a new transaction which is
@@ -600,7 +602,7 @@ interface GormStaticOperations<D> {
      * @see #withTransaction(Closure)
      * @see #withTransaction(Map, Closure)
      */
-    <T> T  withNewTransaction(Map transactionProperties, Closure<T> callable)
+    <T> T withNewTransaction(Map transactionProperties, @ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T> callable)
 
     /**
      * Executes the closure within the context of a transaction for the given {@link org.springframework.transaction.TransactionDefinition}
@@ -608,7 +610,7 @@ interface GormStaticOperations<D> {
      * @param callable The closure to call
      * @return The result of the closure execution
      */
-    <T> T withTransaction(TransactionDefinition definition, Closure<T> callable)
+    <T> T withTransaction(TransactionDefinition definition, @ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T> callable)
 
     /**
      * Creates and binds a new session for the scope of the given closure

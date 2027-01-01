@@ -30,6 +30,8 @@ import java.util.Objects;
 import javax.sql.DataSource;
 
 import groovy.lang.Closure;
+import groovy.transform.stc.ClosureParams;
+import groovy.transform.stc.SimpleType;
 import org.codehaus.groovy.runtime.DefaultGroovyMethods;
 
 import jakarta.persistence.PersistenceException;
@@ -208,7 +210,8 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
     }
 
     @Override
-    public <T> T execute(Closure<T> callable) {
+    public <T> T execute(
+            @ClosureParams(value = SimpleType.class, options = "org.hibernate.Session") Closure<T> callable) {
         @SuppressWarnings("unchecked")
         HibernateCallback<T> hibernateCallback =
                 (HibernateCallback<T>) DefaultGroovyMethods.asType(callable, HibernateCallback.class);
@@ -217,7 +220,8 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
 
     @SuppressWarnings("PMD.DataflowAnomalyAnalysis")
     @Override
-    public <T> T executeWithNewSession(final Closure<T> callable) {
+    public <T> T executeWithNewSession(
+            @ClosureParams(value = SimpleType.class, options = "org.hibernate.Session") final Closure<T> callable) {
         SessionHolder sessionHolder = (SessionHolder) txResources.getResource(sessionFactory);
         SessionHolder previousHolder = sessionHolder;
         ConnectionHolder previousConnectionHolder =
@@ -314,7 +318,9 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
     }
 
     @Override
-    public <T1> T1 executeWithExistingOrCreateNewSession(SessionFactory sessionFactory, Closure<T1> callable) {
+    public <T1> T1 executeWithExistingOrCreateNewSession(
+            SessionFactory sessionFactory,
+            @ClosureParams(value = SimpleType.class, options = "org.hibernate.Session") Closure<T1> callable) {
         SessionHolder sessionHolder = (SessionHolder) txResources.getResource(sessionFactory);
         if (sessionHolder == null) {
             return executeWithNewSession(callable);

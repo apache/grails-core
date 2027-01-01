@@ -34,6 +34,8 @@
 package org.grails.orm.hibernate
 
 import groovy.transform.CompileStatic
+import groovy.transform.stc.ClosureParams
+import groovy.transform.stc.SimpleType
 import groovy.util.logging.Slf4j
 
 import org.grails.datastore.mapping.query.Query as GormQuery
@@ -186,7 +188,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     }
 
     @Override
-    <T> T withNewSession(Closure<T> callable) {
+    <T> T withNewSession(@ClosureParams(value = SimpleType, options = 'org.hibernate.Session') Closure<T> callable) {
         inConnectionScope {
             if (persistentEntity.isMultiTenant()) {
                 return ((HibernateDatastore) datastore).withNewSession(callable)
@@ -200,7 +202,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     }
 
     @Override
-    <T> T withSession(Closure<T> callable) {
+    <T> T withSession(@ClosureParams(value = SimpleType, options = 'org.hibernate.Session') Closure<T> callable) {
         inConnectionScope {
             if (persistentEntity.isMultiTenant()) {
                 return ((HibernateDatastore) datastore).withSession(callable)

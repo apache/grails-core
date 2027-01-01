@@ -160,6 +160,7 @@ public class GroovyPageParser implements Tokens {
     private String sourceName; // last segment of the file name (eg- index.gsp)
     private boolean finalPass = false;
     private int tagIndex;
+    private int implicitItIndex;
     private Map<Object, Object> tagContext;
     private Stack<TagMeta> tagMetaStack = new Stack<>();
     private GrailsTagRegistry tagRegistry = GrailsTagRegistry.getInstance();
@@ -533,6 +534,7 @@ public class GroovyPageParser implements Tokens {
         scan.reset();
         previousContentWasNonWhitespace = false;
         currentlyBufferingWhitespace = false;
+        implicitItIndex = 0;
         page();
 
         out.close();
@@ -1815,5 +1817,9 @@ public class GroovyPageParser implements Tokens {
 
     public boolean isModelFieldsMode() {
         return modelFieldsMode;
+    }
+
+    public int nextImplicitItIndex() {
+        return ++implicitItIndex;
     }
 }
