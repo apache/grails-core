@@ -35,6 +35,7 @@ import org.springframework.core.type.AnnotationMetadata
 import org.springframework.stereotype.Component
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.web.servlet.i18n.SessionLocaleResolver
+import spock.lang.Shared
 import spock.lang.Specification
 import spock.util.EmbeddedSpecRunner
 import spock.util.environment.RestoreSystemProperties
@@ -44,6 +45,7 @@ import grails.config.Settings
 import grails.persistence.Entity
 import grails.rest.web.routes.scanned.ScannedRouteUrlMappingsHolder
 import grails.testing.gorm.DataTest
+import grails.testing.web.UrlMappingsUnitTest
 import grails.testing.web.controllers.ControllerUnitTest
 import grails.web.mapping.LinkGenerator
 import grails.web.mapping.UrlMappingsHolder
@@ -119,6 +121,24 @@ class WebTraitBeanRoutesSpec extends Specification {
     void "a controller the test uses in each feature is registered once, with bean definition overriding #mode"() {
         expect:
         runs(ControllerInEachFeatureRouteSpec, overriding, 2)
+
+        where:
+        overriding << [true, false]
+        mode = overriding ? 'allowed' : 'disabled'
+    }
+
+    void "a URL mappings test gets a URL mappings holder of the URL mappings it tests in each feature, with bean definition overriding #mode"() {
+        expect:
+        runs(UrlMappingsInEachFeatureRouteSpec, overriding, 2)
+
+        where:
+        overriding << [true, false]
+        mode = overriding ? 'allowed' : 'disabled'
+    }
+
+    void "a URL mappings test replaces the URL mappings holder the test registers, with bean definition overriding #mode"() {
+        expect:
+        runs(UrlMappingsReplaceDeclaredHolderRouteSpec, overriding)
 
         where:
         overriding << [true, false]
@@ -355,6 +375,55 @@ class ControllerInEachFeatureRouteSpec extends Specification implements Controll
     }
 }
 
+class UrlMappingsInEachFeatureRouteSpec extends Specification implements UrlMappingsUnitTest<TraitRouteUrlMappings> {
+
+    @Shared
+    UrlMappingsHolder firstHolder
+
+    Class[] getControllersToMock() {
+        [TraitRouteController] as Class[]
+    }
+
+    void 'the URL mappings are mapped for the first feature'() {
+        expect:
+        ((DefaultListableBeanFactory) applicationContext.beanFactory).allowBeanDefinitionOverriding ==
+                Boolean.parseBoolean(System.getProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, 'true'))
+        assertUrlMapping('/route-each', controller: 'traitRoute', action: 'index')
+        applicationContext.getBean('grailsLinkGenerator', LinkGenerator).link(controller: 'traitRoute', action: 'index') == '/route-each'
+
+        cleanup:
+        firstHolder = urlMappingsHolder
+    }
+
+    void 'and for the second, by another URL mappings holder, which the link generator links with'() {
+        expect:
+        !urlMappingsHolder.is(firstHolder)
+        assertUrlMapping('/route-each', controller: 'traitRoute', action: 'index')
+        applicationContext.getBean('grailsLinkGenerator', LinkGenerator).link(controller: 'traitRoute', action: 'index') == '/route-each'
+    }
+}
+
+class UrlMappingsReplaceDeclaredHolderRouteSpec extends Specification implements UrlMappingsUnitTest<TraitRouteUrlMappings> {
+
+    Closure doWithSpring() {
+        { ->
+            grailsUrlMappingsHolder(RouteUrlMappingsHolder)
+        }
+    }
+
+    Class[] getControllersToMock() {
+        [TraitRouteController] as Class[]
+    }
+
+    void 'the URL mappings holder the test registers is replaced with one of the URL mappings it tests'() {
+        expect:
+        ((DefaultListableBeanFactory) applicationContext.beanFactory).allowBeanDefinitionOverriding ==
+                Boolean.parseBoolean(System.getProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, 'true'))
+        !(urlMappingsHolder instanceof RouteUrlMappingsHolder)
+        assertForwardUrlMapping('/route-each', controller: 'traitRoute', action: 'index')
+    }
+}
+
 /** The assertions of a route of DataTest, which hold with bean definition overriding allowed and disabled. */
 abstract class DataTraitRouteSpec extends Specification implements DataTest {
 
@@ -450,6 +519,13 @@ class TraitRouteController {
 @Entity
 class TraitRouteBook {
     String title
+}
+
+class TraitRouteUrlMappings {
+
+    static mappings = {
+        '/route-each'(controller: 'traitRoute', action: 'index')
+    }
 }
 
 class RouteUrlMappingsHolder extends DefaultUrlMappingsHolder {

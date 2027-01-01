@@ -27,6 +27,7 @@ import org.springframework.beans.factory.config.BeanDefinition
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor
+import org.springframework.beans.factory.support.DefaultSingletonBeanRegistry
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.annotation.AnnotationConfigRegistry
 import org.springframework.context.annotation.Configuration
@@ -87,6 +88,26 @@ final class UnitTestBeans {
         }
         // a singleton registered by hand, which has no definition to take the place of
         false
+    }
+
+    /**
+     * Removes whatever is registered under a name, so that a unit test trait that replaces the bean of the name, whoever
+     * registered it, registers its own in its place rather than over it, and the context need not allow a bean
+     * definition to be overridden: the alias of the name, or the definition under it, whose singleton is destroyed with
+     * it, or a singleton registered by hand.
+     *
+     * @param beanFactory the bean factory of the test's context
+     * @param name the name, or an alias, of the bean
+     */
+    static void remove(ConfigurableListableBeanFactory beanFactory, String name) {
+        BeanDefinitionRegistry registry = (BeanDefinitionRegistry) beanFactory
+        if (registry.isAlias(name)) {
+            registry.removeAlias(name)
+        } else if (registry.containsBeanDefinition(name)) {
+            registry.removeBeanDefinition(name)
+        } else if (beanFactory.containsSingleton(name) && beanFactory instanceof DefaultSingletonBeanRegistry) {
+            ((DefaultSingletonBeanRegistry) beanFactory).destroySingleton(name)
+        }
     }
 
     /**
