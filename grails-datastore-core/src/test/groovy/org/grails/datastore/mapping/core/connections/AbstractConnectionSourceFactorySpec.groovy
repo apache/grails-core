@@ -56,10 +56,37 @@ class AbstractConnectionSourceFactorySpec extends Specification {
         connectionSource.settings.custom.types.contains(marshaller)
     }
 
+    void "buildSettings(name, configuration) builds the settings create(name, configuration) creates the connection source with"() {
+        given:
+        def tenantResolver = Mock(TenantResolver)
+        def marshaller = Mock(CustomTypeMarshaller)
+        def factory = new RecordingConnectionSourceFactory()
+        factory.setTenantResolver(tenantResolver)
+        factory.setCustomTypes([marshaller])
+        PropertyResolver configuration = new StandardEnvironment()
+
+        when:
+        def settings = factory.buildSettings(ConnectionSource.DEFAULT, configuration)
+
+        then: 'the injected collaborators are applied, as create applies them'
+        settings.multiTenancy.tenantResolver.is(tenantResolver)
+        settings.custom.types == [marshaller]
+
+        and: 'no connection source was created to build them'
+        factory.created.empty
+
+        and: 'they are the settings the connection source is created with'
+        factory.create(ConnectionSource.DEFAULT, configuration).settings.custom.types == settings.custom.types
+        factory.created == [ConnectionSource.DEFAULT]
+    }
+
     private static class RecordingConnectionSourceFactory extends AbstractConnectionSourceFactory<Object, ConnectionSourceSettings> {
+
+        final List<String> created = []
 
         @Override
         ConnectionSource<Object, ConnectionSourceSettings> create(String name, ConnectionSourceSettings settings) {
+            created << name
             return new DefaultConnectionSource<Object, ConnectionSourceSettings>(name, new Object(), settings)
         }
 
