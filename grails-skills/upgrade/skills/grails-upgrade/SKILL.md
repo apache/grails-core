@@ -1201,7 +1201,7 @@ Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document th
 
 # Grails 7.1.0
 
-The sections of this part come from the guide chapter "Upgrading from Grails 7.0 to Grails 7.1". The first five change what an application does by default, break compilation, or deprecate an API. The rest are additions that change nothing until the application uses them.
+The sections of this part come from the guide chapter "Upgrading from Grails 7.0 to Grails 7.1". The first seven change what an application does by default, break compilation, or deprecate an API. The rest are additions that change nothing until the application uses them.
 
 ## Invokedynamic is disabled by the Grails Gradle plugins
 
@@ -1295,6 +1295,23 @@ grails:
 - Search `application.yml` for `server.servlet.context-path`. If it is set, search the functional tests that extend `ContainerGebSpec` and their Geb pages for URLs.
 - Page URLs stay relative to the context root, such as `static url = 'greeting'`. Do not include the context path in them. With the context path `/myapp`, `to(GreetingPage)` resolves to `http://host:port/myapp/greeting`.
 - The guide gives no setting that restores the previous base URL.
+
+## Data services and the data source of the domain class
+
+A GORM data service that doesn't name a connection uses the data source that its domain class names with `datasource`, such as `datasource 'lookup'`. No change is required. Previously the service failed with `No Session found for current thread` unless it had `@Transactional(connection = 'lookup')`. You can keep the annotation.
+
+This doesn't apply to a domain class that lists its data sources with `datasources([...])`:
+
+- The list contains `DEFAULT`: the service uses the default data source, as before. No change is required.
+- The list doesn't contain `DEFAULT`, such as `datasources(['lookup', 'auditing'])`: the service still needs the annotation, as before:
+
+```groovy
+@Service(ZipCode)
+@Transactional(connection = 'lookup')
+abstract class ZipCodeService {
+    abstract ZipCode save(ZipCode zipCode)
+}
+```
 
 ## Audit annotations
 

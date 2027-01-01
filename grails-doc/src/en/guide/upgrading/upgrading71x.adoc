@@ -801,6 +801,25 @@ grails:
 
 See the {gspTagsRef}flashMessages.html[flashMessages] tag reference for full details.
 
+===== 2.12 Data Services Use the Data Source of Their Domain Class
+
+A GORM data service that doesn't name a connection now uses the data source that its domain class names with `datasource`, such as `datasource 'lookup'`. Previously you had to add `@Transactional(connection = 'lookup')` to the service, or it failed with `No Session found for current thread`. You can keep the annotation.
+
+This doesn't apply to a domain class that lists its data sources:
+
+* *The list contains `DEFAULT`*, such as `datasources(['lookup', 'DEFAULT'])`: the service uses the default data source, as before.
+* *The list doesn't contain `DEFAULT`*, such as `datasources(['lookup', 'auditing'])`: name the connection on the service, as before.
+
+[source,groovy]
+----
+@Service(ZipCode)
+@Transactional(connection = 'lookup')
+abstract class ZipCodeService {
+
+    abstract ZipCode save(ZipCode zipCode)
+}
+----
+
 [[grails-7-1-1]]
 === Grails 7.1.1
 
