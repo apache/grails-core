@@ -114,9 +114,10 @@ dependencies {
     testImplementation 'jakarta.servlet:jakarta.servlet-api', {
         // test: the web application context of the open-session-in-view specs
     }
-    testImplementation platform(project(':grails-hibernate7-bom'))
-    testImplementation project(':grails-data-hibernate7'), {
-        // test: GORM for Hibernate beside GORM for MongoDB, whose beans keep the names both register
+    testImplementation project(':grails-data-hibernate5'), {
+        // test: GORM for Hibernate beside GORM for MongoDB, whose beans keep the names both register. Hibernate 5 is
+        // the one the Grails BOM of this module manages; Hibernate 7 beside GORM for MongoDB is tested by the
+        // grails-test-examples-mongodb-hibernate7 application, which selects the Hibernate 7 BOM
     }
     testRuntimeOnly 'com.h2database:h2'
     testRuntimeOnly 'org.apache.tomcat:tomcat-jdbc'

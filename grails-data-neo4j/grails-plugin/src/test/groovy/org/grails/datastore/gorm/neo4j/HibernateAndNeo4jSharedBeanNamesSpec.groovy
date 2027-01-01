@@ -40,11 +40,15 @@ import spock.lang.Specification
 import spock.lang.Unroll
 
 /**
- * Pins which datastore owns each name that GORM for Hibernate and GORM for Neo4j both register, in an application
+ * Pins which datastore owns each name that GORM for Hibernate 5 and GORM for Neo4j both register, in an application
  * with both, with each alone as the control. The rows are those measured in applications of the released versions,
  * where GORM for Hibernate kept {@code transactionManager}, {@code grailsDatastoreEventPublisher} and
  * {@code grailsDomainClassMappingContext}, and GORM for Neo4j took {@code transactionManager} only where no GORM for
  * Hibernate was loaded; a row that differs from them says why.
+ *
+ * <p>GORM for Hibernate 5 is the one the Grails BOM of this module manages. The auto-configuration of GORM for
+ * Hibernate 7 has the same name, and is ordered the same way; no Grails BOM manages both GORM for Hibernate 7 and the
+ * Neo4j driver and harness GORM for Neo4j needs, so no project of this build has both.</p>
  *
  * <p>The auto-configurations are imported in the order opposite to the one Spring Boot reads them in, so a row holds
  * only because Spring Boot reads the auto-configuration of GORM for Neo4j after the one of GORM for Hibernate.</p>
@@ -73,7 +77,8 @@ class HibernateAndNeo4jSharedBeanNamesSpec extends Specification {
         BOTH      | 'grailsDomainClassMappingContext.aliasOf' || '-'
         BOTH      | 'grailsDomainClassMappingContext.owner'   || 'hibernate'
         BOTH      | 'grailsDatastoreEventPublisher.count'     || 1
-        BOTH      | 'grailsDatastoreEventPublisher.heldBy'    || ['hibernate', 'neo4j']
+        // the Hibernate 5 datastore publishes through a publisher of its own, as it always has
+        BOTH      | 'grailsDatastoreEventPublisher.heldBy'    || ['neo4j']
         BOTH      | 'persistenceContextInterceptors'          || ['persistenceInterceptor']
         BOTH      | 'persistenceInterceptor.class'            || 'org.grails.datastore.gorm.support.AggregatePersistenceContextInterceptor'
         BOTH      | 'proxyHandler.class'                      || 'ProxyHandlerAdapter'
@@ -105,7 +110,7 @@ class HibernateAndNeo4jSharedBeanNamesSpec extends Specification {
         HIBERNATE | 'transactionManagers'                     || ['transactionManager']
         HIBERNATE | 'grailsDomainClassMappingContext.owner'   || 'hibernate'
         HIBERNATE | 'grailsDatastoreEventPublisher.count'     || 1
-        HIBERNATE | 'grailsDatastoreEventPublisher.heldBy'    || ['hibernate']
+        HIBERNATE | 'grailsDatastoreEventPublisher.heldBy'    || []
         HIBERNATE | 'persistenceContextInterceptors'          || ['persistenceInterceptor']
         HIBERNATE | 'persistenceInterceptor.class'            || 'org.grails.plugin.hibernate.support.AggregatePersistenceContextInterceptor'
         HIBERNATE | 'neo4jDriver.exists'                      || false
