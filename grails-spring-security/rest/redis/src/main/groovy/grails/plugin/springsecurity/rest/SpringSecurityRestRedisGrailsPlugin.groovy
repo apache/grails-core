@@ -19,11 +19,18 @@
 
 package grails.plugin.springsecurity.rest
 
+import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.BeanRegistry
+import org.springframework.core.env.Environment
+
 import grails.plugin.springsecurity.SecurityFilterPosition
+import grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor
 import grails.plugin.springsecurity.SpringSecurityUtils
 import grails.plugin.springsecurity.rest.token.generation.SecureRandomTokenGenerator
 import grails.plugin.springsecurity.rest.token.storage.RedisTokenStorageService
 import grails.plugins.Plugin
+
+import static grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor.ref
 
 class SpringSecurityRestRedisGrailsPlugin extends Plugin {
 
@@ -51,32 +58,48 @@ class SpringSecurityRestRedisGrailsPlugin extends Plugin {
     def issueManagement = [system: 'GitHub', url: 'https://github.com/apache/grails-core/issues']
     def scm = [ url: 'https://github.com/apache/grails-core']
 
-    Closure doWithSpring() {
-        { ->
-            def conf = SpringSecurityUtils.securityConfig
-            if (!conf || !conf.active || !conf.rest.active) {
-                return
-            }
+    private static final String PLUGIN_NAME = 'springSecurityRestRedis'
+    private static final String BEAN_DEFINITIONS_POST_PROCESSOR = 'springSecurityRestRedisBeanDefinitionsPostProcessor'
 
-            boolean printStatusMessages = (conf.printStatusMessages instanceof Boolean) ? conf.printStatusMessages : true
+    /**
+     * Registers the beans ahead of the REST plugin's, so the {@code tokenStorageService} and {@code tokenGenerator} of
+     * this plugin are the only definitions of those names.
+     */
+    @Override
+    BeanRegistrar beanRegistrar() {
+        { BeanRegistry registry, Environment env ->
+            SpringSecurityBeanDefinitionsPostProcessor definitions = buildBeanDefinitions()
+            definitions?.registerWith(registry, BEAN_DEFINITIONS_POST_PROCESSOR)
+        } as BeanRegistrar
+    }
 
-            if (printStatusMessages) {
-                println '\t... with Redis support'
-            }
-
-            SpringSecurityUtils.loadSecondaryConfig 'DefaultRestRedisSecurityConfig'
-            conf = SpringSecurityUtils.securityConfig
-
-            SpringSecurityUtils.registerFilter 'restLogoutFilter', SecurityFilterPosition.LOGOUT_FILTER.order - 1
-
-            tokenStorageService(RedisTokenStorageService) {
-                redisService = ref('redisService')
-                userDetailsService = ref('userDetailsService')
-                expiration = conf.rest.token.storage.redis.expiration
-            }
-
-            tokenGenerator(SecureRandomTokenGenerator)
+    private SpringSecurityBeanDefinitionsPostProcessor buildBeanDefinitions() {
+        def conf = SpringSecurityUtils.securityConfig
+        if (!conf || !conf.active || !conf.rest.active) {
+            return null
         }
+
+        boolean printStatusMessages = (conf.printStatusMessages instanceof Boolean) ? conf.printStatusMessages : true
+
+        if (printStatusMessages) {
+            println '\t... with Redis support'
+        }
+
+        SpringSecurityUtils.loadSecondaryConfig 'DefaultRestRedisSecurityConfig'
+        conf = SpringSecurityUtils.securityConfig
+
+        SpringSecurityUtils.registerFilter 'restLogoutFilter', SecurityFilterPosition.LOGOUT_FILTER.order - 1
+
+        def beans = new SpringSecurityBeanDefinitionsPostProcessor(PLUGIN_NAME, SpringSecurityBeanDefinitionsPostProcessor.EXTENSION_ORDER)
+
+        beans.bean('tokenStorageService', RedisTokenStorageService)
+                .property('redisService', ref('redisService'))
+                .property('userDetailsService', ref('userDetailsService'))
+                .property('expiration', conf.rest.token.storage.redis.expiration)
+
+        beans.bean('tokenGenerator', SecureRandomTokenGenerator)
+
+        beans
     }
 
     void doWithApplicationContext() {
