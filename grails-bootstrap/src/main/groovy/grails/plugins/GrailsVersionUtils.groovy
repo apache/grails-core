@@ -49,7 +49,7 @@ class GrailsVersionUtils {
     private static final String VERSION_TOKEN = /\d+(?:\.\d+)*(?:[.-][0-9A-Za-z][0-9A-Za-z._-]*+)?(?:\+[0-9A-Za-z][0-9A-Za-z._-]*+)?/
     private static final String LEGACY_ENDPOINT = '(?:\\*|' + VERSION_TOKEN + ')'
     private static final Pattern VERSION_PATTERN = Pattern.compile('^' + VERSION_TOKEN + '$')
-    private static final Pattern LEGACY_RANGE_PATTERN = Pattern.compile('^(' + LEGACY_ENDPOINT + /)\s+>\s+(/ + LEGACY_ENDPOINT + ')$')
+    private static final Pattern LEGACY_RANGE_PATTERN = Pattern.compile('^(' + LEGACY_ENDPOINT + /)\s*>\s*(/ + LEGACY_ENDPOINT + ')$')
     private static final Set<String> COMPARATOR_OPERATORS = Set.of('>=', '<=', '==', '>', '<', '=', '^', '~')
     private static final Pattern NUMERIC_PART = ~/^(\d+)/
 
@@ -76,6 +76,9 @@ class GrailsVersionUtils {
             return false
         }
         String candidate = pluginVersion.trim()
+        if (!isValidVersionToken(candidate)) {
+            return false
+        }
         VersionComparator comparator = new VersionComparator()
 
         // Disjunction (OR): any branch satisfying the candidate matches
@@ -331,26 +334,38 @@ class GrailsVersionUtils {
         }
         Matcher interval = INTERVAL_PATTERN.matcher(branch)
         if (interval.matches()) {
+            boolean lowerInclusive = interval.group(1) == '['
             String lower = interval.group(2).trim()
             String upper = interval.group(3).trim()
+            boolean upperInclusive = interval.group(4) == ']'
             if (lower && lower != '*' && !isValidVersionToken(lower)) {
                 return null
             }
             if (upper && upper != '*' && !isValidVersionToken(upper)) {
                 return null
             }
-            return new Bounds(lower ?: '*', upper ?: '*')
+            String resolvedLower = lower ?: '*'
+            String resolvedUpper = upper ?: '*'
+            if (isEmptyRange(resolvedLower, lowerInclusive, resolvedUpper, upperInclusive, comparator)) {
+                return null
+            }
+            return new Bounds(resolvedLower, resolvedUpper)
         }
         Matcher legacy = LEGACY_RANGE_PATTERN.matcher(branch)
         if (legacy.matches()) {
-            return new Bounds(legacy.group(1).trim(), legacy.group(2).trim())
+            String lower = legacy.group(1).trim()
+            String upper = legacy.group(2).trim()
+            if (isEmptyRange(lower, true, upper, true, comparator)) {
+                return null
+            }
+            return new Bounds(lower, upper)
         }
         List<String> tokens = tokenizeComparators(branch)
         if (tokens.isEmpty()) {
             return null
         }
-        String lower = '*'
-        String upper = '*'
+        Bound lower = Bound.UNBOUNDED
+        Bound upper = Bound.UNBOUNDED
         for (String token : tokens) {
             if (token == '*') {
                 continue
@@ -367,36 +382,52 @@ class GrailsVersionUtils {
                 }
                 switch (op) {
                     case '>=':
+                        lower = maxLowerBound(lower, new Bound(target, true), comparator)
+                        break
                     case '>':
-                        lower = maxLower(lower, target, comparator)
+                        lower = maxLowerBound(lower, new Bound(target, false), comparator)
                         break
                     case '<=':
+                        upper = minUpperBound(upper, new Bound(target, true), comparator)
+                        break
                     case '<':
-                        upper = minUpper(upper, target, comparator)
+                        upper = minUpperBound(upper, new Bound(target, false), comparator)
                         break
                     case '=':
                     case '==':
-                        lower = maxLower(lower, target, comparator)
-                        upper = minUpper(upper, target, comparator)
+                        lower = maxLowerBound(lower, new Bound(target, true), comparator)
+                        upper = minUpperBound(upper, new Bound(target, true), comparator)
                         break
                     case '^':
-                        lower = maxLower(lower, target, comparator)
-                        upper = minUpper(upper, caretUpperBound(target), comparator)
+                        lower = maxLowerBound(lower, new Bound(target, true), comparator)
+                        upper = minUpperBound(upper, new Bound(caretUpperBound(target), false), comparator)
                         break
                     case '~':
-                        lower = maxLower(lower, target, comparator)
-                        upper = minUpper(upper, tildeUpperBound(target), comparator)
+                        lower = maxLowerBound(lower, new Bound(target, true), comparator)
+                        upper = minUpperBound(upper, new Bound(tildeUpperBound(target), false), comparator)
                         break
                 }
             } else {
                 if (!isValidVersionToken(token)) {
                     return null
                 }
-                lower = maxLower(lower, token, comparator)
-                upper = minUpper(upper, token, comparator)
+                lower = maxLowerBound(lower, new Bound(token, true), comparator)
+                upper = minUpperBound(upper, new Bound(token, true), comparator)
             }
         }
-        new Bounds(lower, upper)
+        if (isEmptyRange(lower.version, lower.inclusive, upper.version, upper.inclusive, comparator)) {
+            return null
+        }
+        new Bounds(lower.version, upper.version)
+    }
+
+    private static boolean isEmptyRange(String lower, boolean lowerInclusive,
+            String upper, boolean upperInclusive, VersionComparator comparator) {
+        if (lower == '*' || upper == '*') {
+            return false
+        }
+        int cmp = comparator.compare(lower, upper)
+        cmp > 0 || (cmp == 0 && !(lowerInclusive && upperInclusive))
     }
 
     private static String minLower(String a, String b, VersionComparator comparator) {
@@ -406,18 +437,32 @@ class GrailsVersionUtils {
         comparator.compare(a, b) <= 0 ? a : b
     }
 
-    private static String maxLower(String current, String candidate, VersionComparator comparator) {
-        if (current == '*') {
+    private static Bound maxLowerBound(Bound current, Bound candidate, VersionComparator comparator) {
+        if (current.version == '*') {
             return candidate
         }
-        comparator.compare(candidate, current) > 0 ? candidate : current
+        int cmp = comparator.compare(candidate.version, current.version)
+        if (cmp > 0) {
+            return candidate
+        }
+        if (cmp == 0) {
+            return new Bound(current.version, current.inclusive && candidate.inclusive)
+        }
+        current
     }
 
-    private static String minUpper(String current, String candidate, VersionComparator comparator) {
-        if (current == '*') {
+    private static Bound minUpperBound(Bound current, Bound candidate, VersionComparator comparator) {
+        if (current.version == '*') {
             return candidate
         }
-        comparator.compare(candidate, current) < 0 ? candidate : current
+        int cmp = comparator.compare(candidate.version, current.version)
+        if (cmp < 0) {
+            return candidate
+        }
+        if (cmp == 0) {
+            return new Bound(current.version, current.inclusive && candidate.inclusive)
+        }
+        current
     }
 
     private static String maxUpper(String a, String b, VersionComparator comparator) {
@@ -425,6 +470,18 @@ class GrailsVersionUtils {
             return '*'
         }
         comparator.compare(a, b) >= 0 ? a : b
+    }
+
+    @CompileStatic
+    private static final class Bound {
+        static final Bound UNBOUNDED = new Bound('*', true)
+        final String version
+        final boolean inclusive
+
+        Bound(String version, boolean inclusive) {
+            this.version = version
+            this.inclusive = inclusive
+        }
     }
 
     @CompileStatic

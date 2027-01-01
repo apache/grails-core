@@ -132,6 +132,17 @@ class GrailsVersionUtilsSpec extends Specification {
         '10.5.0'                | '>=10.0.0<11.0.0'                 || false
         '10.5.0'                | '[>=10.0.0,11.0.0)'               || false
         '10.5.0'                | '[10.0.0,<=11.0.0]'               || false
+        '9.5.0'                 | '9.0.0>10.0.0'                    || true
+        '8.9.0'                 | '9.0.0>10.0.0'                    || false
+        '10.1.0'                | '9.0.0>10.0.0'                    || false
+        '1.5'                   | '1.0>*'                           || true
+        '0.9'                   | '1.0>*'                           || false
+        '1.5'                   | '*>2.0'                           || true
+        '2.1'                   | '*>2.0'                           || false
+        '*'                     | '>=10.0.0'                        || false
+        'unspecified'           | '<11.0.0'                         || false
+        '>=10.0.0'              | '>=10.0.0'                        || false
+        'unspecified'           | '*'                               || true
     }
 
     void 'whitespace after comparison operators in #spaced matches #compact identically'() {
@@ -197,6 +208,14 @@ class GrailsVersionUtilsSpec extends Specification {
         '<10.0.0 || >=11.0.0'                 || '*'      | '*'
         '>=11.0.0 || <10.0.0'                 || '*'      | '*'
         '>=>10.9.0'                           || '*'      | '*'
+        '9.0.0>10.0.0'                        || '9.0.0'  | '10.0.0'
+        '>=1.0 <1.0 || >=10.0'                || '10.0'   | '*'
+        '>1.0 <=1.0 || >=10.0'                || '10.0'   | '*'
+        '[2.0,1.0] || >=10.0'                 || '10.0'   | '*'
+        '(1.0,1.0] || >=10.0'                 || '10.0'   | '*'
+        '2.0 > 1.0 || >=10.0'                 || '10.0'   | '*'
+        '>=1.0 <1.0'                          || '*'      | '*'
+        '>=1.0 <=1.0'                         || '1.0'    | '1.0'
     }
 
     void 'reordering disjunction branches produces identical bounds and supportsAtLeastVersion results'() {
@@ -216,5 +235,7 @@ class GrailsVersionUtilsSpec extends Specification {
         GrailsVersionUtils.supportsAtLeastVersion(a, '9.0.0')
         GrailsVersionUtils.supportsAtLeastVersion(b, '9.0.0')
         !GrailsVersionUtils.supportsAtLeastVersion('>=>10.9.0', '10.0.0')
+        GrailsVersionUtils.supportsAtLeastVersion('>=1.0 <1.0 || >=10.0', '10.0')
+        !GrailsVersionUtils.supportsAtLeastVersion('>=1.0 <1.0', '1.0')
     }
 }
