@@ -175,6 +175,10 @@ The setting did nothing, because the plugin's security interceptor went straight
 An application that sets it now has the `Authentication` of a request to a secured URL authenticated again, while it still holds its credentials, as it does with `providerManager.eraseCredentialsAfterAuthentication` set to `false`.
 By default the credentials are erased at sign-in, so a user signed in through a form is not authenticated again.
 
+* *`securityEventListenerBeanClass` in the Spring Security plugin sets the class of the `securityEventListener` bean.*
+The plugin read `authenticationEventPublisherBeanClass` for that bean, so `securityEventListenerBeanClass` had no effect, and an application that set `authenticationEventPublisherBeanClass` to a publisher class got an instance of it as its `securityEventListener` too.
+Each setting now applies to its own bean.
+
 [TIP]
 ====
 The Spring Boot properties migrator, described in the link:upgrading.html#upgrading80x[Grails 8 upgrade guide], finds the configuration properties Spring Boot 4.2 renames, such as `server.tomcat.use-relative-redirects`.
