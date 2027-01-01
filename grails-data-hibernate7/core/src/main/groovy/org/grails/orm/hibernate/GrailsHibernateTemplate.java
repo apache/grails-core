@@ -423,7 +423,8 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
 
     private static boolean hasActiveTransaction(Session session) {
         // not getTransaction(): a session that Hibernate does not let its transaction be asked for throws there
-        return session.isJoinedToTransaction();
+        // with hibernate.transaction.auto_close_session, ending a transaction has closed the session
+        return session.isOpen() && session.isJoinedToTransaction();
     }
 
     protected boolean isSessionTransactional(Session session) {

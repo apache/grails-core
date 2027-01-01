@@ -27,6 +27,7 @@ import grails.gorm.annotation.Entity
 import org.apache.tomcat.jdbc.pool.PoolExhaustedException
 import org.grails.orm.hibernate.cfg.Settings
 import org.grails.orm.hibernate.support.hibernate7.SessionHolder
+import org.hibernate.Hibernate
 import org.hibernate.Session
 import org.hibernate.engine.spi.SessionImplementor
 import org.hibernate.resource.jdbc.spi.LogicalConnectionImplementor
@@ -199,7 +200,9 @@ class WithNewSessionNonLazyPoolSpec extends Specification {
             NonLazyAuthor author = new NonLazyAuthor(name: 'Stephen King').save(flush: true)
             new NonLazyBook(title: 'The Stand', author: author).save(flush: true)
         }
+        requestSession.clear()
         NonLazyBook book = requestSession.createQuery('from NonLazyBook', NonLazyBook).list().first()
+        assert !Hibernate.isInitialized(book.author)
         disconnectSession(requestSession)
         assert tomcatDataSource.pool.active == 0
         book

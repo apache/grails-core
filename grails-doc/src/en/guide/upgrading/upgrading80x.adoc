@@ -5765,7 +5765,7 @@ No compatibility setting is needed: this restores the Hibernate 5 result for an 
 
 ==== `withNewSession` with Hibernate 7 throws Spring's data access exceptions
 
-As of Grails 8.0.3, an exception of Hibernate or JDBC that leaves a `withNewSession` closure is translated to Spring's `DataAccessException` hierarchy, as with Hibernate 5 and as GORM's other methods do. The original exception is the cause. In Grails 8.0.0 to 8.0.2 it was thrown as it was.
+As of Grails 8.0.3, an exception of Hibernate or JDBC that leaves a `withNewSession` closure is translated to Spring's `DataAccessException` hierarchy, as with Hibernate 5 and as GORM's other methods do. In Grails 8.0.0 to 8.0.2 it was thrown as it was. The cause of the new exception is the original one, except for a failed JDBC call that Hibernate wraps, such as a `SQLGrammarException`: there the cause is the exception of the JDBC driver, and the Hibernate exception is not in the chain.
 
 [cols="3,2,2", options="header"]
 |===
@@ -5788,7 +5788,7 @@ As of Grails 8.0.3, an exception of Hibernate or JDBC that leaves a `withNewSess
 | `UncategorizedSQLException`
 |===
 
-Exceptions of the application, and those of GORM's own methods such as a failing `save(flush: true)`, are the same as before. Search for `catch` blocks for Hibernate exceptions and `SQLException` around `withNewSession`, and catch `DataAccessException`, or read the cause, instead. No setting keeps the earlier result.
+Exceptions of the application, and those of GORM's own methods such as a failing `save(flush: true)`, are the same as before. Search for `catch` blocks for Hibernate exceptions and `SQLException` around `withNewSession`, and catch `DataAccessException` instead. No setting keeps the earlier result.
 
 ==== With Hibernate 7, a tenant schema that cannot map an association fails with a message that names it
 
