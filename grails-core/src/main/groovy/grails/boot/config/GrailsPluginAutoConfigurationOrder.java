@@ -30,6 +30,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 
@@ -44,9 +45,12 @@ import org.springframework.boot.autoconfigure.AutoConfigureAfter;
 import org.springframework.boot.autoconfigure.AutoConfigureBefore;
 import org.springframework.boot.autoconfigure.AutoConfigureOrder;
 import org.springframework.boot.context.annotation.ImportCandidates;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.annotation.MergedAnnotation;
 import org.springframework.core.annotation.MergedAnnotations;
+import org.springframework.core.env.Environment;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.core.type.AnnotationMetadata;
@@ -86,6 +90,7 @@ public final class GrailsPluginAutoConfigurationOrder {
     private static final String AUTO_CONFIGURE_AFTER = AutoConfigureAfter.class.getName();
     private static final String AUTO_CONFIGURE_BEFORE = AutoConfigureBefore.class.getName();
     private static final String AUTO_CONFIGURE_ORDER = AutoConfigureOrder.class.getName();
+    private static final String AUTO_CONFIGURE_EXCLUDE_PROPERTY = "spring.autoconfigure.exclude";
 
     private GrailsPluginAutoConfigurationOrder() {
     }
@@ -259,7 +264,7 @@ public final class GrailsPluginAutoConfigurationOrder {
         if (orderingBySibling.isEmpty()) {
             return delegate;
         }
-        return new PluginOrderMetadataReaderFactory(delegate, () -> orderingBySibling);
+        return new PluginOrderMetadataReaderFactory(delegate, () -> orderingBySibling, Set::of);
     }
 
     private static final class PluginOrderMetadataReaderPostProcessor
@@ -291,9 +296,16 @@ public final class GrailsPluginAutoConfigurationOrder {
         public Object postProcessAfterInitialization(Object bean, String beanName) throws BeansException {
             if (SHARED_METADATA_READER_FACTORY_BEAN_NAME.equals(beanName) && bean instanceof MetadataReaderFactory factory &&
                     !(bean instanceof PluginOrderMetadataReaderFactory)) {
-                return new PluginOrderMetadataReaderFactory(factory, this::resolveOrder);
+                return new PluginOrderMetadataReaderFactory(factory, this::resolveOrder, this::resolveExcludedAutoConfigurations);
             }
             return bean;
+        }
+
+        private Set<String> resolveExcludedAutoConfigurations() {
+            Environment environment = applicationContext.getEnvironment();
+            return Binder.get(environment)
+                    .bind(AUTO_CONFIGURE_EXCLUDE_PROPERTY, Bindable.setOf(String.class))
+                    .orElseGet(Set::of);
         }
 
         private Map<String, SiblingOrder> resolveOrder() {
@@ -337,11 +349,16 @@ public final class GrailsPluginAutoConfigurationOrder {
 
         private final MetadataReaderFactory delegate;
         private final OrderSupplier orderSupplier;
+        private final Supplier<Set<String>> excludedSupplier;
         private volatile @Nullable Map<String, SiblingOrder> cachedEffectiveOrder;
 
-        PluginOrderMetadataReaderFactory(MetadataReaderFactory delegate, OrderSupplier orderSupplier) {
+        PluginOrderMetadataReaderFactory(
+                MetadataReaderFactory delegate,
+                OrderSupplier orderSupplier,
+                Supplier<Set<String>> excludedSupplier) {
             this.delegate = delegate;
             this.orderSupplier = orderSupplier;
+            this.excludedSupplier = excludedSupplier;
         }
 
         @Override
@@ -372,7 +389,8 @@ public final class GrailsPluginAutoConfigurationOrder {
             if (current != null) {
                 return current;
             }
-            Map<String, SiblingOrder> resolved = applySafeTieBreakEdges(delegate, orderSupplier.get());
+            Map<String, SiblingOrder> resolved = applySafeTieBreakEdges(
+                    delegate, orderSupplier.get(), excludedSupplier.get());
             cachedEffectiveOrder = resolved;
             return resolved;
         }
@@ -387,7 +405,8 @@ public final class GrailsPluginAutoConfigurationOrder {
          */
         private static Map<String, SiblingOrder> applySafeTieBreakEdges(
                 MetadataReaderFactory delegate,
-                Map<String, SiblingOrder> baseOrder) {
+                Map<String, SiblingOrder> baseOrder,
+                Set<String> excludedAutoConfigurations) {
             if (baseOrder.size() <= 1) {
                 return baseOrder;
             }
@@ -411,13 +430,16 @@ public final class GrailsPluginAutoConfigurationOrder {
             ClassLoader classLoader = resourceLoader != null ? resourceLoader.getClassLoader() : null;
             if (classLoader != null) {
                 for (String candidate : ImportCandidates.load(AutoConfiguration.class, classLoader)) {
-                    if (inspected.add(candidate)) {
+                    if (!excludedAutoConfigurations.contains(candidate) && inspected.add(candidate)) {
                         queue.add(candidate);
                     }
                 }
             }
             while (!queue.isEmpty()) {
                 String className = queue.poll();
+                if (!baseOrder.containsKey(className) && excludedAutoConfigurations.contains(className)) {
+                    continue;
+                }
                 MetadataReader reader;
                 try {
                     reader = delegate.getMetadataReader(className);
@@ -430,15 +452,19 @@ public final class GrailsPluginAutoConfigurationOrder {
                     declaredOrders.put(className, readAutoConfigureOrder(metadata));
                 }
                 for (String target : readAfterTargets(metadata)) {
-                    addEdge(forwardEdges, target, className);
-                    if (inspected.add(target)) {
-                        queue.add(target);
+                    if (!excludedAutoConfigurations.contains(target)) {
+                        addEdge(forwardEdges, target, className);
+                        if (inspected.add(target)) {
+                            queue.add(target);
+                        }
                     }
                 }
                 for (String target : readBeforeTargets(metadata)) {
-                    addEdge(forwardEdges, className, target);
-                    if (inspected.add(target)) {
-                        queue.add(target);
+                    if (!excludedAutoConfigurations.contains(target)) {
+                        addEdge(forwardEdges, className, target);
+                        if (inspected.add(target)) {
+                            queue.add(target);
+                        }
                     }
                 }
             }

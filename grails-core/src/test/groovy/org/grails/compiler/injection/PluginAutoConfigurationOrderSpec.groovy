@@ -474,6 +474,20 @@ class PluginAutoConfigurationOrderSpec extends Specification {
         then: 'no AutoConfigure cycle is introduced and Boot respects the external auto-configuration ordering'
         markerOrder == ['zetaMarker', 'externalMarker', 'alphaMarker']
 
+        when: 'the external auto-configuration is excluded via spring.autoconfigure.exclude'
+        context.close()
+        context = new org.springframework.context.annotation.AnnotationConfigApplicationContext()
+        context.classLoader = classLoader
+        context.environment.propertySources.addFirst(new org.springframework.core.env.MapPropertySource(
+                'exclusions', ['spring.autoconfigure.exclude': 'boot.ExternalOrderingAutoConfiguration']))
+        new grails.boot.config.GrailsPluginLifecycleInitializer().initialize(context)
+        context.register(EnableAutoConfigMarker)
+        context.refresh()
+        List<String> excludedMarkerOrder = context.beanDefinitionNames.findAll { it in ['zetaMarker', 'externalMarker', 'alphaMarker'] }
+
+        then: 'the excluded candidate does not suppress the plugin-name tie-break order'
+        excludedMarkerOrder == ['alphaMarker', 'zetaMarker']
+
         cleanup:
         context?.close()
         Thread.currentThread().contextClassLoader = previous
