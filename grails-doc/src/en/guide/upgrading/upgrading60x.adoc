@@ -1051,10 +1051,10 @@ Update your `build.gradle` dependencies as follows:
 | `org.apache.grails:grails-spring-security-rest`
 
 | `org.grails.plugins:spring-security-rest-gorm`
-| `org.apache.grails:grails-spring-security-rest-datamapping`
+| `org.apache.grails:grails-spring-security-rest-gorm`
 
 | `org.grails.plugins:spring-security-rest-grailscache`
-| `org.apache.grails:grails-spring-security-rest-grails-cache`
+| `org.apache.grails:grails-spring-security-rest-grailscache`
 
 | `org.grails.plugins:spring-security-rest-memcached`
 | `org.apache.grails:grails-spring-security-rest-memcached`
@@ -1088,10 +1088,12 @@ NOTE: With the unified Grails BOM, versions are managed automatically when using
 
 If you use the Spring Security REST plugin with a specific token storage backend, note the following renames:
 
-* `spring-security-rest-gorm` is now `grails-spring-security-rest-datamapping` (reflecting the rename of GORM to Grails Data Mapping)
-* `spring-security-rest-grailscache` is now `grails-spring-security-rest-grails-cache`
+* `spring-security-rest-gorm` is now `grails-spring-security-rest-gorm`
+* `spring-security-rest-grailscache` is now `grails-spring-security-rest-grailscache`
 * `spring-security-rest-memcached` is now `grails-spring-security-rest-memcached`
 * `spring-security-rest-redis` is now `grails-spring-security-rest-redis`
+
+NOTE: Versions 7.0.0 to 7.0.2 of the separately released plugin published the GORM module as `org.apache.grails:grails-spring-security-rest-datamapping`. That artifact is not published for later versions, so replace it with `org.apache.grails:grails-spring-security-rest-gorm`.
 
 ===== Spring Security 6.x Changes
 
