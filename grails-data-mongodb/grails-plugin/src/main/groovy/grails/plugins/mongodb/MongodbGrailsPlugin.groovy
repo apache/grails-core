@@ -71,6 +71,10 @@ class MongodbGrailsPlugin extends Plugin {
     /**
      * Names the database after the application, as {@code MongoDbDataStoreSpringInitializer} does with the database
      * name it is given, unless the configuration names one, or the name is blank or the default one.
+     *
+     * @param config the configuration of the application
+     * @param databaseName the name of the database, usually the name of the application
+     * @since 10.0
      */
     @CompileStatic
     protected static void applyDatabaseNameFallback(Config config, String databaseName) {
