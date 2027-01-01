@@ -2049,7 +2049,7 @@ To keep the earlier result for a property, remove its `formula` from the mapping
 
 ==== Statically compiled arithmetic on the id and version that Grails adds to a domain class
 
-A domain class that declares no `id` or no `version` gets them from Grails, as `java.lang.Long` properties. The compiler did not take these added properties for a `Long`, as it takes a declared `Long id`, because they were not typed with its own type for `Long`. Statically compiled code, under `@CompileStatic` or `@GrailsCompileStatic`, therefore typed the sum, difference or product of such an `id` or `version` and an `int` as an `int`. As of Grails 7.0.19 the added `id` and `version` are typed as a declared `Long id` and `Long version` are, and statically compiled code gets the same results for both.
+A domain class that declares no `id` or no `version` gets them from Grails, as `java.lang.Long` properties. The compiler did not take these added properties for a `Long`, as it takes a declared `Long id`, because they were not typed with its own type for `Long`. Statically compiled code, under `@CompileStatic` or `@GrailsCompileStatic`, therefore typed the sum, difference or product of such an `id` or `version` and an `int` as an `int`, and cut the value to an `int`. As of Grails 7.0.19 the added `id` and `version` are typed as a declared `Long id` and `Long version` are, and statically compiled code gets the same results for both, including the same compile errors.
 
 With an `id` of 5000000000 that Grails added:
 
@@ -2067,10 +2067,12 @@ class BookService {
 }
 ----
 
-* A variable declared with `def` that is given `book.id + 1`, `1 + book.id`, `book.id - 1`, `book.id * 2` or the same with `book.version` now holds a `Long` with the whole value. Before, it held an `Integer`: cut from the value above the range of an `int`, and equal to it below. Code that compares such a variable with `equals` to an `Integer`, or looks it up in a map keyed by `Integer`, now gets a `Long`.
+* A variable declared with `def`, `Object` or `Number` that is given `book.id + 1`, `1 + book.id`, `book.id - 1`, `book.id * 2` or the same with `book.version` now holds a `Long` with the whole value. Before, it held an `Integer`: cut from the value above the range of an `int`, and equal to it below. Code that compares such a variable with `equals` to an `Integer`, tests it with `instanceof Integer`, or looks it up in a map keyed by `Integer`, now gets a `Long`.
 * A method that is overloaded for `Number` and for `Long`, called with such a sum or product, as in `pick(book.id + 1)`, now runs the `Long` overload. Before, it ran the `Number` overload.
-* Dynamically compiled code is not changed. Nor is the value where statically compiled code gives the result to a variable or property typed `Long` or `long`, returns it, or adds a `long`, as in `book.id + 1L`.
+* Such a sum, difference or product no longer compiles where it is given to an `int` or `Integer` variable, property or array element, passed to an `int` or `Integer` parameter, or added to a `List<Integer>` or used as the key of a `Map<Integer, ...>`. The compiler reports an error such as `[Static type checking] - Possible loss of precision from long to int` or `Cannot find matching method`, as it does for a declared `Long id`. Before, the code compiled: the `int` or `Integer` was given the value cut to an `int`, and the list or map was given the `Long` itself.
+* Such a sum, difference or product can now be added to a `List<Long>` or used as the key of a `Map<Long, ...>`. Before, that did not compile.
+* Dynamically compiled code is not changed. Nor is the value where statically compiled code gives the result to a variable or property typed `Long` or `long`, adds a `long`, as in `book.id + 1L`, or returns it from a method: a method declared to return `int` still returns the value cut to an `int`.
 
 This applies to classes annotated with `grails.gorm.annotation.Entity` or `grails.persistence.Entity`, and to the domain classes under `grails-app/domain`. A compilation of many domain classes also needs less memory, because the added properties no longer load the members of `Long` once for each domain class.
 
-To keep an earlier result, convert explicitly, as in `(book.id + 1) as Integer` or `pick((Number) (book.id + 1))`. There is no setting, because the earlier result cut the value of a `Long` property.
+To keep an earlier result, or to compile code that no longer compiles, convert explicitly: `(int) (book.id + 1)` and `(book.id + 1) as Integer` give the value they gave before, and `pick((Number) (book.id + 1))` runs the overload it ran before. A `List<Integer>` or `Map<Integer, ...>` was given the `Long` itself before; declare it with `Long` or `Number` to keep that value. There is no setting, because the earlier result cut the value of a `Long` property.

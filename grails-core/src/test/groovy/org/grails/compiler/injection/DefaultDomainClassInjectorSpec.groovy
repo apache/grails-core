@@ -27,6 +27,7 @@ import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.CompilerConfiguration
+import org.codehaus.groovy.control.MultipleCompilationErrorsException
 import org.codehaus.groovy.control.Phases
 import spock.lang.Specification
 import spock.lang.Unroll
@@ -60,6 +61,29 @@ class DefaultDomainClassInjectorSpec extends Specification {
         'def result = book.id + 1L; result'     | 5000000001L
         'book.id > 4000000000L'                 | true
         'pick(book.id)'                         | 'pick(Long)'
+    }
+
+    @Unroll
+    void 'statically compiled #statements compiles for neither the injected id and version nor a declared Long id and version'() {
+        given: 'no trait injectors: the ones the test classes of this module register need an instance of their spec'
+        TraitInjectionUtils.@traitInjectors = []
+
+        when: 'the statements are compiled for a domain class that declares no id and version and for one that declares them as Long'
+        String injected = compileError('CompileErrorInjectedBook', statements)
+        String declared = compileError('CompileErrorDeclaredBook', statements)
+
+        then: 'both fail with the error of the declared Long id and version'
+        declared?.contains(error)
+        injected?.contains(error)
+
+        cleanup:
+        TraitInjectionUtils.@traitInjectors = null
+
+        where: 'the injected id and version compiled for these statements before, and gave the value cut to an int'
+        statements                                  | error
+        'int result = book.id + 1; result'          | 'Possible loss of precision from long to int'
+        'Integer result = book.version + 1; result' | 'Possible loss of precision from java.lang.Long to java.lang.Integer'
+        'takesInt(book.id * 2)'                     | '#takesInt(java.lang.Long)'
     }
 
     void 'the injected id and version are declared as Long'() {
@@ -134,6 +158,38 @@ class DefaultDomainClassInjectorSpec extends Specification {
 
         and: 'toString is marked as Generated'
         test.class.getMethod('toString').isAnnotationPresent(Generated)
+    }
+
+    private String compileError(String domainClass, String statements) {
+        String source = """
+            @grails.persistence.Entity
+            class CompileErrorInjectedBook {
+                String name
+            }
+
+            @grails.persistence.Entity
+            class CompileErrorDeclaredBook {
+                Long id
+                Long version
+                String name
+            }
+
+            @groovy.transform.CompileStatic
+            class CompileErrorStatements {
+                static Object takesInt(int value) { value }
+
+                static Object run() {
+                    ${domainClass} book = new ${domainClass}(id: 5000000000L, version: 3000000000L)
+                    ${statements}
+                }
+            }
+        """
+        try {
+            new GroovyClassLoader(getClass().classLoader).parseClass(source)
+            null
+        } catch (MultipleCompilationErrorsException e) {
+            e.message
+        }
     }
 
     @Entity
