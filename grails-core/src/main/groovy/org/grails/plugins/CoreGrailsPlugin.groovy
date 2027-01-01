@@ -121,6 +121,9 @@ class CoreGrailsPlugin extends Plugin {
         // proxies under this name, from a plugin's beanRegistrar() or doWithSpring, which run
         // earlier; this one is for an application that has none. Being a condition evaluated after
         // every plugin has registered its beans, it does not depend on the load order of the plugins.
+        // A context started without SpringApplication reads this block before the Grails application
+        // exists, so the block stands down there, and GrailsApplicationPostProcessor registers the
+        // default under the same rule once the plugins have registered their beans.
         bean('proxyHandler', DefaultProxyHandler).conditionalOnMissingBeanName()
 
         // A static factory method reading the Environment, rather than an instance method reading an
