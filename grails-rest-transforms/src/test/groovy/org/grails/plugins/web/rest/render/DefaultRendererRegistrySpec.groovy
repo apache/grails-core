@@ -18,18 +18,28 @@
  */
 package org.grails.plugins.web.rest.render
 
+import java.util.function.Supplier
+
+import grails.core.DefaultGrailsApplication
+import grails.core.GrailsApplication
 import grails.rest.render.AbstractRenderer
 import grails.rest.render.RenderContext
 import grails.rest.render.Renderer
+import grails.rest.render.RendererRegistry
 import grails.rest.render.hal.HalJsonCollectionRenderer
+import grails.rest.render.hal.HalJsonRenderer
 import grails.rest.render.json.JsonRenderer
+import grails.web.mapping.LinkGenerator
 import grails.rest.render.errors.ValidationProblemDetailFactory
 import grails.web.mime.MimeType
 import grails.web.render.NamedJsonRenderer
+import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingContext
+import org.grails.datastore.mapping.model.MappingContext
 import org.grails.plugins.web.rest.render.json.DefaultJsonRenderer
 import org.springframework.http.converter.HttpMessageConverter
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer
+import org.springframework.context.support.StaticMessageSource
 import org.springframework.core.env.MapPropertySource
 import org.springframework.validation.BeanPropertyBindingResult
 import org.springframework.validation.Errors
@@ -227,6 +237,59 @@ class DefaultRendererRegistrySpec extends Specification {
         }
         registry.findRenderer(MimeType.JSON, new Object()).is(defaultRenderer)
         registry.findContainerRenderer(MimeType.JSON, List, ['a']).is(containerRenderer)
+    }
+
+    void 'renderer beans that use the registry start in an application that allows no circular references'() {
+        given: 'the registry is given every renderer bean, and a HAL and a JSON renderer bean use the registry'
+        LinkGenerator linkGenerator = Stub(LinkGenerator)
+        def context = new AnnotationConfigApplicationContext()
+        context.allowCircularReferences = false
+        context.registerBean('grailsApplication', GrailsApplication, { new DefaultGrailsApplication() } as Supplier<GrailsApplication>)
+        context.registerBean('grailsLinkGenerator', LinkGenerator, { linkGenerator } as Supplier<LinkGenerator>)
+        context.registerBean('grailsDomainClassMappingContext', MappingContext, { new KeyValueMappingContext('test') } as Supplier<MappingContext>)
+        context.registerBean('messageSource', StaticMessageSource)
+        context.registerBean('urlHalRenderer', HalJsonRenderer, URL)
+        context.registerBean('uriJsonRenderer', JsonRenderer, URI)
+        context.registerBean('rendererRegistry', DefaultRendererRegistry)
+
+        when:
+        context.refresh()
+
+        then: 'the registry has the renderers'
+        RendererRegistry registry = context.getBean('rendererRegistry', RendererRegistry)
+        registry.findRenderer(MimeType.HAL_JSON, new URL('https://grails.apache.org')).is(context.getBean('urlHalRenderer'))
+        registry.findRenderer(MimeType.JSON, new URI('https://grails.apache.org')).is(context.getBean('uriJsonRenderer'))
+
+        and: 'the renderers have the registry'
+        context.getBean('urlHalRenderer', HalJsonRenderer).rendererRegistry.is(registry)
+        context.getBean('uriJsonRenderer', JsonRenderer).rendererRegistry.is(registry)
+
+        cleanup:
+        context.close()
+    }
+
+    void 'a renderer keeps the registry it is given'() {
+        given:
+        def given = new DefaultRendererRegistry()
+        def context = new AnnotationConfigApplicationContext()
+        context.registerBean('grailsApplication', GrailsApplication, { new DefaultGrailsApplication() } as Supplier<GrailsApplication>)
+        context.registerBean('rendererRegistry', DefaultRendererRegistry)
+        context.registerBean('uriJsonRenderer', JsonRenderer, URI)
+        context.refresh()
+        JsonRenderer renderer = context.getBean('uriJsonRenderer', JsonRenderer)
+
+        when:
+        renderer.rendererRegistry = given
+
+        then:
+        renderer.rendererRegistry.is(given)
+        new HalJsonRenderer(URL).tap { rendererRegistry = given }.rendererRegistry.is(given)
+
+        and: 'a renderer built outside the application context has none until it is given one'
+        new JsonRenderer(URI).rendererRegistry == null
+
+        cleanup:
+        context.close()
     }
 
     void 'validation errors negotiate the problem JSON media type'() {

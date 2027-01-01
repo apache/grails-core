@@ -21,6 +21,7 @@ package grails.rest.render.util
 import groovy.transform.CompileStatic
 import groovy.transform.TypeCheckingMode
 
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.beans.factory.annotation.Value
@@ -86,8 +87,20 @@ abstract class AbstractLinkingRenderer<T> extends AbstractIncludeExcludeRenderer
     @Qualifier('grailsDomainClassMappingContext')
     MappingContext mappingContext
 
-    @Autowired
-    RendererRegistry rendererRegistry
+    private RendererRegistry rendererRegistry
+
+    // The registry a renderer bean uses is looked up when it is first needed rather than injected: the registry is
+    // given every renderer bean as it is created, so a renderer bean given the registry as it is created depends on a
+    // bean that depends on it.
+    @Autowired(required = false)
+    private ObjectProvider<RendererRegistry> rendererRegistryProvider
+
+    // the registry named rendererRegistry, which injection chose where an application has several
+    @Autowired(required = false)
+    @Qualifier('rendererRegistry')
+    private ObjectProvider<RendererRegistry> namedRendererRegistryProvider
+
+    private volatile RendererRegistry resolvedRendererRegistry
 
     @Autowired(required = false)
     ProxyHandler proxyHandler = new DefaultProxyHandler()
@@ -100,6 +113,25 @@ abstract class AbstractLinkingRenderer<T> extends AbstractIncludeExcludeRenderer
 
     @Value('${grails.converters.encoding:UTF-8}')
     String encoding = GrailsWebUtil.DEFAULT_ENCODING
+
+    /**
+     * @return The registry this renderer was given, or else the application's, looked up the first time it is asked for
+     */
+    RendererRegistry getRendererRegistry() {
+        if (rendererRegistry != null) {
+            return rendererRegistry
+        }
+        RendererRegistry registry = resolvedRendererRegistry
+        if (registry == null) {
+            registry = rendererRegistryProvider?.getIfUnique() ?: namedRendererRegistryProvider?.getIfAvailable()
+            resolvedRendererRegistry = registry
+        }
+        return registry
+    }
+
+    void setRendererRegistry(RendererRegistry rendererRegistry) {
+        this.rendererRegistry = rendererRegistry
+    }
 
     AbstractLinkingRenderer(Class<T> targetType, MimeType mimeType) {
         super(targetType, mimeType)
@@ -119,7 +151,7 @@ abstract class AbstractLinkingRenderer<T> extends AbstractIncludeExcludeRenderer
         def view = groovyPageLocator?.findViewForFormat(renderContext.controllerName, viewName, mimeType.extension)
         if (view) {
             // if a view is provided, we use the HTML renderer to return an appropriate model to the view
-            def htmlRenderer = rendererRegistry?.findRenderer(MimeType.HTML, object) ?: new DefaultHtmlRenderer(targetType)
+            def htmlRenderer = getRendererRegistry()?.findRenderer(MimeType.HTML, object) ?: new DefaultHtmlRenderer(targetType)
             htmlRenderer.render(object, renderContext)
         } else {
             renderInternal(object, renderContext)
