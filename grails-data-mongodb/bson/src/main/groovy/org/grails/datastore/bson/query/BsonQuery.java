@@ -803,16 +803,16 @@ public abstract class BsonQuery extends Query {
     private static boolean storesFieldAt(PersistentEntity entity, PersistentProperty association, String field, String segment) {
         boolean index = !segment.isEmpty() && segment.chars().allMatch(Character::isDigit);
         for (PersistentProperty property : entity.getPersistentProperties()) {
-            if (!field.equals(MappingUtils.getTargetKey(property))) {
-                continue;
-            }
+            boolean storedAsField = field.equals(MappingUtils.getTargetKey(property));
             if (isEntityAssociation(property)) {
-                if (isStoredInThisDocument(property) &&
-                        (index ? property instanceof ToMany : isReferencePart(segment) && isStoredAsReference(property))) {
+                // the legacy engine stores a collection under the name of the property, whatever field the mapping gives it
+                if (isStoredInThisDocument(property) && (index ?
+                        property instanceof ToMany && (storedAsField || field.equals(property.getName())) :
+                        storedAsField && isReferencePart(segment) && isStoredAsReference(property))) {
                     return true;
                 }
             }
-            else if (!property.getName().equals(association.getName()) && canHoldDocument(property)) {
+            else if (storedAsField && !property.getName().equals(association.getName()) && canHoldDocument(property)) {
                 return true;
             }
         }

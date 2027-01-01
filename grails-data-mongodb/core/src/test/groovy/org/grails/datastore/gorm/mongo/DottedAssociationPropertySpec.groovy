@@ -313,7 +313,6 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
         DottedBox           | 'pieces.$id'
         DottedBox           | 'pieces.0'
         DottedBox           | 'lid.$id'
-        DottedMovedRoster   | 'teams.0'
     }
 
     void 'a detached write on a part of a reference that a scalar association does not store changes nothing'() {
@@ -357,6 +356,11 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
 
         expect:
         DottedSwap.createCriteria().count { eq('ref.$id', red.id) } == 1
+    }
+
+    void 'an element of a collection is not refused under the name of the property, where the legacy engine stores it'() {
+        expect: 'no match with the default engine, which stores the renamed field, as on 7.0.x'
+        DottedMovedRoster.createCriteria().count { eq('teams.0', 'x') } == 0
     }
 
     void 'the association block is still refused'() {
