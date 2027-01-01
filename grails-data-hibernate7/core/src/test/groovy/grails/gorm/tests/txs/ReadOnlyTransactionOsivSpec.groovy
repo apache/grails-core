@@ -64,7 +64,8 @@ class ReadOnlyTransactionOsivSpec extends Specification {
     @Shared
     @AutoCleanup
     HibernateDatastore datastore = new HibernateDatastore(
-            OsivReadOnlyItem, OsivDynamicItem, OsivDynamicCategory, OsivDynamicTag
+            OsivReadOnlyItem, OsivDynamicItem, OsivDynamicCategory, OsivDynamicTag,
+            OsivHasOneParent, OsivHasOneProfile
     )
 
     @Shared
@@ -72,6 +73,8 @@ class ReadOnlyTransactionOsivSpec extends Specification {
 
     void setup() {
         OsivReadOnlyItem.withNewTransaction {
+            OsivHasOneProfile.executeUpdate('delete from OsivHasOneProfile')
+            OsivHasOneParent.executeUpdate('delete from OsivHasOneParent')
             OsivDynamicItem.executeUpdate('delete from OsivDynamicItem')
             OsivDynamicTag.executeUpdate('delete from OsivDynamicTag')
             OsivDynamicCategory.executeUpdate('delete from OsivDynamicCategory')
@@ -982,6 +985,120 @@ class ReadOnlyTransactionOsivSpec extends Specification {
         nativeDatastore?.close()
     }
 
+    void "unchanged inverse hasOne parent promoted from OSIV read-only emits zero SQL UPDATEs under both Grails and native dirty checking"() {
+        given: "an entity with a populated inverse hasOne association (FK on child table) under default Grails dirty checking"
+        Long parentId = OsivHasOneParent.withNewTransaction {
+            OsivHasOneParent parent = new OsivHasOneParent(name: 'hasone-parent-1')
+            parent.profile = new OsivHasOneProfile(bio: 'initial-bio', parent: parent)
+            parent.save(failOnError: true, flush: true).id
+        }
+        Statistics stats = datastore.sessionFactory.statistics
+        stats.statisticsEnabled = true
+        HibernateDatastore nativeHasOneDatastore = null
+        Statistics nativeStats = null
+
+        when: "1) default Grails dirty checking: load populated hasOne parent inside @ReadOnly under OSIV, then save(flush: true) unchanged"
+        Map grailsResult = withOsivSession { Session osivSession ->
+            OsivHasOneParent parent = service.readHasOneParentById(parentId)
+            boolean readOnly = osivSession.isReadOnly(parent)
+            String bio = parent.profile?.bio
+            long initialVersion = parent.version
+            stats.clear()
+            Map saveState = service.saveHasOneParentUnchanged(parent)
+            [
+                    readOnly: readOnly,
+                    bio: bio,
+                    initialVersion: initialVersion,
+                    versionAfterSave: parent.version,
+                    dirtyAfterSave: saveState.dirtyAfterSave,
+                    persistentProfileNotNull: saveState.persistentProfileNotNull,
+                    updateCount: stats.entityUpdateCount
+            ]
+        }
+
+        and: "2) hibernate.hibernateDirtyChecking = true: load populated hasOne parent inside read-only tx under OSIV, then save(flush: true) unchanged"
+        nativeHasOneDatastore = new HibernateDatastore(
+                DatastoreUtils.createPropertyResolver([
+                        'dataSource.url': 'jdbc:h2:mem:osivNativeHasOneTest;DB_CLOSE_DELAY=-1',
+                        'dataSource.dbCreate': 'create-drop',
+                        'hibernate.hibernateDirtyChecking': 'true'
+                ]),
+                OsivNativeHasOneParent,
+                OsivNativeHasOneProfile
+        )
+        DefaultTransactionDefinition readOnlyDef = new DefaultTransactionDefinition()
+        readOnlyDef.setReadOnly(true)
+        DefaultTransactionDefinition writeDef = new DefaultTransactionDefinition()
+        writeDef.setReadOnly(false)
+        nativeStats = nativeHasOneDatastore.sessionFactory.statistics
+        nativeStats.statisticsEnabled = true
+
+        Long nativeParentId = new TransactionTemplate(nativeHasOneDatastore.transactionManager, writeDef).execute {
+            OsivNativeHasOneParent parent = new OsivNativeHasOneParent(name: 'native-hasone-parent-1')
+            parent.profile = new OsivNativeHasOneProfile(bio: 'native-initial-bio', parent: parent)
+            parent.save(failOnError: true, flush: true).id
+        }
+
+        Map nativeResult = nativeHasOneDatastore.withNewSession { Session osivSession ->
+            osivSession.setHibernateFlushMode(FlushMode.COMMIT)
+            osivSession.setDefaultReadOnly(false)
+            OsivNativeHasOneParent parent = new TransactionTemplate(nativeHasOneDatastore.transactionManager, readOnlyDef).execute {
+                OsivNativeHasOneParent loaded = OsivNativeHasOneParent.get(nativeParentId)
+                assert osivSession.isReadOnly(loaded)
+                assert loaded.profile?.bio == 'native-initial-bio'
+                loaded
+            }
+            long initialVersion = parent.version
+            nativeStats.clear()
+            boolean persistentProfileNotNull = new TransactionTemplate(nativeHasOneDatastore.transactionManager, writeDef).execute {
+                parent.save(flush: true, failOnError: true)
+                parent.getPersistentValue('profile') != null
+            }
+            [
+                    initialVersion: initialVersion,
+                    versionAfterSave: parent.version,
+                    persistentProfileNotNull: persistentProfileNotNull,
+                    updateCount: nativeStats.entityUpdateCount
+            ]
+        }
+
+        then: "default Grails dirty checking emits zero UPDATEs, keeps version and loadedState intact"
+        grailsResult.readOnly == true
+        grailsResult.bio == 'initial-bio'
+        grailsResult.updateCount == 0L
+        grailsResult.versionAfterSave == grailsResult.initialVersion
+        grailsResult.dirtyAfterSave == false
+        grailsResult.persistentProfileNotNull == true
+
+        and: "hibernate.hibernateDirtyChecking = true emits zero UPDATEs and preserves loadedState"
+        nativeResult.updateCount == 0L
+        nativeResult.versionAfterSave == nativeResult.initialVersion
+        nativeResult.persistentProfileNotNull == true
+
+        and: "fresh-session reloads confirm both parents and profiles remain unchanged"
+        OsivHasOneParent.withNewTransaction {
+            OsivHasOneParent reloaded = OsivHasOneParent.get(parentId)
+            reloaded.name == 'hasone-parent-1' &&
+                    reloaded.version == grailsResult.initialVersion &&
+                    reloaded.profile?.bio == 'initial-bio' &&
+                    reloaded.profile?.parent?.id == parentId
+        }
+        new TransactionTemplate(nativeHasOneDatastore.transactionManager, writeDef).execute {
+            OsivNativeHasOneParent reloaded = OsivNativeHasOneParent.get(nativeParentId)
+            reloaded.name == 'native-hasone-parent-1' &&
+                    reloaded.version == nativeResult.initialVersion &&
+                    reloaded.profile?.bio == 'native-initial-bio' &&
+                    reloaded.profile?.parent?.id == nativeParentId
+        }
+
+        cleanup:
+        stats.statisticsEnabled = false
+        if (nativeStats != null) {
+            nativeStats.statisticsEnabled = false
+        }
+        nativeHasOneDatastore?.close()
+    }
+
     void "hibernate.query.in_clause_parameter_padding defaults to true on SessionFactory and can be overridden to false"() {
         given:
         Object defaultProperty = datastore.sessionFactory.properties[AvailableSettings.IN_CLAUSE_PARAMETER_PADDING]
@@ -1104,6 +1221,22 @@ class OsivReadOnlyItemService {
     @ReadOnly
     OsivDynamicItem readDynamicItemById(Long id) {
         OsivDynamicItem.get(id)
+    }
+
+    @ReadOnly
+    OsivHasOneParent readHasOneParentById(Long id) {
+        OsivHasOneParent parent = OsivHasOneParent.get(id)
+        parent?.profile?.bio
+        parent
+    }
+
+    @Transactional
+    Map saveHasOneParentUnchanged(OsivHasOneParent parent) {
+        parent.save(flush: true, failOnError: true)
+        [
+                dirtyAfterSave: parent.isDirty(),
+                persistentProfileNotNull: parent.getPersistentValue('profile') != null
+        ]
     }
 
     @Transactional
@@ -1353,6 +1486,44 @@ class OsivNativeVersionlessItem implements HibernateEntity<OsivNativeVersionless
         category nullable: true
         tag nullable: true
     }
+}
+
+@Entity
+class OsivHasOneParent implements HibernateEntity<OsivHasOneParent> {
+    String name
+    OsivHasOneProfile profile
+
+    static hasOne = [profile: OsivHasOneProfile]
+
+    static constraints = {
+        profile nullable: true
+    }
+}
+
+@Entity
+class OsivHasOneProfile implements HibernateEntity<OsivHasOneProfile> {
+    String bio
+
+    static belongsTo = [parent: OsivHasOneParent]
+}
+
+@Entity
+class OsivNativeHasOneParent implements HibernateEntity<OsivNativeHasOneParent> {
+    String name
+    OsivNativeHasOneProfile profile
+
+    static hasOne = [profile: OsivNativeHasOneProfile]
+
+    static constraints = {
+        profile nullable: true
+    }
+}
+
+@Entity
+class OsivNativeHasOneProfile implements HibernateEntity<OsivNativeHasOneProfile> {
+    String bio
+
+    static belongsTo = [parent: OsivNativeHasOneParent]
 }
 
 class FailingPostBeginDataSourceTransactionManager extends GrailsHibernateTransactionManager {

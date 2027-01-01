@@ -49,10 +49,13 @@ import org.hibernate.SessionFactory
 import org.hibernate.collection.spi.PersistentCollection
 import org.hibernate.engine.spi.EntityEntry
 import org.hibernate.engine.spi.SessionImplementor
+import org.hibernate.metamodel.mapping.Association as HibernateAssociation
+import org.hibernate.metamodel.mapping.AttributeMapping
+import org.hibernate.metamodel.mapping.ForeignKeyDescriptor
 import org.hibernate.persister.entity.EntityPersister
 import org.hibernate.persister.entity.UnionSubclassEntityPersister
 import org.hibernate.query.QueryFlushMode
-import org.hibernate.type.EntityType
+import org.hibernate.type.ManyToOneType
 import org.hibernate.type.Type
 
 import org.springframework.beans.BeanWrapperImpl
@@ -666,11 +669,15 @@ class HibernateGormInstanceApi<D> extends GormInstanceApi<D> {
                     changedProperties.put(propertyNames[index], loadedState[index])
                 }
             }
-            // EntityType.isDirty compares identifiers, so a newly assigned transient entity (id == null)
-            // replacing a null association is omitted by findDirty; seed it explicitly here.
+            // ManyToOneType.isDirty compares identifiers, so a newly assigned transient entity (id == null)
+            // replacing a null FK association is omitted by findDirty; seed it explicitly here.
+            // Restrict to updatable FK-owning associations so inverse hasOne/OneToOne associations are not
+            // marked dirty when unchanged.
             Type[] propertyTypes = persister.getPropertyTypes()
+            boolean[] updateability = persister.getPropertyUpdateability()
             for (int i = 0; i < propertyTypes.length; i++) {
-                if (propertyTypes[i] instanceof EntityType && (loadedState[i] == null) != (currentValues[i] == null)) {
+                if (isUpdatableForeignKeyAssociation(persister, propertyTypes[i], propertyNames[i], updateability, i)
+                        && (loadedState[i] == null) != (currentValues[i] == null)) {
                     changedProperties.putIfAbsent(propertyNames[i], loadedState[i])
                 }
             }
@@ -680,6 +687,25 @@ class HibernateGormInstanceApi<D> extends GormInstanceApi<D> {
             dirtyCheckable.markDirty()
         }
         activateEmbeddedDirtyChecking(entity, unwrapped, null)
+    }
+
+    private static boolean isUpdatableForeignKeyAssociation(
+            EntityPersister persister,
+            Type type,
+            String propertyName,
+            boolean[] updateability,
+            int index) {
+        if (!(type instanceof ManyToOneType)) {
+            return false
+        }
+        if (updateability != null && index < updateability.length && !updateability[index]) {
+            return false
+        }
+        AttributeMapping attributeMapping = persister.findAttributeMapping(propertyName)
+        if (attributeMapping instanceof HibernateAssociation) {
+            return ((HibernateAssociation) attributeMapping).sideNature == ForeignKeyDescriptor.Nature.KEY
+        }
+        return true
     }
 
     private static void activateEmbeddedDirtyChecking(PersistentEntity entity, Object instance, Set<Object> visited) {

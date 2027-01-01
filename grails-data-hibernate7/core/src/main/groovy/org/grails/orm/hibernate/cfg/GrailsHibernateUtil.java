@@ -36,12 +36,16 @@ import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.engine.spi.SessionImplementor;
 import org.hibernate.engine.spi.Status;
 import org.hibernate.internal.util.StringHelper;
+import org.hibernate.metamodel.mapping.Association;
+import org.hibernate.metamodel.mapping.AttributeMapping;
+import org.hibernate.metamodel.mapping.ForeignKeyDescriptor;
 import org.hibernate.persister.entity.EntityPersister;
 import org.hibernate.proxy.HibernateProxy;
 import org.hibernate.query.QueryFlushMode;
 import org.hibernate.type.CollectionType;
 import org.hibernate.type.ComponentType;
 import org.hibernate.type.EntityType;
+import org.hibernate.type.ManyToOneType;
 import org.hibernate.type.Type;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -244,11 +248,15 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
             }
         }
 
-        // EntityType.isModified compares identifiers, so when the DB FK is null and the entity now
+        // ManyToOneType.isModified compares identifiers, so when the DB FK is null and the entity now
         // references a transient association (id == null), ensure loadedState preserves the null baseline.
+        // Restrict to updatable FK-owning associations so inverse hasOne/OneToOne associations (whose
+        // Hibernate 7 database snapshot slot is always null) are not overwritten with null.
+        String[] propertyNames = persister.getPropertyNames();
+        boolean[] updateability = persister.getPropertyUpdateability();
         for (int i = 0; i < propertyTypes.length; i++) {
             Type type = propertyTypes[i];
-            if (type instanceof EntityType) {
+            if (isUpdatableForeignKeyAssociation(persister, type, propertyNames[i], updateability, i)) {
                 if (dbSnapshot[i] == null && currentValues[i] != null) {
                     loadedState[i] = null;
                 } else if (dbSnapshot[i] != null && currentValues[i] == null && loadedState[i] == null) {
@@ -272,6 +280,25 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
             restoreComponentLoadedState(
                     persister, entity, currentValues, loadedState, propertyTypes, componentIndices, factory, sessionImpl);
         }
+    }
+
+    private static boolean isUpdatableForeignKeyAssociation(
+            EntityPersister persister,
+            Type type,
+            String propertyName,
+            boolean[] updateability,
+            int index) {
+        if (!(type instanceof ManyToOneType)) {
+            return false;
+        }
+        if (updateability != null && index < updateability.length && !updateability[index]) {
+            return false;
+        }
+        AttributeMapping attributeMapping = persister.findAttributeMapping(propertyName);
+        if (attributeMapping instanceof Association association) {
+            return association.getSideNature() == ForeignKeyDescriptor.Nature.KEY;
+        }
+        return true;
     }
 
     private static void restoreComponentLoadedState(
