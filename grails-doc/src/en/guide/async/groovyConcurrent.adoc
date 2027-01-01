@@ -1,0 +1,57 @@
+////
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+https://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+////
+
+
+Grails integrates Groovy's own concurrency toolkit, link:{groovyapi}groovy/concurrent/package-summary.html[groovy.concurrent], at two points. Each is a separate module that an application adds to `build.gradle`, and neither needs a library other than Groovy. The toolkit is part of Groovy 6, where it replaces GPars, so the two modules are also the replacements for the deprecated `grails-async-gpars` and `grails-events-gpars`.
+
+==== Promises on Groovy Concurrency
+
+`grails-async-groovy-concurrent` provides a `grails.async.PromiseFactory` that runs each task through a Groovy link:{groovyapi}groovy/concurrent/Awaitable.html[Awaitable]:
+
+[source,groovy]
+.build.gradle
+----
+runtimeOnly 'org.apache.grails.async:grails-async-groovy-concurrent'
+----
+
+Every promise the factory creates is itself an `Awaitable`, so it can be passed to Groovy's `await` and to combinators such as `Awaitable.all` without conversion, and an unfulfilled promise is a link:{groovyapi}groovy/concurrent/DataflowVariable.html[DataflowVariable]. Tasks are submitted to the executor Groovy uses for `async` blocks, which runs each task on a virtual thread by default. Like every service-loaded factory, it does not use Boot's `applicationTaskExecutor` or the `TaskDecorator` beans that the default factory receives. Configure where the tasks run with link:{groovyapi}groovy/concurrent/Awaitable.html[Awaitable.setExecutor], for example from `Application` before the context starts.
+
+The factory follows the failure contract of the default factory, which <<asyncPromises,Promises>> describes: `get()`, with or without a timeout, throws an `ExecutionException` whose cause is the failure of the task, the `onError` of a promise recovers with the result of its callback, and the `onError` of a list of promises observes the failure and leaves the returned promise failed. It also keeps to the following:
+
+* The timeout passed to `waitAll` applies to the whole list.
+* `cancel` skips a task that has not started. A task that is running is not interrupted, also with `cancel(true)`: the promise is cancelled, and the task runs to its end.
+* A cancelled promise is done, and `get()` on it throws a `java.util.concurrent.CancellationException`.
+* A promise that holds `null` resolves to `null`.
+* A promise created without a task, with `Promises.createPromise()` or `Promises.createPromise(Class)`, has no value until `accept` gives it one, and takes only one. `accept` also gives a task that is still running its value, and the result of the task is then not used. A task that has finished keeps its result.
+
+Add only one promise factory module to an application: the first `PromiseFactory` found on the classpath is used. See <<asyncPromises,Promises>>.
+
+==== Events on Groovy Concurrency
+
+`grails-events-groovy-concurrent` provides an `EventBus` that delivers events through a Groovy link:{groovyapi}groovy/concurrent/Actor.html[Actor]:
+
+[source,groovy]
+.build.gradle
+----
+runtimeOnly 'org.apache.grails.events:grails-events-groovy-concurrent'
+----
+
+The bus queues every event on one actor, which calls the subscribers on the executor Groovy uses for `async` blocks, off the publishing thread. Events are delivered one at a time, in the order they were published, whatever their id. The subscribers of an event are called one after another, in the order they subscribed, so a subscriber that takes long holds back the subscribers after it and every event published after the one it is handling, including the events of other ids. An event that waits goes to the subscribers its id has when it is delivered. A subscriber that throws stays subscribed, and the subscribers after it still receive the event. Cancelling a subscription does not interrupt a call of its subscriber that is running. Closing the bus stops the actor, and publishing to a closed bus then throws an `IllegalStateException`.
+
+See <<events,Events>>.

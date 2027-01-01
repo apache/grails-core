@@ -28,4 +28,12 @@ Popular asynchronous libraries include:
 
 By building on top of these various libraries the Async features of Grails aim to simplify concurrent programming within the framework, include the concept of Promises, and a unified event model.
 
+Grails has modules for three of these libraries. Each has a section of its own, which describes its promise factory and its event bus, the threads they run on, and how to add them to an application:
+
+* <<rxjava,RxJava Support>>: `grails-async-rxjava3` and `grails-events-rxjava3`, on RxJava 3.
+* <<reactor,Reactor Support>>: `grails-async-reactor` and `grails-events-reactor`, on Project Reactor.
+* <<groovyConcurrent,Groovy Concurrency Support>>: `grails-async-groovy-concurrent` and `grails-events-groovy-concurrent`, on Groovy's own `groovy.concurrent`.
+
+An application that adds none of them uses the default promise factory and event bus, which <<asyncPromises,Promises>> and <<events,Events>> describe.
+
 In general, since the Reactive programming model is an evolving space, Grails tries to provide generic support for integrating a range of asynchronous libraries and doesn't recommend any single library as they all have various advantages and disadvantages.

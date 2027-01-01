@@ -18,6 +18,7 @@
  */
 package org.grails.async.factory.groovy
 
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
@@ -473,6 +474,118 @@ class AwaitablePromiseFactorySpec extends Specification {
         cleanup:
         blocker.cancel(true)
         executor.shutdownNow()
+    }
+
+    void 'a cancelled promise is done, and reading it fails'() {
+        given: 'a task that does not finish by itself'
+        def release = new CountDownLatch(1)
+        Promise<Object> promise = Promises.createPromise { release.await(60, TimeUnit.SECONDS) }
+        boolean doneBefore = promise.done
+
+        when: 'the promise is cancelled and then read'
+        boolean cancelled = promise.cancel(true)
+        promise.get(30, TimeUnit.SECONDS)
+
+        then:
+        thrown(CancellationException)
+        !doneBefore
+        cancelled
+        promise.cancelled
+        promise.done
+
+        cleanup:
+        release.countDown()
+    }
+
+    void 'cancel skips a task that has not started'() {
+        given: 'an executor with one thread, which a first task keeps busy'
+        ExecutorService executor = Executors.newSingleThreadExecutor()
+        PromiseFactory factory = new AwaitablePromiseFactory(executor)
+        def started = new CountDownLatch(1)
+        def release = new CountDownLatch(1)
+        def ran = new LinkedBlockingQueue<String>()
+        def running = factory.createPromise {
+            started.countDown()
+            release.await(60, TimeUnit.SECONDS)
+            ran.add('running')
+        }
+        assert started.await(30, TimeUnit.SECONDS)
+        def queued = factory.createPromise { ran.add('queued') }
+
+        when: 'the task that waits is cancelled, and the thread is free again'
+        boolean cancelled = queued.cancel(false)
+        release.countDown()
+        running.get(30, TimeUnit.SECONDS)
+        factory.createPromise { ran.add('last') }.get(30, TimeUnit.SECONDS)
+
+        then: 'it never runs'
+        cancelled
+        queued.cancelled
+        ran.toList() == ['running', 'last']
+
+        cleanup:
+        release.countDown()
+        executor.shutdownNow()
+    }
+
+    void 'waitAll fails when the list takes longer than the timeout, although each promise takes less'() {
+        given:
+        def release = new CountDownLatch(1)
+        List<Promise<Integer>> tasks = [Promises.createPromise { 1 }, Promises.createPromise { release.await(60, TimeUnit.SECONDS); 2 }]
+
+        when:
+        Promises.waitAll(tasks, 200, TimeUnit.MILLISECONDS)
+
+        then:
+        thrown(TimeoutException)
+
+        cleanup:
+        release.countDown()
+    }
+
+    void 'accept gives a task that has not finished its value, which its callbacks receive'() {
+        given: 'a task that has not finished, with a callback chained to it'
+        ExecutorService executor = Executors.newSingleThreadExecutor()
+        PromiseFactory factory = new AwaitablePromiseFactory(executor)
+        def release = new CountDownLatch(1)
+        def started = new CountDownLatch(1)
+        Promise<String> promise = factory.createPromise {
+            started.countDown()
+            release.await(60, TimeUnit.SECONDS)
+            'task'
+        }
+        Promise<String> chained = promise.then { "$it callback".toString() }
+        assert started.await(30, TimeUnit.SECONDS)
+
+        when: 'the promise is given a value, and the task then finishes'
+        Promise<String> accepted = promise.accept('accepted')
+        boolean doneAtOnce = promise.done
+        release.countDown()
+        factory.createPromise { true }.get(30, TimeUnit.SECONDS)
+
+        then: 'the same promise holds the value it was given, not what the task returned'
+        accepted.is(promise)
+        doneAtOnce
+        !promise.cancelled
+        promise.get(30, TimeUnit.SECONDS) == 'accepted'
+        chained.get(30, TimeUnit.SECONDS) == 'accepted callback'
+
+        cleanup:
+        release.countDown()
+        executor.shutdownNow()
+    }
+
+    void 'accept leaves a promise that has finished as it is'() {
+        given:
+        Promise<String> promise = Promises.createPromise { 'task' }
+        promise.get(30, TimeUnit.SECONDS)
+
+        when:
+        Promise<String> accepted = promise.accept('accepted')
+
+        then:
+        accepted.is(promise)
+        promise.get(30, TimeUnit.SECONDS) == 'task'
     }
 
     /**

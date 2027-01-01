@@ -216,6 +216,22 @@ class ActorEventBusSpec extends Specification {
         thrown(IllegalStateException)
     }
 
+    void 'the subscribers of an event are called one after another, in the order they subscribed'() {
+        given: 'three subscribers'
+        def eventBus = bus()
+        def calls = new LinkedBlockingQueue<String>()
+        ['first', 'second', 'third'].each { String name ->
+            eventBus.on('test') { calls.add("$name $it".toString()) }
+        }
+
+        when: 'events are published faster than they are delivered'
+        (1..200).each { eventBus.notify('test', it) }
+        List<String> order = (1..600).collect { calls.poll(30, TimeUnit.SECONDS) }
+
+        then: 'every event reaches the subscribers in turn before the next event does'
+        order == (1..200).collectMany { ["first $it".toString(), "second $it".toString(), "third $it".toString()] }
+    }
+
     void 'cancelling a subscription of the #type lets a call that is running finish'() {
         given: 'a subscriber that waits, and records how its wait ended'
         ExecutorService executor = Executors.newSingleThreadExecutor()

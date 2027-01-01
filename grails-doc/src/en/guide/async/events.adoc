@@ -65,7 +65,7 @@ The following table summarizes async framework support and the necessary depende
 
 |===
 
-The Groovy, RxJava 3 and Reactor event buses deliver events the same way: the events of an id in the order they were published, and each event to its subscribers one after another, in the order they subscribed. A subscriber that throws stays subscribed and does not keep the event from the subscribers after it. See <<rxjava,RxJava Support>> and <<reactor,Reactor Support>>.
+The Groovy, RxJava 3 and Reactor event buses deliver events the same way: the events of an id in the order they were published, and each event to its subscribers one after another, in the order they subscribed. A subscriber that throws stays subscribed and does not keep the event from the subscribers after it. See <<rxjava,RxJava Support>>, <<reactor,Reactor Support>> and <<groovyConcurrent,Groovy Concurrency Support>>.
 
 The GPars event bus is deprecated and will be removed in a future release; Groovy 6 provides actors in `groovy.concurrent`, which the `grails-events-groovy-concurrent` bus uses. Replace the dependency rather than adding both, because the event bus builder refuses to start when more than one `EventBus` implementation is on the classpath.
 

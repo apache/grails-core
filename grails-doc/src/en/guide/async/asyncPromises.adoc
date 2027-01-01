@@ -172,7 +172,7 @@ The following table summarizes the available implementation and the dependency t
 
 |===
 
-The `grails-async-groovy-concurrent` dependency selects a factory built on Groovy's own https://groovy-lang.org/releasenotes/groovy-6.0.html#concurrency-toolkit[`groovy.concurrent`] API, the toolkit that replaces GPars in Groovy 6. Tasks run through link:{groovyapi}groovy/concurrent/Awaitable.html[Awaitable], unfulfilled promises are link:{groovyapi}groovy/concurrent/DataflowVariable.html[DataflowVariable] instances, and every promise it creates is itself an `Awaitable`, so it can be passed to Groovy's `await` and to combinators such as `Awaitable.all` without conversion. Tasks are submitted to the executor Groovy uses for `async` blocks, which runs on virtual threads by default. Configure it with link:{groovyapi}groovy/concurrent/Awaitable.html[Awaitable.setExecutor], for example from `Application` before the context starts.
+The `grails-async-groovy-concurrent` dependency selects a factory built on Groovy's own https://groovy-lang.org/releasenotes/groovy-6.0.html#concurrency-toolkit[`groovy.concurrent`] API, the toolkit that replaces GPars in Groovy 6. Every promise it creates is also a Groovy `Awaitable`, and its tasks run on the executor Groovy uses for `async` blocks; see <<groovyConcurrent,Groovy Concurrency Support>>.
 
 NOTE: Like the GPars, RxJava and Reactor factories, a service-loaded factory is created by the framework, so in a Grails application it does not use Boot's `applicationTaskExecutor` or the `TaskDecorator` beans that the default factory receives. `Awaitable.setExecutor` is the supported way to change where its tasks run.
 
