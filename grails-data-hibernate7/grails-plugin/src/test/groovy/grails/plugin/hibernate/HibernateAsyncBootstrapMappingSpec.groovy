@@ -160,6 +160,23 @@ class HibernateAsyncBootstrapMappingSpec extends Specification {
         'a hibernateDatastore bean of resources.groovy'                     | AsyncMappingDatastoreApplication     | true
     }
 
+    void 'with the setting a connection source factory of the application has the mapping given up, and its thread ended, before the beans are created'() {
+        given: 'a mapping that goes on for a while after the bean definitions are read'
+        AsyncMappings.hold = new CountDownLatch(1)
+        Thread release = Thread.start {
+            Thread.sleep(3000)
+            AsyncMappings.hold.countDown()
+        }
+
+        when:
+        context = start(AsyncMappingFactoryApplication, 'factoryGivenUp', [(ASYNC_BOOTSTRAP): true])
+        release.join()
+
+        then: 'the thread had ended when the factory was created'
+        AsyncMappings.aliveWhenFactoryCreated == Boolean.FALSE
+        tableOf(AsyncMappedAuthor) == FOREGROUND
+    }
+
     void 'with the setting a connection source factory a plugin registers before has the domain classes mapped only on the thread that creates the datastore'() {
         when:
         context = HibernatePluginContexts.start([AsyncMappingFactoryGrailsPlugin, HibernateGrailsPlugin], AsyncMappingApplication,
@@ -235,7 +252,7 @@ class HibernateAsyncBootstrapMappingSpec extends Specification {
         context.getBean(HibernateDatastore).metadata.getEntityBinding(domainClass.name).table.name
     }
 
-    private static boolean mappingThreadAlive() {
+    static boolean mappingThreadAlive() {
         Thread.allStackTraces.keySet().any { Thread thread -> thread.name == BackgroundMappingContext.THREAD_NAME && thread.alive }
     }
 }
@@ -251,6 +268,7 @@ class AsyncMappings {
     static volatile CountDownLatch mapped = new CountDownLatch(1)
     static volatile CountDownLatch hold
     static volatile boolean mappedWhileBeansRead
+    static volatile Boolean aliveWhenFactoryCreated
 
     static void reset() {
         threads.clear()
@@ -258,6 +276,7 @@ class AsyncMappings {
         mapped = new CountDownLatch(1)
         hold = null
         mappedWhileBeansRead = false
+        aliveWhenFactoryCreated = null
     }
 
     static String table(String name) {
@@ -338,6 +357,7 @@ class AsyncMappingFactoryApplication extends AsyncMappingApplication {
     @Bean
     HibernateConnectionSourceFactory hibernateConnectionSourceFactory(
             @Qualifier('dataSourceConnectionSourceFactory') DataSourceConnectionSourceFactory dataSourceConnectionSourceFactory) {
+        AsyncMappings.aliveWhenFactoryCreated = HibernateAsyncBootstrapMappingSpec.mappingThreadAlive()
         HibernateConnectionSourceFactory factory = new HibernateConnectionSourceFactory(AsyncMappedAuthor)
         factory.dataSourceConnectionSourceFactory = dataSourceConnectionSourceFactory
         factory

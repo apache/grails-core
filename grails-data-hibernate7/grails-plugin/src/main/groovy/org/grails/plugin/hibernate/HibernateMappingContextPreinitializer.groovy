@@ -40,6 +40,7 @@ import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.grails.orm.hibernate.cfg.BackgroundMappingContext
 import org.grails.orm.hibernate.connections.HibernateConnectionSourceFactory
 import org.grails.orm.hibernate.connections.HibernateConnectionSourceSettings
+import org.grails.orm.hibernate.proxy.GrailsBytecodeProvider
 
 /**
  * Starts building the mapping context of the domain classes on a thread of its own as soon as they are known, while
@@ -100,7 +101,8 @@ class HibernateMappingContextPreinitializer implements BeanFactoryPostProcessor,
             return null
         }
         Class[] classes = persistentClasses as Class[]
-        HibernateConnectionSourceSettings settings = new HibernateConnectionSourceFactory(classes).buildSettings(ConnectionSource.DEFAULT,
+        // a factory of the settings only, which needs no bytecode provider
+        HibernateConnectionSourceSettings settings = new HibernateConnectionSourceFactory((GrailsBytecodeProvider) null, classes).buildSettings(ConnectionSource.DEFAULT,
                 DatastoreUtils.preparePropertyResolver(configuration, 'dataSource', 'hibernate', 'grails'))
         if (!settings.asyncBootstrap) {
             return null
