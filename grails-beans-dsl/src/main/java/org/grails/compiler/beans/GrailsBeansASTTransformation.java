@@ -2398,8 +2398,10 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             @Override
             public void visitStaticMethodCallExpression(StaticMethodCallExpression call) {
                 super.visitStaticMethodCallExpression(call);
+                List<Collection<ClassNode>> argTypes = resolveCallArgumentTypes(
+                        call.getArguments(), classNode, declaringClass, localTypes);
                 for (ClassNode returnType : resolveMethodsReturnTypes(
-                        call.getOwnerType(), call.getMethod(), argumentCount(call.getArguments()), true)) {
+                        call.getOwnerType(), call.getMethod(), argumentCount(call.getArguments()), true, null, argTypes)) {
                     addIfConcreteSubtype(collected, returnType, beanType);
                 }
             }
@@ -2628,8 +2630,11 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         }
         if (expression instanceof StaticMethodCallExpression) {
             StaticMethodCallExpression staticCall = (StaticMethodCallExpression) expression;
+            List<Collection<ClassNode>> argTypes = resolveCallArgumentTypes(
+                    staticCall.getArguments(), classNode, declaringClass, localTypes);
             return resolveMethodsReturnTypes(
-                    staticCall.getOwnerType(), staticCall.getMethod(), argumentCount(staticCall.getArguments()), true);
+                    staticCall.getOwnerType(), staticCall.getMethod(),
+                    argumentCount(staticCall.getArguments()), true, null, argTypes);
         }
         if (expression instanceof TernaryExpression) {
             TernaryExpression ternary = (TernaryExpression) expression;
@@ -2801,37 +2806,55 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         }
         int argCount = argumentCount(call.getArguments());
         GenericsType[] callGenerics = call.getGenericsTypes();
+        List<Collection<ClassNode>> argTypes = (callGenerics == null || callGenerics.length == 0) ?
+                resolveCallArgumentTypes(call.getArguments(), classNode, declaringClass, localTypes) : null;
         if (isSelfCall(call)) {
             Map<String, ClassNode> results = new LinkedHashMap<>();
-            addAllTypes(results, resolveMethodsReturnTypes(classNode, methodName, argCount, false, callGenerics));
+            addAllTypes(results, resolveMethodsReturnTypes(classNode, methodName, argCount, false, callGenerics, argTypes));
             ClassNode outerClass = classNode.getOuterClass();
             if (outerClass != null && !outerClass.equals(classNode)) {
-                addAllTypes(results, resolveMethodsReturnTypes(outerClass, methodName, argCount, true, callGenerics));
+                addAllTypes(results, resolveMethodsReturnTypes(outerClass, methodName, argCount, true, callGenerics, argTypes));
             }
             if (!declaringClass.equals(classNode) && !declaringClass.equals(outerClass)) {
-                addAllTypes(results, resolveMethodsReturnTypes(declaringClass, methodName, argCount, true, callGenerics));
+                addAllTypes(results, resolveMethodsReturnTypes(declaringClass, methodName, argCount, true, callGenerics, argTypes));
             }
             return results.values();
         }
         Expression objectExpression = call.getObjectExpression();
         if (objectExpression instanceof ClassExpression) {
             return resolveMethodsReturnTypes(
-                    ((ClassExpression) objectExpression).getType(), methodName, argCount, true, callGenerics);
+                    ((ClassExpression) objectExpression).getType(), methodName, argCount, true, callGenerics, argTypes);
         }
         Map<String, ClassNode> results = new LinkedHashMap<>();
         for (ClassNode receiver : resolveExpressionTypes(objectExpression, classNode, declaringClass, localTypes)) {
-            addAllTypes(results, resolveMethodsReturnTypes(receiver, methodName, argCount, false, callGenerics));
+            addAllTypes(results, resolveMethodsReturnTypes(receiver, methodName, argCount, false, callGenerics, argTypes));
         }
         return results.values();
     }
 
-    private Collection<ClassNode> resolveMethodsReturnTypes(ClassNode receiverType, String methodName,
-            int argCount, boolean staticOnly) {
-        return resolveMethodsReturnTypes(receiverType, methodName, argCount, staticOnly, null);
+    private List<Collection<ClassNode>> resolveCallArgumentTypes(Expression arguments, ClassNode classNode,
+            ClassNode declaringClass, Map<String, Collection<ClassNode>> localTypes) {
+        List<Expression> list = flatten(arguments);
+        if (list.isEmpty()) {
+            return List.of();
+        }
+        List<Collection<ClassNode>> resolvedArgs = new ArrayList<>(list.size());
+        for (Expression expr : list) {
+            if (expr instanceof SpreadExpression) {
+                return null;
+            }
+            resolvedArgs.add(resolveExpressionTypes(expr, classNode, declaringClass, localTypes));
+        }
+        return resolvedArgs;
     }
 
     private Collection<ClassNode> resolveMethodsReturnTypes(ClassNode receiverType, String methodName,
-            int argCount, boolean staticOnly, GenericsType[] callGenerics) {
+            int argCount, boolean staticOnly) {
+        return resolveMethodsReturnTypes(receiverType, methodName, argCount, staticOnly, null, null);
+    }
+
+    private Collection<ClassNode> resolveMethodsReturnTypes(ClassNode receiverType, String methodName,
+            int argCount, boolean staticOnly, GenericsType[] callGenerics, List<Collection<ClassNode>> argTypes) {
         if (receiverType == null || methodName == null) {
             return List.of();
         }
@@ -2857,14 +2880,195 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             ClassNode returnType = method.getReturnType();
             if (returnType != null && !ClassHelper.VOID_TYPE.equals(returnType) &&
                     !ClassHelper.void_WRAPPER_TYPE.equals(returnType)) {
-                addType(results, resolveTypeWithReceiverGenerics(
-                        returnType, method.getDeclaringClass(), receiverType, method, callGenerics));
+                GenericsType[] methodParams = method.getGenericsTypes();
+                boolean hasExplicitCallGenerics = callGenerics != null && callGenerics.length > 0;
+                if (!hasExplicitCallGenerics && methodParams != null && methodParams.length > 0 &&
+                        argTypes != null && !argTypes.isEmpty()) {
+                    addAllTypes(results, resolveMethodReturnTypesWithArgumentInference(
+                            returnType, method, receiverType, argTypes));
+                }
+                else {
+                    addType(results, resolveTypeWithReceiverGenerics(
+                            returnType, method.getDeclaringClass(), receiverType, method, callGenerics));
+                }
             }
         }
         if (argCount <= 0) {
             addSynthesizedGetterTypes(results, receiverType, methodName, staticOnly);
         }
         return results.values();
+    }
+
+    private Collection<ClassNode> resolveMethodReturnTypesWithArgumentInference(ClassNode returnType,
+            MethodNode method, ClassNode receiverType, List<Collection<ClassNode>> argTypes) {
+        GenericsType[] methodParams = method.getGenericsTypes();
+        Set<String> methodParamNames = new LinkedHashSet<>();
+        for (GenericsType param : methodParams) {
+            methodParamNames.add(param.getName());
+        }
+        Map<String, Map<String, ClassNode>> inferredByParam = new LinkedHashMap<>();
+        Parameter[] parameters = method.getParameters();
+        boolean varargs = parameters.length > 0 && parameters[parameters.length - 1].getType().isArray();
+        for (int i = 0; i < argTypes.size(); i++) {
+            Collection<ClassNode> actualTypes = argTypes.get(i);
+            if (actualTypes == null || actualTypes.isEmpty()) {
+                continue;
+            }
+            if (!varargs && i >= parameters.length) {
+                break;
+            }
+            for (ClassNode actualType : actualTypes) {
+                if (actualType == null) {
+                    continue;
+                }
+                if (varargs && i >= parameters.length - 1) {
+                    ClassNode varargsParamType = parameters[parameters.length - 1].getType();
+                    if (i == parameters.length - 1 && argTypes.size() == parameters.length && actualType.isArray()) {
+                        bindMethodTypeParameters(varargsParamType, actualType, methodParamNames, inferredByParam, 0);
+                    }
+                    else {
+                        bindMethodTypeParameters(
+                                varargsParamType.getComponentType(), actualType, methodParamNames, inferredByParam, 0);
+                    }
+                }
+                else {
+                    bindMethodTypeParameters(parameters[i].getType(), actualType, methodParamNames, inferredByParam, 0);
+                }
+            }
+        }
+        if (inferredByParam.isEmpty()) {
+            ClassNode fallback = resolveTypeWithReceiverGenerics(
+                    returnType, method.getDeclaringClass(), receiverType, method, (GenericsType[]) null);
+            return fallback != null ? List.of(fallback) : List.of();
+        }
+        List<ClassNode[]> combinations = expandInferredMethodTypeArguments(methodParams, inferredByParam);
+        Map<String, ClassNode> results = new LinkedHashMap<>();
+        for (ClassNode[] inferredArgs : combinations) {
+            ClassNode resolved = resolveTypeWithReceiverGenerics(
+                    returnType, method.getDeclaringClass(), receiverType, method, inferredArgs);
+            if (resolved != null && genericNestingDepth(resolved) <= MAX_TYPE_SIGNATURE_DEPTH) {
+                addType(results, resolved);
+            }
+        }
+        return results.values();
+    }
+
+    private void bindMethodTypeParameters(ClassNode formal, ClassNode actual, Set<String> methodParamNames,
+            Map<String, Map<String, ClassNode>> inferredByParam, int depth) {
+        if (formal == null || actual == null || depth >= MAX_TYPE_SIGNATURE_DEPTH) {
+            return;
+        }
+        if (formal.isGenericsPlaceHolder()) {
+            String name = formal.getUnresolvedName();
+            if (methodParamNames.contains(name)) {
+                ClassNode boxed = ClassHelper.isPrimitiveType(actual) ? ClassHelper.getWrapper(actual) : actual;
+                if (!boxed.isGenericsPlaceHolder() && !ClassHelper.VOID_TYPE.equals(boxed) &&
+                        !ClassHelper.void_WRAPPER_TYPE.equals(boxed)) {
+                    ClassNode cleaned = GenericsUtils.hasUnresolvedGenerics(boxed) ?
+                            eraseUnresolvedPlaceholders(boxed) : boxed;
+                    if (cleaned != null && genericNestingDepth(cleaned) < MAX_TYPE_SIGNATURE_DEPTH) {
+                        addType(inferredByParam.computeIfAbsent(name, key -> new LinkedHashMap<>()), cleaned);
+                    }
+                }
+            }
+            return;
+        }
+        if (formal.isArray() && actual.isArray()) {
+            bindMethodTypeParameters(
+                    formal.getComponentType(), actual.getComponentType(), methodParamNames, inferredByParam, depth + 1);
+            return;
+        }
+        GenericsType[] formalGenerics = formal.getGenericsTypes();
+        if (formalGenerics == null || formalGenerics.length == 0) {
+            return;
+        }
+        ClassNode target = formal.redirect();
+        if (!isSubtypeOf(actual, target)) {
+            return;
+        }
+        ClassNode parameterized;
+        try {
+            parameterized = GenericsUtils.parameterizeType(actual, target);
+        }
+        catch (RuntimeException ignored) {
+            return;
+        }
+        GenericsType[] actualGenerics = parameterized != null ? parameterized.getGenericsTypes() : null;
+        if (actualGenerics == null || actualGenerics.length != formalGenerics.length) {
+            return;
+        }
+        for (int i = 0; i < formalGenerics.length; i++) {
+            GenericsType formalGeneric = formalGenerics[i];
+            GenericsType actualGeneric = actualGenerics[i];
+            if (formalGeneric == null || actualGeneric == null) {
+                continue;
+            }
+            ClassNode actualBound = resolveInferredGenericArgument(actualGeneric);
+            if (actualBound == null) {
+                continue;
+            }
+            if (formalGeneric.isPlaceholder()) {
+                bindMethodTypeParameters(formalGeneric.getType(), actualBound, methodParamNames, inferredByParam, depth + 1);
+            }
+            else if (formalGeneric.isWildcard()) {
+                ClassNode[] upperBounds = formalGeneric.getUpperBounds();
+                if (upperBounds != null && upperBounds.length > 0 && upperBounds[0] != null) {
+                    bindMethodTypeParameters(upperBounds[0], actualBound, methodParamNames, inferredByParam, depth + 1);
+                }
+                else if (formalGeneric.getLowerBound() != null) {
+                    bindMethodTypeParameters(
+                            formalGeneric.getLowerBound(), actualBound, methodParamNames, inferredByParam, depth + 1);
+                }
+            }
+            else {
+                bindMethodTypeParameters(formalGeneric.getType(), actualBound, methodParamNames, inferredByParam, depth + 1);
+            }
+        }
+    }
+
+    private static ClassNode resolveInferredGenericArgument(GenericsType actualGeneric) {
+        if (actualGeneric.isPlaceholder()) {
+            return null;
+        }
+        if (actualGeneric.isWildcard()) {
+            ClassNode[] upperBounds = actualGeneric.getUpperBounds();
+            if (upperBounds != null && upperBounds.length > 0 && upperBounds[0] != null &&
+                    !upperBounds[0].isGenericsPlaceHolder()) {
+                return upperBounds[0];
+            }
+            return null;
+        }
+        ClassNode type = actualGeneric.getType();
+        return type != null && !type.isGenericsPlaceHolder() ? type : null;
+    }
+
+    private static List<ClassNode[]> expandInferredMethodTypeArguments(GenericsType[] methodParams,
+            Map<String, Map<String, ClassNode>> inferredByParam) {
+        int maxCombinations = 16;
+        List<ClassNode[]> combinations = new ArrayList<>();
+        combinations.add(new ClassNode[methodParams.length]);
+        for (int i = 0; i < methodParams.length; i++) {
+            Map<String, ClassNode> candidates = inferredByParam.get(methodParams[i].getName());
+            if (candidates == null || candidates.isEmpty()) {
+                continue;
+            }
+            List<ClassNode[]> next = new ArrayList<>();
+            for (ClassNode[] prefix : combinations) {
+                for (ClassNode candidate : candidates.values()) {
+                    if (next.size() >= maxCombinations) {
+                        break;
+                    }
+                    ClassNode[] copy = prefix.clone();
+                    copy[i] = candidate;
+                    next.add(copy);
+                }
+                if (next.size() >= maxCombinations) {
+                    break;
+                }
+            }
+            combinations = next;
+        }
+        return combinations;
     }
 
     private void addSynthesizedGetterTypes(Map<String, ClassNode> results, ClassNode receiverType,
@@ -2907,7 +3111,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
 
     private ClassNode resolveTypeWithReceiverGenerics(ClassNode memberType, ClassNode declaringClass,
             ClassNode receiverType) {
-        return resolveTypeWithReceiverGenerics(memberType, declaringClass, receiverType, null, null);
+        return resolveTypeWithReceiverGenerics(memberType, declaringClass, receiverType, null, (ClassNode[]) null);
     }
 
     private ClassNode resolveTypeWithReceiverGenerics(ClassNode memberType, ClassNode declaringClass,
@@ -2921,10 +3125,26 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                 methodParams.length != callGenerics.length) {
             return null;
         }
-        boolean hasExplicitCallGenerics = hasCallGenerics &&
-                methodParams != null && methodParams.length == callGenerics.length;
+        ClassNode[] explicitArgs = null;
+        if (hasCallGenerics && methodParams != null && methodParams.length == callGenerics.length) {
+            explicitArgs = new ClassNode[methodParams.length];
+            for (int i = 0; i < methodParams.length; i++) {
+                explicitArgs[i] = resolveExplicitMethodTypeArgument(callGenerics[i]);
+            }
+        }
+        return resolveTypeWithReceiverGenerics(memberType, declaringClass, receiverType, method, explicitArgs);
+    }
+
+    private ClassNode resolveTypeWithReceiverGenerics(ClassNode memberType, ClassNode declaringClass,
+            ClassNode receiverType, MethodNode method, ClassNode[] methodTypeArgs) {
+        if (memberType == null || receiverType == null || declaringClass == null) {
+            return memberType;
+        }
+        GenericsType[] methodParams = method != null ? method.getGenericsTypes() : null;
+        boolean hasMethodTypeArgs = methodTypeArgs != null && methodParams != null &&
+                methodParams.length == methodTypeArgs.length;
         boolean hasUnresolvedMember = GenericsUtils.hasUnresolvedGenerics(memberType);
-        if (!hasUnresolvedMember && !hasExplicitCallGenerics) {
+        if (!hasUnresolvedMember && !hasMethodTypeArgs) {
             return memberType;
         }
         try {
@@ -2968,12 +3188,10 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                 for (GenericsType methodParam : methodParams) {
                     boundSpec.remove(methodParam.getName());
                 }
-                ClassNode[] explicitArgs = new ClassNode[methodParams.length];
-                if (hasExplicitCallGenerics) {
+                if (hasMethodTypeArgs) {
                     for (int i = 0; i < methodParams.length; i++) {
-                        explicitArgs[i] = resolveExplicitMethodTypeArgument(callGenerics[i]);
-                        if (explicitArgs[i] != null) {
-                            boundSpec.put(methodParams[i].getName(), explicitArgs[i]);
+                        if (methodTypeArgs[i] != null) {
+                            boundSpec.put(methodParams[i].getName(), methodTypeArgs[i]);
                         }
                     }
                 }
@@ -2994,16 +3212,16 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                             primaryBound = resolvedUpperBounds.get(0);
                         }
                     }
-                    ClassNode explicitArg = explicitArgs[i];
-                    if (explicitArg != null) {
+                    ClassNode suppliedArg = hasMethodTypeArgs ? methodTypeArgs[i] : null;
+                    if (suppliedArg != null) {
                         for (ClassNode resolvedUpperBound : resolvedUpperBounds) {
                             if (!ClassHelper.isObjectType(resolvedUpperBound) &&
-                                    !isSubtypeOf(explicitArg, resolvedUpperBound)) {
+                                    !isSubtypeOf(suppliedArg, resolvedUpperBound)) {
                                 return null;
                             }
                         }
                     }
-                    ClassNode bound = explicitArg != null ? explicitArg : primaryBound;
+                    ClassNode bound = suppliedArg != null ? suppliedArg : primaryBound;
                     spec.put(methodParam.getName(), bound);
                     boundSpec.put(methodParam.getName(), bound);
                 }

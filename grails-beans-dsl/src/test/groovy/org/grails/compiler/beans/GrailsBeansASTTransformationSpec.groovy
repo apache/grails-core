@@ -7751,6 +7751,21 @@ class GrailsBeansASTTransformationSpec extends Specification {
                     bean('explicitGenericForwardBoundFilter', ServiceApi).autowireByName() {
                         new GenericServiceFactory().<OtherServiceImpl, ConcreteServiceImpl>createByForwardBound('key')
                     }
+                    bean('inferredListOfFactoryChain', ServiceApi).autowireByName() {
+                        List.of(new ServiceMaker()).get(0).create()
+                    }
+                    bean('inferredOptionalOfFactoryChain', ServiceApi).autowireByName() {
+                        Optional.of(new ServiceMaker()).orElseThrow().create()
+                    }
+                    bean('inferredVarargsArraysAsListChain', ServiceApi).autowireByName() {
+                        Arrays.asList(new ServiceMaker(), new OtherServiceMaker()).get(0).create()
+                    }
+                    bean('inferredNestedGenericArgChain', ServiceApi).autowireByName() {
+                        GenericServiceFactory.unwrap(Optional.of(new ServiceMaker())).create()
+                    }
+                    bean('inferredWildcardCollectionArgChain', ServiceApi).autowireByName() {
+                        GenericServiceFactory.firstOf(List.of(new ServiceMaker())).create()
+                    }
                     group('groupedService') {
                         bean('groupCallingLaterOuterStatic', ServiceApi).autowireByName() {
                             staticMaker().create()
@@ -7859,6 +7874,8 @@ class GrailsBeansASTTransformationSpec extends Specification {
                 <A, B> OtherServiceImpl createByCount(Integer key) { new OtherServiceImpl() }
                 <A extends ServiceApi, B extends ServiceApi> ConcreteServiceImpl createByForwardBound(String key) { new ConcreteServiceImpl() }
                 <T extends U, U extends ServiceApi> T createByForwardBound(Integer key) { null }
+                static <T> T unwrap(Optional<T> opt) { opt.orElseThrow() }
+                static <T> T firstOf(Collection<? extends T> items) { items.iterator().next() }
             }
         '''
 
@@ -7904,6 +7921,11 @@ class GrailsBeansASTTransformationSpec extends Specification {
         beans.getDeclaredMethod('explicitGenericOverloadBoundFilter').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('explicitGenericCountMismatchFilter').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('explicitGenericForwardBoundFilter').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('inferredListOfFactoryChain').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('inferredOptionalOfFactoryChain').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('inferredVarargsArraysAsListChain').getAnnotation(AutowireByName).targetTypeNames() as Set == ['ConcreteServiceImpl', 'OtherServiceImpl'] as Set
+        beans.getDeclaredMethod('inferredNestedGenericArgChain').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('inferredWildcardCollectionArgChain').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         groupClass.getDeclaredMethod('groupCallingLaterOuterStatic').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
     }
 

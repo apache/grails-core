@@ -193,19 +193,21 @@ import org.codehaus.groovy.transform.GroovyASTTransformationClass;
  * class, and rejected at compile time when such a bean is declared without it.</dd>
  *
  * <dt>{@code .autowireByName()}</dt>
- * <dd>Fills the bean's properties by name once it is constructed, as a Grails application fills a
- * service's: a property {@code bookService}, typed or {@code def}, receives the bean named
- * {@code bookService}, and one no bean is named after is left as it was. Spring's {@code @Bean} has
- * had no attribute for this since Spring Framework 7, so the bean definition is given the mode when
- * the class is processed. Spring resolves a factory method's parameters only when autowiring by
- * constructor, so such a bean's closure takes no parameters - a compile error. For native images,
- * automatic AST inspection records setter reflection hints for concrete subtypes statically visible
- * in the body (such as constructions, direct or chained factory calls with concrete declared return
- * types, typed locals/fields/properties, or casts); for opaque factories whose declared return type
- * is only the interface or supertype, or for dynamic or complex receiver expressions whose concrete
- * subtype cannot be inferred statically, declare the concrete bean type or supply a Spring
- * reflection hint (such as {@code @RegisterReflectionForBinding} or a
- * {@code RuntimeHintsRegistrar}).</dd>
+ * <dd>Fills the bean's writable, unsatisfied, non-simple properties by name once it is constructed,
+ * as a Grails application fills a service's: a property {@code bookService}, typed or {@code def},
+ * receives the bean named {@code bookService}, while simple properties ({@code String}, primitives,
+ * enums, {@code Class}, {@code URI}, etc., as defined by Spring's
+ * {@code BeanUtils.isSimpleProperty}) and properties no bean is named after are left as they were.
+ * Spring's {@code @Bean} has had no attribute for this since Spring Framework 7, so the bean
+ * definition is given the mode when the class is processed. Spring resolves a factory method's
+ * parameters only when autowiring by constructor, so such a bean's closure takes no parameters - a
+ * compile error. For native images, automatic AST inspection records setter reflection hints for
+ * concrete subtypes statically visible in the body (such as constructions, direct or chained
+ * factory calls with concrete declared or statically inferred generic return types, typed
+ * locals/fields/properties, or casts); for opaque factories whose declared return type is only the
+ * interface or supertype, or for dynamic or complex receiver expressions whose concrete subtype
+ * cannot be inferred statically, declare the concrete bean type or supply a Spring reflection hint
+ * (such as {@code @RegisterReflectionForBinding} or a {@code RuntimeHintsRegistrar}).</dd>
  *
  * <dt>{@code .typeArguments(Type, ...)}</dt>
  * <dd>Type arguments for the declared type, where the construction does not already settle them.
