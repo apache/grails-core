@@ -149,8 +149,8 @@ The setting has no effect when `hibernate.osiv.enabled` is `false`.
 
 When rendering `grails.converters.JSON` to an `HttpServletResponse` (including `render(value as JSON)` in controllers), Grails no longer flushes the response writer before closing it.
 
-Buffered responses that fit in the servlet container's response buffer (for example, Tomcat's default 8 KB buffer) now emit a `Content-Length` header instead of `Transfer-Encoding: chunked` and write the HTTP headers and body in a single socket write.
+Buffered responses that fit in the servlet container's response buffer (for example, Tomcat's default 8 KB buffer) now emit a `Content-Length` header instead of `Transfer-Encoding: chunked` on Tomcat HTTP/1.1, allowing the container to write the HTTP headers and body in a single socket write.
 Larger responses that exceed the container buffer continue to stream with `Transfer-Encoding: chunked`.
 
 Standard HTTP/1.1 clients need no changes; only tests or proxies that explicitly assert `Transfer-Encoding: chunked` on small JSON converter responses need adjustment.
-Direct calls to `JSON.render(Writer)` and `JSON` subclasses overriding `render(Writer)` preserve the previous flush behavior.
+Direct calls to `JSON.render(Writer)` and `JSON` subclasses preserve the previous flush behavior.

@@ -483,15 +483,18 @@ class JsonResponseRenderingSpec extends Specification {
 
     private static final class CustomJson extends JSON {
 
+        private final AtomicInteger invocationCounter
         boolean renderWriterInvoked = false
 
-        CustomJson(Object target) {
+        CustomJson(Object target, AtomicInteger invocationCounter = null) {
             super(target)
+            this.invocationCounter = invocationCounter
         }
 
         @Override
         void render(Writer out) throws ConverterException {
             renderWriterInvoked = true
+            invocationCounter?.incrementAndGet()
             try {
                 StringWriter buffer = new StringWriter()
                 super.render(buffer)
@@ -522,11 +525,7 @@ class JsonResponseRenderingSpec extends Specification {
 
         @Override
         protected void doGet(HttpServletRequest request, HttpServletResponse response) {
-            CustomJson converter = new CustomJson(payload)
-            converter.render(response)
-            if (converter.renderWriterInvoked) {
-                renderWriterInvocations.incrementAndGet()
-            }
+            new CustomJson(payload, renderWriterInvocations).render(response)
         }
     }
 
