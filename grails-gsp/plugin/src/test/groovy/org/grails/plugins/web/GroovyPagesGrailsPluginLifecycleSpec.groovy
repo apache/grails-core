@@ -30,6 +30,8 @@ import org.springframework.util.ClassUtils
 import grails.boot.config.GrailsAutoConfiguration
 import grails.boot.config.GrailsEarlyPluginRegistrationPostProcessor
 import grails.boot.config.GrailsPluginLifecycleInitializer
+import grails.plugins.GrailsPlugin
+import grails.plugins.GrailsPluginManager
 import grails.plugins.Plugin
 import grails.util.Environment
 import grails.util.Holders
@@ -40,7 +42,10 @@ import org.grails.gsp.io.CachingGroovyPageStaticResourceLocator
 import org.grails.plugins.CoreAutoConfiguration
 import org.grails.plugins.CoreGrailsPlugin
 import org.grails.plugins.codecs.CodecsConfiguration
+import org.grails.plugins.web.taglib.ApplicationTagLib
+import org.grails.plugins.web.taglib.FormTagLib
 import org.grails.spring.RuntimeSpringConfigUtilities
+import org.grails.taglib.TagLibraryLookup
 import org.grails.web.mapping.DefaultLinkGenerator
 import org.grails.web.pages.DefaultGroovyPagesUriService
 import spock.lang.Specification
@@ -78,6 +83,42 @@ class GroovyPagesGrailsPluginLifecycleSpec extends Specification {
 
         and: 'the resource locator is the one GSP contributes, which the core plugin backs off from'
             context.getBean('grailsResourceLocator') instanceof CachingGroovyPageStaticResourceLocator
+    }
+
+    void 'the GSP beans and the tag libraries start in an application that allows no circular references'() {
+        given: 'every tag library is given the tag library lookup, which looks the tag libraries up'
+            context = grailsContext(true)
+            context.allowCircularReferences = false
+
+        when:
+            context.refresh()
+
+        then:
+            TagLibraryLookup lookup = context.getBean('gspTagLibraryLookup', TagLibraryLookup)
+            ApplicationTagLib applicationTagLib = context.getBean(ApplicationTagLib.name, ApplicationTagLib)
+            lookup.lookupTagLibrary('g', 'createLink').is(applicationTagLib)
+            applicationTagLib.tagLibraryLookup.is(lookup)
+
+        and: 'the tag libraries were created while the application started, not when a tag was first used'
+            context.beanFactory.containsSingleton(FormTagLib.name)
+    }
+
+    void 'a tag library reloaded while the application is developed replaces the one the lookup hands out'() {
+        given:
+            context = grailsContext(true)
+            context.allowCircularReferences = false
+            context.refresh()
+            TagLibraryLookup lookup = context.getBean('gspTagLibraryLookup', TagLibraryLookup)
+            Object started = lookup.lookupTagLibrary('g', 'createLink')
+
+        when: 'the GSP plugin is told the tag library changed, as the development reloading tells it'
+            context.getBean(GrailsPluginManager).getGrailsPlugin('groovyPages').notifyOfEvent(GrailsPlugin.EVENT_ON_CHANGE, ApplicationTagLib)
+
+        then: 'the tag library bean was created again, and is the one looked up'
+            Object reloaded = context.getBean(ApplicationTagLib.name)
+            !reloaded.is(started)
+            lookup.lookupTagLibrary('g', 'createLink').is(reloaded)
+            reloaded.tagLibraryLookup.is(lookup)
     }
 
     void 'a plugin overriding GSP beans from doWithSpring keeps them, declaring #loadOrder'() {
