@@ -127,6 +127,13 @@ abstract class TrainAotCacheTask extends DefaultTask {
         command << javaExecutable.get()
         command << "-XX:AOTCacheOutput=${cache.absolutePath}".toString()
         command.addAll(jvmArguments.get())
+        if (refreshOnly) {
+            // Spring Framework reads spring.context.exit through SpringProperties (a JVM system
+            // property, not an application argument) and halts cleanly after context refresh so
+            // the JDK writes the AOT cache. Passed only during training and excluded from
+            // aot-cache.properties.
+            command << '-Dspring.context.exit=onRefresh'
+        }
         // Named in full rather than left to the working directory to resolve. The cache records the
         // classpath it was trained against, and a relative entry is resolved against the working
         // directory of whatever starts the application later -- so a cache trained by name is
@@ -137,11 +144,8 @@ abstract class TrainAotCacheTask extends DefaultTask {
         command << '-jar' << new File(directory, archiveFileName.get()).absolutePath
         if (refreshOnly) {
             // Refresh-only training does not serve HTTP requests, so bind an ephemeral port if an
-            // embedded server initializes and let Spring Boot exit cleanly right after context
-            // refresh. Passed as program arguments after the archive so they are neither JVM
-            // options nor recorded in aot-cache.properties.
+            // embedded server initializes.
             command << '--server.port=0'
-            command << '--spring.context.exit=onRefresh'
         }
         else {
             command << "--server.port=${port.get()}".toString()

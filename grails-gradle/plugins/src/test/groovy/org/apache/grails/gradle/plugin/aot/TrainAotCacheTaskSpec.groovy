@@ -194,7 +194,7 @@ exec '${new File(System.getProperty('java.home'), 'bin/java').absolutePath}' \\
         task
     }
 
-    void 'refresh-only training passes --spring.context.exit=onRefresh and describes the cache without recording the exit flag'() {
+    void 'refresh-only training passes -Dspring.context.exit=onRefresh before -jar and excludes it from metadata'() {
         given: 'an application configured for refresh-only training (paths = [])'
             TrainAotCacheTask task = refreshTask('ok', ['-Dgrails.env=production'])
 
@@ -213,19 +213,21 @@ exec '${new File(System.getProperty('java.home'), 'bin/java').absolutePath}' \\
             described.'java.runtime.version' == '25.0.1+9'
             described.'java.vendor' == 'A Vendor'
 
-        and: 'the exit and ephemeral-port flags were passed as program arguments after -jar, not as JVM flags'
+        and: 'the exit system property was passed before -jar and the ephemeral-port flag after the archive'
             List<String> given = seenArgsFile.readLines()
             int jarIndex = given.indexOf('-jar')
             jarIndex >= 0
             given[jarIndex + 1] == new File(task.applicationDirectory.get().asFile, 'served.jar').absolutePath
+            List<String> jvmArgs = given.subList(0, jarIndex)
             List<String> programArgs = given.subList(jarIndex + 2, given.size())
-            programArgs.contains('--spring.context.exit=onRefresh')
+            jvmArgs.contains('-Dspring.context.exit=onRefresh')
+            !programArgs.contains('-Dspring.context.exit=onRefresh')
+            !programArgs.contains('--spring.context.exit=onRefresh')
             programArgs.contains('--server.port=0')
-            !given.subList(0, jarIndex).contains('--spring.context.exit=onRefresh')
     }
 
     void 'refresh-only training succeeds on #osName'() {
-        given: 'any OS with empty paths, which exits cleanly via --spring.context.exit=onRefresh'
+        given: 'any OS with empty paths, which exits cleanly via -Dspring.context.exit=onRefresh'
             String os = System.getProperty('os.name')
             System.setProperty('os.name', osName)
             TrainAotCacheTask task = refreshTask('ok', ['-Dgrails.env=production'])

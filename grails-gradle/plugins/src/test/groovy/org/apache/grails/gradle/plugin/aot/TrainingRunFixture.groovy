@@ -86,7 +86,7 @@ class TrainingRunFixture {
     }
 
     /**
-     * Simulates a refresh-only training run ({@code --spring.context.exit=onRefresh}) on any OS
+     * Simulates a refresh-only training run ({@code -Dspring.context.exit=onRefresh}) on any OS
      * (including Windows), recording the arguments, working directory, and environment it received.
      *
      * <p>Expected leading arguments:
@@ -121,8 +121,10 @@ class TrainingRunFixture {
             return
         }
 
-        String cacheArg = forwarded.find { String arg -> arg.startsWith('-XX:AOTCacheOutput=') }
-        if (behaviour == 'ok' && cacheArg && forwarded.contains('--spring.context.exit=onRefresh')) {
+        int jarIndex = forwarded.indexOf('-jar')
+        List<String> jvmArgs = jarIndex >= 0 ? forwarded.subList(0, jarIndex) : []
+        String cacheArg = jvmArgs.find { String arg -> arg.startsWith('-XX:AOTCacheOutput=') }
+        if (behaviour == 'ok' && cacheArg && jvmArgs.contains('-Dspring.context.exit=onRefresh')) {
             File cache = new File(cacheArg.substring('-XX:AOTCacheOutput='.length()))
             cache.text = 'a cache written on context refresh exit'
         }
