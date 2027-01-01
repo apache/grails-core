@@ -2226,17 +2226,18 @@ class PreExistingBeanNameGeneratorWrappedSpec extends Specification {
         Holders.clear()
     }
 
-    void "a ConfigurationClassPostProcessor beanNameGenerator RuntimeBeanReference is preserved and delegated to"() {
+    void "a ConfigurationClassPostProcessor beanNameGenerator RuntimeBeanReference (by name or by type) is preserved and delegated to"() {
         given:
+        RuntimeBeanReference ref = beanReference
         GrailsApplicationBuilder builder = new GrailsApplicationBuilder() {
             @Override
             protected void prepareContext(ConfigurableApplicationContext applicationContext,
                     ConfigurableBeanFactory beanFactory) {
                 super.prepareContext(applicationContext, beanFactory)
                 BeanDefinitionRegistry registry = (BeanDefinitionRegistry) beanFactory
-                registry.registerBeanDefinition('referencedBeanNameGenerator', new RootBeanDefinition(DistinctiveCustomBeanNameGenerator))
+                registry.registerBeanDefinition('arbitraryGeneratorName', new RootBeanDefinition(DistinctiveCustomBeanNameGenerator))
                 registry.getBeanDefinition(AnnotationConfigUtils.CONFIGURATION_ANNOTATION_PROCESSOR_BEAN_NAME)
-                        .propertyValues.add('beanNameGenerator', new RuntimeBeanReference('referencedBeanNameGenerator'))
+                        .propertyValues.add('beanNameGenerator', ref)
             }
         }
         builder.testClass = ScopedTargetClassCollidingStereotypeNameImportingSpec
@@ -2258,5 +2259,11 @@ class PreExistingBeanNameGeneratorWrappedSpec extends Specification {
             ((Closeable) builder.grailsApplication.mainContext).close()
         }
         Holders.clear()
+
+        where:
+        beanReference << [
+                new RuntimeBeanReference('arbitraryGeneratorName'),
+                new RuntimeBeanReference(DistinctiveCustomBeanNameGenerator)
+        ]
     }
 }

@@ -364,15 +364,20 @@ class GrailsApplicationBuilder {
             if (existing instanceof TemporaryTestImportBeanNameGenerator) {
                 return
             }
-            BeanNameGenerator delegate = existing instanceof BeanNameGenerator
-                    ? (BeanNameGenerator) existing
-                    : singletonGenerator
-            String delegateBeanName = existing instanceof BeanReference ? ((BeanReference) existing).beanName : null
-            BeanFactory beanFactory = registry instanceof BeanFactory ? (BeanFactory) registry : null
-            processorDefinition.propertyValues.add(
-                    'beanNameGenerator',
-                    new TemporaryTestImportBeanNameGenerator(testClassName, delegate, beanFactory, delegateBeanName)
-            )
+            if (existing instanceof BeanReference) {
+                RootBeanDefinition wrapperDefinition = new RootBeanDefinition(TemporaryTestImportBeanNameGenerator)
+                wrapperDefinition.constructorArgumentValues.addIndexedArgumentValue(0, testClassName)
+                wrapperDefinition.constructorArgumentValues.addIndexedArgumentValue(1, existing)
+                processorDefinition.propertyValues.add('beanNameGenerator', wrapperDefinition)
+            } else {
+                BeanNameGenerator delegate = existing instanceof BeanNameGenerator
+                        ? (BeanNameGenerator) existing
+                        : singletonGenerator
+                processorDefinition.propertyValues.add(
+                        'beanNameGenerator',
+                        new TemporaryTestImportBeanNameGenerator(testClassName, delegate)
+                )
+            }
         }
     }
 
@@ -849,38 +854,22 @@ class GrailsApplicationBuilder {
         private final String testClassName
         private final String temporaryBeanName
         final BeanNameGenerator delegate
-        private final BeanFactory beanFactory
-        private final String delegateBeanName
 
-        TemporaryTestImportBeanNameGenerator(String testClassName, BeanNameGenerator delegate = null,
-                BeanFactory beanFactory = null, String delegateBeanName = null) {
+        TemporaryTestImportBeanNameGenerator(String testClassName, BeanNameGenerator delegate = null) {
             this.testClassName = testClassName
             this.temporaryBeanName = TEMPORARY_TEST_BEAN_NAME_PREFIX + testClassName
             this.delegate = delegate
-            this.beanFactory = beanFactory
-            this.delegateBeanName = delegateBeanName
         }
 
         @Override
         String generateBeanName(BeanDefinition definition, BeanDefinitionRegistry registry) {
-            BeanNameGenerator resolvedDelegate = resolveDelegate()
             if (definition instanceof ScannedGenericBeanDefinition) {
-                return (resolvedDelegate ?: AnnotationBeanNameGenerator.INSTANCE).generateBeanName(definition, registry)
+                return (delegate ?: AnnotationBeanNameGenerator.INSTANCE).generateBeanName(definition, registry)
             }
             if (isTemporaryTestClassDefinition(definition, testClassName)) {
                 return uniqueTemporaryBeanName(registry)
             }
-            (resolvedDelegate ?: FullyQualifiedAnnotationBeanNameGenerator.INSTANCE).generateBeanName(definition, registry)
-        }
-
-        private BeanNameGenerator resolveDelegate() {
-            if (delegate != null) {
-                return delegate
-            }
-            if (beanFactory != null && delegateBeanName) {
-                return beanFactory.getBean(delegateBeanName, BeanNameGenerator)
-            }
-            null
+            (delegate ?: FullyQualifiedAnnotationBeanNameGenerator.INSTANCE).generateBeanName(definition, registry)
         }
 
         private String uniqueTemporaryBeanName(BeanDefinitionRegistry registry) {
