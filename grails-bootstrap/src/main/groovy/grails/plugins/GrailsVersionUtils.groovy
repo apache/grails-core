@@ -46,7 +46,9 @@ class GrailsVersionUtils {
 
     private static final Pattern INTERVAL_PATTERN = ~/^([\[\(])\s*([^,]*)\s*,\s*([^\)\]]*)\s*([\)\]])$/
     private static final Pattern COMPARATOR_PATTERN = ~/^(>=|<=|==|>|<|=|\^|~)\s*(.+)$/
-    private static final String LEGACY_ENDPOINT = /(?:\*|\d+(?:\.\d+)*(?:[.-][0-9A-Za-z][0-9A-Za-z._-]*+)?(?:\+[0-9A-Za-z][0-9A-Za-z._-]*+)?)/
+    private static final String VERSION_TOKEN = /\d+(?:\.\d+)*(?:[.-][0-9A-Za-z][0-9A-Za-z._-]*+)?(?:\+[0-9A-Za-z][0-9A-Za-z._-]*+)?/
+    private static final String LEGACY_ENDPOINT = '(?:\\*|' + VERSION_TOKEN + ')'
+    private static final Pattern VERSION_PATTERN = Pattern.compile('^' + VERSION_TOKEN + '$')
     private static final Pattern LEGACY_RANGE_PATTERN = Pattern.compile('^(' + LEGACY_ENDPOINT + /)\s+>\s+(/ + LEGACY_ENDPOINT + ')$')
     private static final Set<String> COMPARATOR_OPERATORS = Set.of('>=', '<=', '==', '>', '<', '=', '^', '~')
     private static final Pattern NUMERIC_PART = ~/^(\d+)/
@@ -144,6 +146,10 @@ class GrailsVersionUtils {
                 first == ('^' as char) || first == ('~' as char)
     }
 
+    private static boolean isValidVersionToken(String token) {
+        token != null && VERSION_PATTERN.matcher(token).matches()
+    }
+
     private static boolean matchesSingleToken(String candidate, String token, VersionComparator comparator) {
         if (token == '*') {
             return true
@@ -154,6 +160,9 @@ class GrailsVersionUtils {
             String target = m.group(2).trim()
             if (target == '*') {
                 return true
+            }
+            if (!isValidVersionToken(target)) {
+                return false
             }
             switch (op) {
                 case '>=':
@@ -173,18 +182,27 @@ class GrailsVersionUtils {
                     return matchesTilde(candidate, target, comparator)
             }
         }
+        if (!isValidVersionToken(token)) {
+            return false
+        }
         return comparator.compare(candidate, token) == 0
     }
 
     private static boolean matchesInterval(String candidate, boolean lowerInclusive, String lower,
             String upper, boolean upperInclusive, VersionComparator comparator) {
         if (lower && lower != '*') {
+            if (!isValidVersionToken(lower)) {
+                return false
+            }
             int cmp = comparator.compare(candidate, lower)
             if (lowerInclusive ? cmp < 0 : cmp <= 0) {
                 return false
             }
         }
         if (upper && upper != '*') {
+            if (!isValidVersionToken(upper)) {
+                return false
+            }
             int cmp = comparator.compare(candidate, upper)
             if (upperInclusive ? cmp > 0 : cmp >= 0) {
                 return false

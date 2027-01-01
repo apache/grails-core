@@ -1220,6 +1220,60 @@ class PluginDiscoverySpec extends Specification {
         gcl.close()
     }
 
+    def 'rejects a malformed operator constraint in a plugin descriptor for both direct and classpath discovery'() {
+        given: 'a provider compiled at 10.5.0 and a dependent declaring a typo constraint >=>10.9.0'
+        def root = File.createTempDir()
+        def previousVersion = System.getProperty(grails.util.BuildSettings.PLUGIN_VERSION)
+        System.setProperty(grails.util.BuildSettings.PLUGIN_VERSION, '10.5.0')
+        try {
+            PluginClassFixtures.compile(root.toPath(), 'RangeProviderGrailsPlugin.groovy', '''
+                package rangeprobe
+                @grails.plugins.metadata.GrailsPluginDescriptor
+                class RangeProviderGrailsPlugin extends grails.plugins.Plugin { }
+            ''')
+            PluginClassFixtures.compile(root.toPath(), 'RangeDependentGrailsPlugin.groovy', '''
+                package rangeprobe
+                @grails.plugins.metadata.GrailsPluginDescriptor(dependsOn = ['rangeProvider:>=>10.9.0'])
+                class RangeDependentGrailsPlugin extends grails.plugins.Plugin { }
+            ''')
+        } finally {
+            if (previousVersion == null) {
+                System.clearProperty(grails.util.BuildSettings.PLUGIN_VERSION)
+            } else {
+                System.setProperty(grails.util.BuildSettings.PLUGIN_VERSION, previousVersion)
+            }
+        }
+        def loader = PluginClassFixtures.loaderOver(root.toPath())
+        def providerClass = loader.loadClass('rangeprobe.RangeProviderGrailsPlugin')
+        def dependentClass = loader.loadClass('rangeprobe.RangeDependentGrailsPlugin')
+
+        when: 'registered directly'
+        directDiscovery(providerClass, dependentClass).init(new StandardEnvironment())
+
+        then: 'discovery rejects the malformed version constraint rather than admitting 10.5.0'
+        def directFailure = thrown(PluginException)
+        directFailure.message.contains('dependency [rangeProvider] has version [10.5.0] but requires [>=>10.9.0]')
+
+        when: 'discovered from the classpath'
+        def previousLoader = Thread.currentThread().contextClassLoader
+        Thread.currentThread().contextClassLoader = loader
+        try {
+            new DefaultPluginDiscovery().tap {
+                pluginFilter = new IncludingPluginFilter('rangeDependent')
+            }.init(new StandardEnvironment())
+        } finally {
+            Thread.currentThread().contextClassLoader = previousLoader
+        }
+
+        then: 'classpath discovery also rejects the malformed version constraint'
+        def classpathFailure = thrown(PluginException)
+        classpathFailure.message.contains('dependency [rangeProvider] has version [10.5.0] but requires [>=>10.9.0]')
+
+        cleanup:
+        loader?.close()
+        root.deleteDir()
+    }
+
     private static DefaultPluginDiscovery directDiscovery(Class<?>... pluginClasses) {
         new DefaultPluginDiscovery(pluginClasses).tap {
             loadPluginsFromClasspath = false

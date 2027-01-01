@@ -122,6 +122,16 @@ class GrailsVersionUtilsSpec extends Specification {
         '11.1.0'                | '10.0.0+build.1 > 11.0.0+build.2' || false
         '10.5.0'                | '> =10.0.0'                       || false
         '10.5.0'                | '> <11.0.0'                       || false
+        '10.5.0'                | '>=>10.9.0'                       || false
+        '10.5.0'                | '<=<10.9.0'                       || false
+        '10.5.0'                | '===10.5.0'                       || false
+        '10.5.0'                | '^^10.5.0'                        || false
+        '10.5.0'                | '~~10.5.0'                        || false
+        '10.5.0'                | '>='                              || false
+        '10.5.0'                | '>'                               || false
+        '10.5.0'                | '>=10.0.0<11.0.0'                 || false
+        '10.5.0'                | '[>=10.0.0,11.0.0)'               || false
+        '10.5.0'                | '[10.0.0,<=11.0.0]'               || false
     }
 
     void 'whitespace after comparison operators in #spaced matches #compact identically'() {
