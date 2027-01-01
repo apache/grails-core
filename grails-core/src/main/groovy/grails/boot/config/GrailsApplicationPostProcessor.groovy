@@ -55,7 +55,6 @@ import grails.core.DefaultGrailsApplication
 import grails.core.GrailsApplication
 import grails.core.GrailsApplicationClass
 import grails.core.GrailsApplicationLifeCycle
-import grails.core.support.proxy.DefaultProxyHandler
 import grails.plugins.DefaultGrailsPluginManager
 import grails.plugins.GrailsPlugin
 import grails.plugins.GrailsPluginManager
@@ -85,8 +84,6 @@ class GrailsApplicationPostProcessor implements BeanDefinitionRegistryPostProces
         ApplicationListener<ApplicationContextEvent>, DisposableBean {
 
     static final boolean RELOADING_ENABLED = Environment.isReloadingAgentEnabled()
-
-    private static final String PROXY_HANDLER_BEAN_NAME = 'proxyHandler'
 
     final GrailsApplication grailsApplication
     final GrailsApplicationLifeCycle lifeCycle
@@ -288,8 +285,9 @@ class GrailsApplicationPostProcessor implements BeanDefinitionRegistryPostProces
         springConfig.registerBeansWithRegistry(registry)
 
         if (!pluginBeanRegistrationDone) {
-            // the early phase applies plugin registrars itself; on the fallback path (contexts not
-            // booted through GrailsApp) apply them here so a plugin's beanRegistrar() behaves the same
+            // the early phase applies plugin registrars itself; on the fallback path, where it did not run
+            // (a post-processor registered without the application class, such as a unit test's), apply
+            // them here so a plugin's beanRegistrar() behaves the same
             applyPluginBeanRegistrars(registry)
         }
 
@@ -302,41 +300,14 @@ class GrailsApplicationPostProcessor implements BeanDefinitionRegistryPostProces
                         .register(registrar)
             }
         }
-
-        if (!pluginBeanRegistrationDone) {
-            registerDefaultProxyHandler(registry)
-        }
-    }
-
-    /**
-     * Registers the default {@code proxyHandler} when neither a plugin nor the application registered a bean of
-     * that name, in a context whose plugin beans are registered here rather than by the early phase.
-     *
-     * <p>An application started through {@code SpringApplication} gets the default from the core plugin's
-     * {@code beans} block, which Spring Boot reads after the early phase has registered the beans of the plugins,
-     * so the block sees theirs. A context started without it, such as one assembled by hand from the application
-     * class, reads the auto-configurations before this processor has created the Grails application, and the core
-     * plugin's block, which is for a Grails application, stands down there. The plugins that look the proxy
-     * handler up, such as the converters, still need one, so it is registered here, after the plugins and the
-     * application have registered their beans, and only when none of them registered one: nothing defines the
-     * name a second time.</p>
-     */
-    private static void registerDefaultProxyHandler(BeanDefinitionRegistry registry) {
-        // a bean, a singleton or an alias of this name, here or in a parent context, as the block's condition looks
-        boolean registered = registry instanceof BeanFactory
-                ? ((BeanFactory) registry).containsBean(PROXY_HANDLER_BEAN_NAME)
-                : registry.isBeanNameInUse(PROXY_HANDLER_BEAN_NAME)
-        if (!registered) {
-            registry.registerBeanDefinition(PROXY_HANDLER_BEAN_NAME,
-                    new RootBeanDefinition(DefaultProxyHandler, () -> new DefaultProxyHandler()))
-        }
     }
 
     /**
      * Whether the plugins' {@code doWithSpring} and {@code beanRegistrar} beans are already in the
      * registry, so {@link #postProcessBeanDefinitionRegistry} leaves them out: true once the early
-     * phase has run. A subclass that registers them itself, ahead of the configuration classes as the
-     * early phase does, says so here.
+     * phase has run, which it does in every context whose configuration includes a
+     * {@link GrailsAutoConfiguration}, whether or not {@code SpringApplication} started it. A subclass
+     * that registers them itself, ahead of the configuration classes as the early phase does, says so here.
      */
     protected boolean isPluginBeanRegistrationDone() {
         earlyPluginRegistrationRan
@@ -345,7 +316,7 @@ class GrailsApplicationPostProcessor implements BeanDefinitionRegistryPostProces
     /**
      * Applies each enabled plugin's {@link BeanRegistrar} on the fallback path where the early
      * plugin registration phase did not run, mirroring that phase so a plugin's {@code beanRegistrar()}
-     * is honoured in every context rather than only those booted through {@code GrailsApp}. Runs after
+     * is honoured in every context rather than only those the phase ran in. Runs after
      * the DSL flush so registrar beans win name conflicts with the deprecated {@code doWithSpring} DSL.
      */
     protected void applyPluginBeanRegistrars(BeanDefinitionRegistry registry) {
