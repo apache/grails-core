@@ -156,7 +156,7 @@ Entities loaded while the session is in read-only mode remain read-only in that 
 ===== Required Actions
 
 * If a method annotated with `@ReadOnly` or `@Transactional(readOnly = true)` intentionally modifies and persists domain instances, switch it to a read-write `@Transactional` method.
-* If a request loads an entity inside a `@ReadOnly` transaction and a subsequent `@Transactional` write method in the same OSIV request modifies that same cached instance without calling `save()`, call `save()`, switch the instance to read-write with `session.setReadOnly(entity, false)`, evict it with `entity.discard()` before reloading, or isolate the write in `@Transactional(propagation = Propagation.REQUIRES_NEW)`.
+* If a request loads an entity inside a `@ReadOnly` transaction and a subsequent `@Transactional` write method in the same OSIV request modifies that same cached instance without calling `save()`, switch the instance to read-write with `session.setReadOnly(entity, false)` **before** modifying its properties (Hibernate snapshots the entity's current property values when promoting it from read-only), call `save()` to persist already-modified properties, evict it with `entity.discard()` before reloading, or isolate the write in `@Transactional(propagation = Propagation.REQUIRES_NEW)`.
 
 ==== 6. Hibernate `IN`-Clause Parameter Padding Enabled by Default
 

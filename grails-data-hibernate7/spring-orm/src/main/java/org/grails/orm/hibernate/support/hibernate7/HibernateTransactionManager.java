@@ -468,6 +468,8 @@ public class HibernateTransactionManager extends AbstractPlatformTransactionMana
         }
 
         SessionImplementor session = null;
+        boolean hibTxStarted = false;
+        boolean connectionHolderBound = false;
 
         try {
             if (!txObject.hasSessionHolder() || txObject.getSessionHolder().isSynchronizedWithTransaction()) {
@@ -567,6 +569,7 @@ public class HibernateTransactionManager extends AbstractPlatformTransactionMana
                 // Open a plain Hibernate transaction without specified timeout.
                 hibTx = session.beginTransaction();
             }
+            hibTxStarted = true;
 
             // Add the Hibernate transaction to the session holder.
             txObject.getSessionHolder().setTransaction(hibTx);
@@ -584,6 +587,7 @@ public class HibernateTransactionManager extends AbstractPlatformTransactionMana
                 }
                 TransactionSynchronizationManager.bindResource(getDataSource(), conHolder);
                 txObject.setConnectionHolder(conHolder);
+                connectionHolderBound = true;
             }
 
             // Bind the session holder to the thread.
@@ -611,7 +615,7 @@ public class HibernateTransactionManager extends AbstractPlatformTransactionMana
             else if (session != null && txObject.hasSessionHolder()) {
                 SessionHolder holder = txObject.getSessionHolder();
                 try {
-                    if (session.getTransaction().getStatus() == TransactionStatus.ACTIVE) {
+                    if (hibTxStarted && session.getTransaction().getStatus() == TransactionStatus.ACTIVE) {
                         session.getTransaction().rollback();
                     }
                 }
@@ -619,11 +623,14 @@ public class HibernateTransactionManager extends AbstractPlatformTransactionMana
                     logger.debug("Could not rollback Session after failed transaction begin", ex2);
                 }
                 finally {
-                    if (getDataSource() != null && txObject.hasConnectionHolder() &&
+                    if (connectionHolderBound && getDataSource() != null &&
                             TransactionSynchronizationManager.getResource(getDataSource()) == txObject.getConnectionHolder()) {
                         TransactionSynchronizationManager.unbindResource(getDataSource());
+                        txObject.setConnectionHolder(null);
                     }
-                    holder.setTransaction(null);
+                    if (hibTxStarted) {
+                        holder.setTransaction(null);
+                    }
                     if (holder.getPreviousFlushMode() != null) {
                         session.setHibernateFlushMode(holder.getPreviousFlushMode());
                         holder.setPreviousFlushMode(null);

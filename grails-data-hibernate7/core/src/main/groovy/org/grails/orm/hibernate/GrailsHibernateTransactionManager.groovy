@@ -60,7 +60,13 @@ class GrailsHibernateTransactionManager extends HibernateTransactionManager {
                 session.setHibernateFlushMode(FlushMode.MANUAL)
             }
         } else if (defaultFlushMode != FlushMode.AUTO) {
-            session.setHibernateFlushMode(defaultFlushMode)
+            FlushMode currentFlushMode = session.getHibernateFlushMode()
+            if (currentFlushMode != defaultFlushMode) {
+                if (sessionHolder.previousFlushMode == null) {
+                    sessionHolder.previousFlushMode = currentFlushMode
+                }
+                session.setHibernateFlushMode(defaultFlushMode)
+            }
         }
     }
 }

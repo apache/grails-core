@@ -385,6 +385,46 @@ class ReadOnlyTransactionOsivSpec extends Specification {
         applySuperFirst << [false, true]
     }
 
+    void "failure during writable prepareSessionForTransaction restores pre-bound flushMode and defaultReadOnly"() {
+        given:
+        Long itemId = OsivReadOnlyItem.withNewTransaction { OsivReadOnlyItem.findByName('item-1').id }
+        DefaultTransactionDefinition writableDef = new DefaultTransactionDefinition()
+        writableDef.setReadOnly(false)
+
+        GrailsHibernateTransactionManager failingTxManager = new FailingPrepareSessionTransactionManager(
+                datastore.sessionFactory,
+                datastore.dataSource,
+                true,
+                FlushMode.COMMIT
+        )
+
+        when: "starting a writable transaction with defaultFlushMode=COMMIT fails after changing an AUTO OSIV session"
+        Map observed = withOsivSession(true, FlushMode.AUTO) { Session osivSession ->
+            Throwable caught = null
+            try {
+                new TransactionTemplate(failingTxManager, writableDef).execute {
+                    OsivReadOnlyItem.get(itemId)
+                }
+            } catch (Throwable expected) {
+                caught = expected
+            }
+
+            [
+                    caught: caught,
+                    restoredDefaultReadOnly: osivSession.isDefaultReadOnly(),
+                    restoredFlushMode: osivSession.getHibernateFlushMode(),
+                    txStillActive: osivSession.getTransaction().isActive()
+            ]
+        }
+
+        then:
+        observed.caught instanceof CannotCreateTransactionException
+        observed.caught.cause instanceof HibernateException
+        observed.restoredDefaultReadOnly == true
+        observed.restoredFlushMode == FlushMode.AUTO
+        observed.txStillActive == false
+    }
+
     void "hibernate.query.in_clause_parameter_padding defaults to true on SessionFactory and can be overridden to false"() {
         given:
         Object defaultProperty = datastore.sessionFactory.properties[AvailableSettings.IN_CLAUSE_PARAMETER_PADDING]
@@ -603,9 +643,10 @@ class FailingPrepareSessionTransactionManager extends GrailsHibernateTransaction
     FailingPrepareSessionTransactionManager(
             SessionFactory sessionFactory,
             DataSource dataSource,
-            boolean applySuperFirst
+            boolean applySuperFirst,
+            FlushMode defaultFlushMode = FlushMode.AUTO
     ) {
-        super(sessionFactory, dataSource)
+        super(sessionFactory, dataSource, defaultFlushMode)
         this.applySuperFirst = applySuperFirst
     }
 

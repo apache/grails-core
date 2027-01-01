@@ -151,7 +151,7 @@ Grails 10 includes the Spring Security Core X.509 entry-point change carried by 
 - [ ] Every announced setting the application depends on is set explicitly.
 - [ ] `grails-xml` is declared if the application serves or reads XML.
 - [ ] Requests answered `406` or in another format than on Grails 9 have been checked against Spring MVC content negotiation, or `grails.mime.negotiation.spring: false` keeps the Grails rules.
-- [ ] Methods annotated `@ReadOnly` or `@Transactional(readOnly = true)` do not rely on persisting mutations under OSIV, and any SQL assertions sensitive to padded `IN` clauses have been checked or opted out with `hibernate.query.in_clause_parameter_padding: false`.
+- [ ] Methods annotated `@ReadOnly` or `@Transactional(readOnly = true)` do not rely on persisting mutations under OSIV (promote read-only instances with `session.setReadOnly(entity, false)` before mutating or call `save()`), and any SQL assertions sensitive to padded `IN` clauses have been checked or opted out with `hibernate.query.in_clause_parameter_padding: false`.
 - [ ] The test suite passes on the target Grails 10 version.
 - [ ] The upgrade guide of the target version has been read section by section.
 
