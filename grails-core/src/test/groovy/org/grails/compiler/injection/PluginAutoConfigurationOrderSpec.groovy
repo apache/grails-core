@@ -286,6 +286,138 @@ class PluginAutoConfigurationOrderSpec extends Specification {
         classLoader?.close()
     }
 
+    void 'tie-break ordering does not alter @AutoConfigureOrder relative to unrelated Spring Boot auto-configurations'() {
+        given: 'an unrelated Boot auto-configuration at default order 0 alongside two Grails plugins'
+        File bootDir = new File(project, 'unrelated-boot')
+        File bootSrc = new File(project, 'AaaUnrelatedAutoConfiguration.java')
+        bootSrc.text = '''
+            package boot;
+            @org.springframework.boot.autoconfigure.AutoConfiguration
+            public class AaaUnrelatedAutoConfiguration {
+                @org.springframework.context.annotation.Bean
+                public String bootMarker() { return "boot"; }
+
+                @org.springframework.context.annotation.Bean
+                @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean(name = "sharedDefault")
+                public String sharedDefault() { return "from-boot"; }
+            }
+        '''
+        assert javax.tools.ToolProvider.systemJavaCompiler.run(null, null, null, '-proc:none',
+                '-classpath', System.getProperty('java.class.path'), '-d', bootDir.path, bootSrc.path) == 0
+        File importsFile = new File(bootDir, 'META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports')
+        importsFile.parentFile.mkdirs()
+        importsFile.text = 'boot.AaaUnrelatedAutoConfiguration\n'
+
+        File zedDir = new File(project, 'unrelated-zed')
+        compile(zedDir, [], [Zed: '''
+            package demo
+            @org.springframework.boot.autoconfigure.AutoConfiguration
+            @grails.plugins.metadata.GrailsPluginDescriptor(name = 'alpha')
+            class ZedGrailsPlugin extends grails.plugins.Plugin {
+                def beans = {
+                    bean('alphaMarker', String) { 'alpha' }
+                    bean('sharedDefault', String).conditionalOnMissingBeanName() { 'from-alpha' }
+                }
+            }
+        '''])
+        File aardvarkDir = new File(project, 'unrelated-aardvark')
+        compile(aardvarkDir, [], [Aardvark: '''
+            package demo
+            @org.springframework.boot.autoconfigure.AutoConfiguration
+            @grails.plugins.metadata.GrailsPluginDescriptor(name = 'zeta')
+            class AardvarkGrailsPlugin extends grails.plugins.Plugin {
+                def beans = {
+                    bean('zetaMarker', String) { 'zeta' }
+                    bean('sharedDefault', String).conditionalOnMissingBeanName() { 'from-zeta' }
+                }
+            }
+        '''])
+
+        when: 'a Spring Boot context starts with all three on the classpath'
+        def classLoader = loader(bootDir, aardvarkDir, zedDir)
+        def previous = Thread.currentThread().contextClassLoader
+        Thread.currentThread().contextClassLoader = classLoader
+        def orderMap = GrailsPluginAutoConfigurationOrder.computeOrder(definitions(classLoader).values())
+        def readerFactory = GrailsPluginAutoConfigurationOrder.wrap(
+                new CachingMetadataReaderFactory(new DefaultResourceLoader(classLoader)), orderMap)
+        def context = new org.springframework.context.annotation.AnnotationConfigApplicationContext()
+        context.classLoader = classLoader
+        new grails.boot.config.GrailsPluginLifecycleInitializer().initialize(context)
+        context.register(EnableAutoConfigMarker)
+        context.refresh()
+        List<String> markerOrder = context.beanDefinitionNames.findAll { it in ['bootMarker', 'alphaMarker', 'zetaMarker'] }
+
+        then: 'no synthetic @AutoConfigureOrder is added, unrelated Boot order 0 stays ahead of demo.*, and alpha still precedes zeta'
+        !readerFactory.getMetadataReader('demo.ZedAutoConfiguration').annotationMetadata
+                .isAnnotated(org.springframework.boot.autoconfigure.AutoConfigureOrder.name)
+        markerOrder == ['bootMarker', 'alphaMarker', 'zetaMarker']
+        context.getBean('sharedDefault') == 'from-boot'
+
+        cleanup:
+        context?.close()
+        Thread.currentThread().contextClassLoader = previous
+        classLoader?.close()
+    }
+
+    void 'tie-break ordering skips edges that conflict with declared non-Grails Spring Boot ordering constraints'() {
+        given: 'alpha runs after a third-party Boot auto-config while zeta runs before that same Boot auto-config'
+        File bootDir = new File(project, 'conflict-boot')
+        File bootSrc = new File(project, 'MiddleBootAutoConfiguration.java')
+        bootSrc.text = '''
+            package boot;
+            @org.springframework.boot.autoconfigure.AutoConfiguration
+            public class MiddleBootAutoConfiguration {
+                @org.springframework.context.annotation.Bean
+                public String middleMarker() { return "middle"; }
+            }
+        '''
+        assert javax.tools.ToolProvider.systemJavaCompiler.run(null, null, null, '-proc:none',
+                '-classpath', System.getProperty('java.class.path'), '-d', bootDir.path, bootSrc.path) == 0
+        File importsFile = new File(bootDir, 'META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports')
+        importsFile.parentFile.mkdirs()
+        importsFile.text = 'boot.MiddleBootAutoConfiguration\n'
+
+        File zedDir = new File(project, 'conflict-zed')
+        compile(zedDir, [bootDir], [Zed: '''
+            @org.springframework.boot.autoconfigure.AutoConfiguration(after = boot.MiddleBootAutoConfiguration)
+            @grails.plugins.metadata.GrailsPluginDescriptor(name = 'alpha')
+            class ZedGrailsPlugin extends grails.plugins.Plugin {
+                def beans = {
+                    bean('alphaMarker', String) { 'alpha' }
+                }
+            }
+        '''])
+        File aardvarkDir = new File(project, 'conflict-aardvark')
+        compile(aardvarkDir, [bootDir], [Aardvark: '''
+            @org.springframework.boot.autoconfigure.AutoConfiguration(before = boot.MiddleBootAutoConfiguration)
+            @grails.plugins.metadata.GrailsPluginDescriptor(name = 'zeta')
+            class AardvarkGrailsPlugin extends grails.plugins.Plugin {
+                def beans = {
+                    bean('zetaMarker', String) { 'zeta' }
+                }
+            }
+        '''])
+
+        when: 'a Spring Boot context starts with GrailsPluginLifecycleInitializer'
+        def classLoader = loader(bootDir, aardvarkDir, zedDir)
+        def previous = Thread.currentThread().contextClassLoader
+        Thread.currentThread().contextClassLoader = classLoader
+        def context = new org.springframework.context.annotation.AnnotationConfigApplicationContext()
+        context.classLoader = classLoader
+        new grails.boot.config.GrailsPluginLifecycleInitializer().initialize(context)
+        context.register(EnableAutoConfigMarker)
+        context.refresh()
+        List<String> markerOrder = context.beanDefinitionNames.findAll { it in ['zetaMarker', 'middleMarker', 'alphaMarker'] }
+
+        then: 'no AutoConfigure cycle is introduced and Boot respects the declared non-Grails constraints'
+        markerOrder == ['zetaMarker', 'middleMarker', 'alphaMarker']
+
+        cleanup:
+        context?.close()
+        Thread.currentThread().contextClassLoader = previous
+        classLoader?.close()
+    }
+
     void 'wrapped AnnotationMetadata exposes synthesized plugin ordering through MergedAnnotations, hasAnnotation, isAnnotated, and getAllAnnotationAttributes'() {
         given:
         File output = new File(project, 'merged-annotations')

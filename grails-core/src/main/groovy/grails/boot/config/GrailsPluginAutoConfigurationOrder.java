@@ -18,9 +18,13 @@
 package grails.boot.config;
 
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -35,6 +39,7 @@ import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor;
 import org.springframework.beans.factory.support.RootBeanDefinition;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
 import org.springframework.boot.autoconfigure.AutoConfigureBefore;
 import org.springframework.boot.autoconfigure.AutoConfigureOrder;
@@ -76,6 +81,7 @@ public final class GrailsPluginAutoConfigurationOrder {
     static final String SHARED_METADATA_READER_FACTORY_BEAN_NAME =
             "org.springframework.boot.autoconfigure.internalCachingMetadataReaderFactory";
 
+    private static final String AUTO_CONFIGURATION = AutoConfiguration.class.getName();
     private static final String AUTO_CONFIGURE_AFTER = AutoConfigureAfter.class.getName();
     private static final String AUTO_CONFIGURE_BEFORE = AutoConfigureBefore.class.getName();
     private static final String AUTO_CONFIGURE_ORDER = AutoConfigureOrder.class.getName();
@@ -92,11 +98,12 @@ public final class GrailsPluginAutoConfigurationOrder {
     }
 
     /**
-     * Computes the {@code after}, {@code before}, and tie-breaking {@code order} for every plugin
-     * that declares a generated or explicit auto-configuration, following {@code dependsOn},
-     * {@code requires}, {@code after}, and {@code before} transitively through plugins that have no
-     * auto-configuration of their own, and preserving the Grails plugin topological tie-break by
-     * plugin name when no explicit edge connects two plugins.
+     * Computes the {@code after} and {@code before} auto-configuration targets for every plugin that
+     * declares a generated or explicit auto-configuration, following {@code dependsOn}, {@code requires},
+     * {@code after}, and {@code before} transitively through plugins that have no auto-configuration of
+     * their own. The returned map preserves the Grails plugin topological order (including its plugin-name
+     * tie-break), which {@link #wrap} uses to emit non-conflicting tie-break {@code @AutoConfigureAfter}
+     * edges without altering {@code @AutoConfigureOrder}.
      */
     public static Map<String, SiblingOrder> computeOrder(Collection<PluginDefinition> definitions) {
         if (definitions.isEmpty()) {
@@ -151,20 +158,6 @@ public final class GrailsPluginAutoConfigurationOrder {
                 }
             }
         }
-        List<String> orderedSiblings = new ArrayList<>();
-        Set<String> seenSiblings = new LinkedHashSet<>();
-        for (PluginDefinition definition : orderedDefinitions) {
-            for (String sibling : definition.getAllAutoConfigurations()) {
-                if (seenSiblings.add(sibling)) {
-                    orderedSiblings.add(sibling);
-                }
-            }
-        }
-        Map<String, Integer> priorityBySibling = new LinkedHashMap<>();
-        int totalSiblings = orderedSiblings.size();
-        for (int i = 0; i < totalSiblings; i++) {
-            priorityBySibling.put(orderedSiblings.get(i), i - totalSiblings);
-        }
         Map<String, SiblingOrder> result = new LinkedHashMap<>();
         for (PluginDefinition definition : orderedDefinitions) {
             List<String> autoConfigs = definition.getAllAutoConfigurations();
@@ -182,8 +175,7 @@ public final class GrailsPluginAutoConfigurationOrder {
                 siblingBefore.removeAll(autoConfigs);
                 result.putIfAbsent(sibling, new SiblingOrder(
                         Collections.unmodifiableSet(siblingAfter),
-                        Collections.unmodifiableSet(siblingBefore),
-                        priorityBySibling.get(sibling)));
+                        Collections.unmodifiableSet(siblingBefore)));
             }
         }
         return Collections.unmodifiableMap(result);
@@ -252,15 +244,10 @@ public final class GrailsPluginAutoConfigurationOrder {
     }
 
     /**
-     * Additional {@code @AutoConfigureAfter} / {@code @AutoConfigureBefore} target class names and
-     * tie-breaking {@code @AutoConfigureOrder} derived from Grails plugin ordering for one plugin's
-     * auto-configuration class.
+     * Additional {@code @AutoConfigureAfter} / {@code @AutoConfigureBefore} target class names derived
+     * from Grails plugin ordering for one plugin's auto-configuration class.
      */
-    public record SiblingOrder(Set<String> after, Set<String> before, @Nullable Integer order) {
-
-        public SiblingOrder(Set<String> after, Set<String> before) {
-            this(after, before, null);
-        }
+    public record SiblingOrder(Set<String> after, Set<String> before) {
     }
 
     /**
@@ -349,6 +336,7 @@ public final class GrailsPluginAutoConfigurationOrder {
 
         private final MetadataReaderFactory delegate;
         private final OrderSupplier orderSupplier;
+        private volatile @Nullable Map<String, SiblingOrder> cachedEffectiveOrder;
 
         PluginOrderMetadataReaderFactory(MetadataReaderFactory delegate, OrderSupplier orderSupplier) {
             this.delegate = delegate;
@@ -371,11 +359,181 @@ public final class GrailsPluginAutoConfigurationOrder {
         }
 
         private MetadataReader decorate(MetadataReader reader) {
-            SiblingOrder order = orderSupplier.get().get(reader.getClassMetadata().getClassName());
+            SiblingOrder order = effectiveOrder().get(reader.getClassMetadata().getClassName());
             if (order == null) {
                 return reader;
             }
             return new PluginOrderMetadataReader(reader, order);
+        }
+
+        private Map<String, SiblingOrder> effectiveOrder() {
+            Map<String, SiblingOrder> current = cachedEffectiveOrder;
+            if (current != null) {
+                return current;
+            }
+            Map<String, SiblingOrder> resolved = applySafeTieBreakEdges(delegate, orderSupplier.get());
+            cachedEffectiveOrder = resolved;
+            return resolved;
+        }
+
+        /**
+         * Preserves the Grails plugin-name tie-break between plugin auto-configurations that have no
+         * explicit Grails ordering edge between them by adding minimal {@code @AutoConfigureAfter}
+         * edges (never touching {@code @AutoConfigureOrder}, so unrelated Spring Boot auto-configurations
+         * keep their relative priority). Skips any tie-break edge that would conflict with declared
+         * Spring Boot {@code @AutoConfigureBefore}/{@code @AutoConfigureAfter}/{@code @AutoConfigureOrder}
+         * metadata on the participating classes.
+         */
+        private static Map<String, SiblingOrder> applySafeTieBreakEdges(
+                MetadataReaderFactory delegate,
+                Map<String, SiblingOrder> baseOrder) {
+            if (baseOrder.size() <= 1) {
+                return baseOrder;
+            }
+            List<String> siblings = new ArrayList<>(baseOrder.keySet());
+            Map<String, Set<String>> forwardEdges = new HashMap<>();
+            Map<String, Integer> declaredOrders = new HashMap<>();
+
+            for (Map.Entry<String, SiblingOrder> entry : baseOrder.entrySet()) {
+                String sibling = entry.getKey();
+                for (String beforeSibling : entry.getValue().after()) {
+                    addEdge(forwardEdges, beforeSibling, sibling);
+                }
+                for (String afterSibling : entry.getValue().before()) {
+                    addEdge(forwardEdges, sibling, afterSibling);
+                }
+            }
+
+            Deque<String> queue = new ArrayDeque<>(siblings);
+            Set<String> inspected = new HashSet<>(siblings);
+            while (!queue.isEmpty()) {
+                String className = queue.poll();
+                MetadataReader reader;
+                try {
+                    reader = delegate.getMetadataReader(className);
+                }
+                catch (IOException ignored) {
+                    continue;
+                }
+                AnnotationMetadata metadata = reader.getAnnotationMetadata();
+                if (baseOrder.containsKey(className)) {
+                    declaredOrders.put(className, readAutoConfigureOrder(metadata));
+                }
+                for (String target : readAfterTargets(metadata)) {
+                    addEdge(forwardEdges, target, className);
+                    if (inspected.add(target)) {
+                        queue.add(target);
+                    }
+                }
+                for (String target : readBeforeTargets(metadata)) {
+                    addEdge(forwardEdges, className, target);
+                    if (inspected.add(target)) {
+                        queue.add(target);
+                    }
+                }
+            }
+
+            Map<String, Set<String>> effectiveAfter = new LinkedHashMap<>();
+            for (String sibling : siblings) {
+                effectiveAfter.put(sibling, new LinkedHashSet<>(baseOrder.get(sibling).after()));
+            }
+
+            for (int i = 1; i < siblings.size(); i++) {
+                String later = siblings.get(i);
+                int laterOrder = declaredOrders.getOrDefault(later, AutoConfigureOrder.DEFAULT_ORDER);
+                for (int j = i - 1; j >= 0; j--) {
+                    String earlier = siblings.get(j);
+                    if (canReach(forwardEdges, earlier, later)) {
+                        continue;
+                    }
+                    int earlierOrder = declaredOrders.getOrDefault(earlier, AutoConfigureOrder.DEFAULT_ORDER);
+                    if (earlierOrder > laterOrder) {
+                        continue;
+                    }
+                    if (canReach(forwardEdges, later, earlier)) {
+                        continue;
+                    }
+                    effectiveAfter.get(later).add(earlier);
+                    addEdge(forwardEdges, earlier, later);
+                }
+            }
+
+            Map<String, SiblingOrder> result = new LinkedHashMap<>();
+            for (String sibling : siblings) {
+                result.put(sibling, new SiblingOrder(
+                        Collections.unmodifiableSet(effectiveAfter.get(sibling)),
+                        baseOrder.get(sibling).before()));
+            }
+            return Collections.unmodifiableMap(result);
+        }
+
+        private static void addEdge(Map<String, Set<String>> graph, String from, String to) {
+            if (!from.equals(to)) {
+                graph.computeIfAbsent(from, ignored -> new HashSet<>()).add(to);
+            }
+        }
+
+        private static boolean canReach(Map<String, Set<String>> graph, String source, String target) {
+            if (source.equals(target)) {
+                return true;
+            }
+            Set<String> visited = new HashSet<>();
+            Deque<String> queue = new ArrayDeque<>();
+            visited.add(source);
+            queue.add(source);
+            while (!queue.isEmpty()) {
+                String current = queue.poll();
+                for (String next : graph.getOrDefault(current, Set.of())) {
+                    if (target.equals(next)) {
+                        return true;
+                    }
+                    if (visited.add(next)) {
+                        queue.add(next);
+                    }
+                }
+            }
+            return false;
+        }
+
+        private static int readAutoConfigureOrder(AnnotationMetadata metadata) {
+            Map<String, Object> attrs = metadata.getAnnotationAttributes(AUTO_CONFIGURE_ORDER, false);
+            if (attrs != null && attrs.get("value") instanceof Integer value) {
+                return value;
+            }
+            return AutoConfigureOrder.DEFAULT_ORDER;
+        }
+
+        private static Set<String> readAfterTargets(AnnotationMetadata metadata) {
+            Set<String> targets = new LinkedHashSet<>();
+            collectStringArrayAttributes(metadata.getAnnotationAttributes(AUTO_CONFIGURE_AFTER, true), targets, "value", "name");
+            collectStringArrayAttributes(metadata.getAnnotationAttributes(AUTO_CONFIGURATION, true), targets, "after", "afterName");
+            return targets;
+        }
+
+        private static Set<String> readBeforeTargets(AnnotationMetadata metadata) {
+            Set<String> targets = new LinkedHashSet<>();
+            collectStringArrayAttributes(metadata.getAnnotationAttributes(AUTO_CONFIGURE_BEFORE, true), targets, "value", "name");
+            collectStringArrayAttributes(metadata.getAnnotationAttributes(AUTO_CONFIGURATION, true), targets, "before", "beforeName");
+            return targets;
+        }
+
+        private static void collectStringArrayAttributes(
+                @Nullable Map<String, Object> attrs,
+                Set<String> targets,
+                String... keys) {
+            if (attrs == null) {
+                return;
+            }
+            for (String key : keys) {
+                Object value = attrs.get(key);
+                if (value instanceof String[] array) {
+                    for (String item : array) {
+                        if (item != null && !item.isBlank()) {
+                            targets.add(item);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -424,9 +582,6 @@ public final class GrailsPluginAutoConfigurationOrder {
             if (AUTO_CONFIGURE_BEFORE.equals(annotationName) && !order.before().isEmpty()) {
                 return mergeNames(attrs, order.before(), classValuesAsString);
             }
-            if (AUTO_CONFIGURE_ORDER.equals(annotationName) && attrs == null && order.order() != null) {
-                return Map.of("value", order.order());
-            }
             return attrs;
         }
 
@@ -452,24 +607,12 @@ public final class GrailsPluginAutoConfigurationOrder {
                         delegate.getAnnotationAttributes(AUTO_CONFIGURE_BEFORE, false), order.before(), false);
                 merged.add(MergedAnnotation.of(AutoConfigureBefore.class, beforeAttrs));
             }
-            if (shouldSynthesizeOrder()) {
-                merged.add(MergedAnnotation.of(AutoConfigureOrder.class, Map.of("value", order.order())));
-            }
             return MergedAnnotations.of(merged);
         }
 
         private boolean shouldReplaceAnnotation(String annotationName) {
             return (AUTO_CONFIGURE_AFTER.equals(annotationName) && !order.after().isEmpty()) ||
                     (AUTO_CONFIGURE_BEFORE.equals(annotationName) && !order.before().isEmpty());
-        }
-
-        private boolean shouldSynthesizeOrder() {
-            return order.order() != null && !delegate.isAnnotated(AUTO_CONFIGURE_ORDER);
-        }
-
-        private boolean isSynthesizedAnnotation(String annotationName) {
-            return shouldReplaceAnnotation(annotationName) ||
-                    (AUTO_CONFIGURE_ORDER.equals(annotationName) && shouldSynthesizeOrder());
         }
 
         private static Map<String, Object> mergeNames(@Nullable Map<String, Object> existing, Set<String> extraNames,
@@ -495,9 +638,6 @@ public final class GrailsPluginAutoConfigurationOrder {
             if (!order.before().isEmpty()) {
                 types.add(AUTO_CONFIGURE_BEFORE);
             }
-            if (shouldSynthesizeOrder()) {
-                types.add(AUTO_CONFIGURE_ORDER);
-            }
             return Collections.unmodifiableSet(types);
         }
 
@@ -508,7 +648,7 @@ public final class GrailsPluginAutoConfigurationOrder {
 
         @Override
         public boolean hasAnnotation(String annotationName) {
-            if (isSynthesizedAnnotation(annotationName)) {
+            if (shouldReplaceAnnotation(annotationName)) {
                 return true;
             }
             return delegate.hasAnnotation(annotationName);
@@ -521,7 +661,7 @@ public final class GrailsPluginAutoConfigurationOrder {
 
         @Override
         public boolean isAnnotated(String annotationName) {
-            if (isSynthesizedAnnotation(annotationName)) {
+            if (shouldReplaceAnnotation(annotationName)) {
                 return true;
             }
             return delegate.isAnnotated(annotationName);
@@ -529,7 +669,7 @@ public final class GrailsPluginAutoConfigurationOrder {
 
         @Override
         public @Nullable MultiValueMap<String, Object> getAllAnnotationAttributes(String annotationName, boolean classValuesAsString) {
-            if (isSynthesizedAnnotation(annotationName)) {
+            if (shouldReplaceAnnotation(annotationName)) {
                 Map<String, Object> attrs = getAnnotationAttributes(annotationName, classValuesAsString);
                 if (attrs != null) {
                     MultiValueMap<String, Object> map = new LinkedMultiValueMap<>();
