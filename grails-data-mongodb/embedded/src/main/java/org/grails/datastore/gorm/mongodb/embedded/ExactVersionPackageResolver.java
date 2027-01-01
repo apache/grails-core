@@ -44,6 +44,7 @@ import de.flapdoodle.embed.process.config.store.Package;
 import de.flapdoodle.embed.process.distribution.Distribution;
 import de.flapdoodle.embed.process.distribution.PackageResolver;
 import de.flapdoodle.os.CPUType;
+import de.flapdoodle.os.CommonArchitecture;
 import de.flapdoodle.os.CommonOS;
 import de.flapdoodle.os.ImmutablePlatform;
 import de.flapdoodle.os.Platform;
@@ -82,6 +83,12 @@ final class ExactVersionPackageResolver implements PackageResolver {
 
     private static final int AMAZON_LINUX_2023_MIN_6_0_PATCH = 15;
 
+    private static final int DEBIAN_12_MIN_7_0_PATCH = 3;
+
+    private static final int RHEL9_X86_64_MIN_6_0_PATCH = 3;
+
+    private static final int RHEL9_ARM64_MIN_6_0_PATCH = 4;
+
     private static final int RHEL8_RENAME_MIN_7_3_PATCH = 4;
 
     private static final Comparator<NumericVersion> ASCENDING_PATCH =
@@ -110,12 +117,61 @@ final class ExactVersionPackageResolver implements PackageResolver {
 
     @Override
     public Package packageFor(Distribution distribution) {
+        Package direct;
         try {
-            return this.catalog.packageFor(distribution);
+            direct = this.catalog.packageFor(distribution);
         }
         catch (IllegalArgumentException notListed) {
             return packageFromTemplate(distribution, notListed);
         }
+        Package upgraded = upgradeDirectCompatibilityFallback(distribution, direct);
+        return upgraded != null ? upgraded : direct;
+    }
+
+    /**
+     * Upgrades direct Flapdoodle catalog hits that downgraded a platform to an older incompatible
+     * distribution when MongoDB actually published a native archive for the requested release.
+     *
+     * <p>For example, Flapdoodle catalogs Debian 12 starting at {@code 7.0.5} even though MongoDB
+     * published native {@code debian12} archives starting at {@code 7.0.3}, causing {@code 7.0.3}
+     * and {@code 7.0.4} to fall back to {@code debian11} (linked against {@code libssl.so.1.1},
+     * absent on Debian 12+). Likewise, Flapdoodle's RHEL 9 rules omit published {@code rhel90}
+     * builds for {@code 6.0.3} (x86_64), {@code 6.0.4}–{@code 6.0.6} (ARM64), and
+     * {@code 6.3.1}–{@code 6.3.2} (ARM64), falling back to {@code rhel80}/{@code rhel82}.
+     * Versions where MongoDB only published the older-distribution build (such as Debian 12
+     * {@code 7.0.0}–{@code 7.0.2} or {@code 7.1.x}) are left untouched.
+     */
+    private Package upgradeDirectCompatibilityFallback(Distribution distribution, Package direct) {
+        Platform platform = distribution.platform();
+        if (platform.operatingSystem() != CommonOS.Linux || platform.version().isEmpty()) {
+            return null;
+        }
+        String wantedPath = distribution.version().asInDownloadPath();
+        NumericVersion wanted;
+        try {
+            wanted = NumericVersion.of(wantedPath);
+        }
+        catch (IllegalArgumentException ignored) {
+            return null;
+        }
+        if (isPublishedDebian12V70(wanted) && isDebian12OrNewerX86_64(platform)) {
+            int directDistance = downgradeDistance(wantedPath, platform);
+            if (directDistance > 0) {
+                String templateVersion = Version.V7_0_9.asInDownloadPath();
+                Package template = tryResolveUsable(templateVersion, platform, wanted);
+                if (template != null && downgradeDistance(templateVersion, platform) < directDistance) {
+                    return substituteVersion(template, templateVersion, wantedPath);
+                }
+            }
+        }
+        if (isPublishedRhel9MissingFromCatalog(wanted, platform) && isLegacyRhel8Template(direct)) {
+            String templateVersion = Version.V7_0_0.asInDownloadPath();
+            Package template = tryResolveUsable(templateVersion, platform, wanted);
+            if (template != null && template.url().contains("-rhel90-")) {
+                return substituteVersion(template, templateVersion, wantedPath);
+            }
+        }
+        return null;
     }
 
     private NavigableMap<MajorMinor, List<NumericVersion>> catalogByLine() {
@@ -378,8 +434,8 @@ final class ExactVersionPackageResolver implements PackageResolver {
 
     private static Package substituteVersion(Package template, String templateVersion, String wantedPath) {
         String url = template.url().replace(templateVersion, wantedPath);
-        log.info("Flapdoodle does not list MongoDB {}, so it is downloaded from {}, named after {}", wantedPath, url,
-                templateVersion);
+        log.info("Flapdoodle does not list MongoDB {} for this platform, so it is downloaded from {}, named after {}",
+                wantedPath, url, templateVersion);
         return ImmutablePackage.copyOf(template).withUrl(url);
     }
 
@@ -415,6 +471,37 @@ final class ExactVersionPackageResolver implements PackageResolver {
         return wanted.major() == 6 && wanted.minor() == 0 &&
                 (wanted.patch() > AMAZON_LINUX_2023_MIN_6_0_PATCH ||
                         (wanted.patch() == AMAZON_LINUX_2023_MIN_6_0_PATCH && wanted.build().isEmpty()));
+    }
+
+    private static boolean isDebian12OrNewerX86_64(Platform platform) {
+        return platform.operatingSystem() == CommonOS.Linux &&
+                platform.architecture() == CommonArchitecture.X86_64 &&
+                platform.version()
+                        .filter(DebianVersion.class::isInstance)
+                        .map(DebianVersion.class::cast)
+                        .map(version -> version.ordinal() >= DebianVersion.DEBIAN_12.ordinal())
+                        .orElse(false);
+    }
+
+    private static boolean isPublishedDebian12V70(NumericVersion wanted) {
+        return wanted.major() == 7 && wanted.minor() == 0 &&
+                wanted.patch() >= DEBIAN_12_MIN_7_0_PATCH && wanted.build().isEmpty();
+    }
+
+    private static boolean isPublishedRhel9MissingFromCatalog(NumericVersion wanted, Platform platform) {
+        if (wanted.build().isPresent() || wanted.major() != 6) {
+            return false;
+        }
+        if (wanted.minor() == 0) {
+            if (platform.architecture() == CommonArchitecture.X86_64) {
+                return wanted.patch() >= RHEL9_X86_64_MIN_6_0_PATCH;
+            }
+            if (platform.architecture() == CommonArchitecture.ARM_64) {
+                return wanted.patch() >= RHEL9_ARM64_MIN_6_0_PATCH;
+            }
+        }
+        return wanted.minor() == 3 && wanted.patch() >= 1 &&
+                platform.architecture() == CommonArchitecture.ARM_64;
     }
 
     /**

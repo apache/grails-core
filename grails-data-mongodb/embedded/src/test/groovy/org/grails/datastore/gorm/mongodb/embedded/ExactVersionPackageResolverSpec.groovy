@@ -213,6 +213,44 @@ class ExactVersionPackageResolverSpec extends Specification {
     }
 
     @Unroll
+    void 'direct catalog compatibility downgrades upgrade to published native archives on #label (#version) through the initializer'() {
+        when:
+        IllegalStateException ex = initializeExpectingFailure(osOverride, version)
+
+        then:
+        recordedPaths == [expectedPath]
+        ex.message.contains("${EmbeddedMongoInitializer.VERSION}=$version could not be downloaded")
+        ex.message.contains(baseUrl + expectedPath)
+        !ex.message.contains('something else may already be using')
+
+        where:
+        label                      | version  | osOverride                         || expectedPath
+        'Debian 12 x86_64'         | '7.0.3'  | 'Linux|X86_64|Debian|DEBIAN_12'    || '/linux/mongodb-linux-x86_64-debian12-7.0.3.tgz'
+        'Debian 12 x86_64'         | '7.0.4'  | 'Linux|X86_64|Debian|DEBIAN_12'    || '/linux/mongodb-linux-x86_64-debian12-7.0.4.tgz'
+        'Debian 12 x86_64'         | '7.0.5'  | 'Linux|X86_64|Debian|DEBIAN_12'    || '/linux/mongodb-linux-x86_64-debian12-7.0.5.tgz'
+        'Debian 13 x86_64'         | '7.0.3'  | 'Linux|X86_64|Debian|DEBIAN_13'    || '/linux/mongodb-linux-x86_64-debian12-7.0.3.tgz'
+        'Debian 13 x86_64'         | '7.0.4'  | 'Linux|X86_64|Debian|DEBIAN_13'    || '/linux/mongodb-linux-x86_64-debian12-7.0.4.tgz'
+        'Debian 12 x86_64 (older)' | '7.0.2'  | 'Linux|X86_64|Debian|DEBIAN_12'    || '/linux/mongodb-linux-x86_64-debian11-7.0.2.tgz'
+        'Debian 12 x86_64 (older)' | '7.0.0'  | 'Linux|X86_64|Debian|DEBIAN_12'    || '/linux/mongodb-linux-x86_64-debian11-7.0.0.tgz'
+        'Debian 12 x86_64 (7.1)'   | '7.1.1'  | 'Linux|X86_64|Debian|DEBIAN_12'    || '/linux/mongodb-linux-x86_64-debian11-7.1.1.tgz'
+        'Debian 12 x86_64 (6.0)'   | '6.0.28' | 'Linux|X86_64|Debian|DEBIAN_12'    || '/linux/mongodb-linux-x86_64-debian11-6.0.28.tgz'
+        'Debian 13 x86_64 (older)' | '7.0.2'  | 'Linux|X86_64|Debian|DEBIAN_13'    || '/linux/mongodb-linux-x86_64-debian11-7.0.2.tgz'
+        'Debian 11 x86_64'         | '7.0.3'  | 'Linux|X86_64|Debian|DEBIAN_11'    || '/linux/mongodb-linux-x86_64-debian11-7.0.3.tgz'
+        'Debian 11 x86_64'         | '7.0.4'  | 'Linux|X86_64|Debian|DEBIAN_11'    || '/linux/mongodb-linux-x86_64-debian11-7.0.4.tgz'
+        'RHEL 9 x86_64'            | '6.0.3'  | 'Linux|X86_64|Redhat|Redhat_9'     || '/linux/mongodb-linux-x86_64-rhel90-6.0.3.tgz'
+        'RHEL 9 x86_64 (older)'    | '6.0.2'  | 'Linux|X86_64|Redhat|Redhat_9'     || '/linux/mongodb-linux-x86_64-rhel80-6.0.2.tgz'
+        'Rocky 9 x86_64'           | '6.0.3'  | 'Linux|X86_64|Rocky|Rocky_9'       || '/linux/mongodb-linux-x86_64-rhel90-6.0.3.tgz'
+        'RHEL 9 ARM64'             | '6.0.4'  | 'Linux|ARM_64|Redhat|Redhat_9'     || '/linux/mongodb-linux-aarch64-rhel90-6.0.4.tgz'
+        'RHEL 9 ARM64'             | '6.0.6'  | 'Linux|ARM_64|Redhat|Redhat_9'     || '/linux/mongodb-linux-aarch64-rhel90-6.0.6.tgz'
+        'RHEL 9 ARM64 (older)'     | '6.0.3'  | 'Linux|ARM_64|Redhat|Redhat_9'     || '/linux/mongodb-linux-aarch64-rhel82-6.0.3.tgz'
+        'RHEL 9 ARM64 (6.3)'       | '6.3.1'  | 'Linux|ARM_64|Redhat|Redhat_9'     || '/linux/mongodb-linux-aarch64-rhel90-6.3.1.tgz'
+        'RHEL 9 ARM64 (6.3)'       | '6.3.2'  | 'Linux|ARM_64|Redhat|Redhat_9'     || '/linux/mongodb-linux-aarch64-rhel90-6.3.2.tgz'
+        'RHEL 8 x86_64 (control)'  | '6.0.3'  | 'Linux|X86_64|Redhat|Redhat_8'     || '/linux/mongodb-linux-x86_64-rhel80-6.0.3.tgz'
+        'RHEL 8 ARM64 (control)'   | '6.0.4'  | 'Linux|ARM_64|Redhat|Redhat_8'     || '/linux/mongodb-linux-aarch64-rhel82-6.0.4.tgz'
+        'RHEL 8 ARM64 (control)'   | '6.3.1'  | 'Linux|ARM_64|Redhat|Redhat_8'     || '/linux/mongodb-linux-aarch64-rhel82-6.3.1.tgz'
+    }
+
+    @Unroll
     void 'listed patch #version resolves directly on #label through the initializer'() {
         when:
         IllegalStateException ex = initializeExpectingFailure(osOverride, version)
@@ -325,6 +363,7 @@ class ExactVersionPackageResolverSpec extends Specification {
         label                 | version  | osOverride                         | archiveBytes                                           || expectedPath                                       | expectedExecutable
         'Windows x86_64 ZIP'  | '9.0.9'  | 'Windows|X86_64'                   | minimalZip('mongodb-windows-x86_64-9.0.9/bin/mongod.exe') || '/windows/mongodb-windows-x86_64-9.0.9.zip'     | 'mongod.exe'
         'Ubuntu 24.04 TGZ'    | '9.0.9'  | 'Linux|X86_64|Ubuntu|Ubuntu_24_04' | minimalTgz('mongodb-linux-x86_64-ubuntu2404-9.0.9/bin/mongod') || '/linux/mongodb-linux-x86_64-ubuntu2404-9.0.9.tgz' | 'mongod'
+        'Debian 12 7.0.3 TGZ'  | '7.0.3'  | 'Linux|X86_64|Debian|DEBIAN_12'   | minimalTgz('mongodb-linux-x86_64-debian12-7.0.3/bin/mongod')  || '/linux/mongodb-linux-x86_64-debian12-7.0.3.tgz'   | 'mongod'
         'Debian 12 7.0.33 TGZ' | '7.0.33' | 'Linux|X86_64|Debian|DEBIAN_12'   | minimalTgz('mongodb-linux-x86_64-debian12-7.0.33/bin/mongod') || '/linux/mongodb-linux-x86_64-debian12-7.0.33.tgz'  | 'mongod'
         'Debian 12 7.2.0 TGZ'  | '7.2.0'  | 'Linux|X86_64|Debian|DEBIAN_12'   | minimalTgz('mongodb-linux-x86_64-debian12-7.2.0/bin/mongod')  || '/linux/mongodb-linux-x86_64-debian12-7.2.0.tgz'   | 'mongod'
         'RHEL 8 7.3.4 TGZ'     | '7.3.4'  | 'Linux|X86_64|Redhat|Redhat_8'    | minimalTgz('mongodb-linux-x86_64-rhel8-7.3.4/bin/mongod')     || '/linux/mongodb-linux-x86_64-rhel8-7.3.4.tgz'      | 'mongod'
