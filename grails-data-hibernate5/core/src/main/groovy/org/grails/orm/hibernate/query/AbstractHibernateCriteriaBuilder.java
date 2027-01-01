@@ -1872,7 +1872,8 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     /**
      * Whether an order joins the association at the given path, or an association after it on the path of the
      * order, with a right join that a fetch mode replaced: whether one of them is an association to a single
-     * instance that the query requested a right join for and then a fetch mode.
+     * instance that the query requested a right join for and then a fetch mode, and the criteria join no
+     * collection before it with a left join that fetches the collection.
      *
      * @param associationPath The path of the association from the queried class
      * @param association The association
@@ -1885,6 +1886,11 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         for (int i = next; property instanceof Association && !(property instanceof Embedded); i++) {
             if (!(property instanceof ToMany) && supersededJoinTypes.get(path) == JoinType.RIGHT) {
                 return true;
+            }
+            // the order joins as without a right join after such a collection, so the associations before the
+            // collection are joined as without it too
+            if (property instanceof ToMany && fetchesCollectionThroughLeftJoin(path)) {
+                return false;
             }
             PersistentEntity associated = ((Association<?>) property).getAssociatedEntity();
             property = associated != null && i < tokens.length - 1 ? associated.getPropertyByName(tokens[i]) : null;

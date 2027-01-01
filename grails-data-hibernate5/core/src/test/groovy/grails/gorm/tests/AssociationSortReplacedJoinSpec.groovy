@@ -190,13 +190,7 @@ class AssociationSortReplacedJoinSpec extends Specification {
     void 'with the setting, #query sorted through a right join of the contracts of the players that a fetch mode replaced and by the reserves, of the same class, keeps the reserves'() {
         given: 'a roster with a player with a contract and a reserve, and a contract without a player'
         startDatastore(true)
-        ReplacedJoinSortRoster.withTransaction {
-            final roster = new ReplacedJoinSortRoster(name: 'A')
-            roster.addToPlayers(new ReplacedJoinSortPlayer(name: 'p', contract: new ReplacedJoinSortContract(name: 'contract-p').save(failOnError: true)))
-            roster.addToReserves(new ReplacedJoinSortPlayer(name: 'r'))
-            roster.save(failOnError: true)
-            new ReplacedJoinSortContract(name: 'contract-spare').save(failOnError: true, flush: true)
-        }
+        saveRoster()
 
         when: 'the query requests a left join of the players and a right join of their contracts, replaces the right join and sorts through it and by the reserves'
         final rows = ReplacedJoinSortRoster.withNewSession {
@@ -220,8 +214,34 @@ class AssociationSortReplacedJoinSpec extends Specification {
         'a criteria query, fetching the players,'       | { ReplacedJoinSortRoster.createCriteria().list { join('players', JoinType.LEFT); join('players'); join('players.contract', JoinType.RIGHT); select('players.contract'); order('players.contract.name'); order('reserves.name') } }        || [ROSTER_A, null]
     }
 
+    void 'with the setting, a criteria query on the players that #query and orders through a right join of the contracts of the players of their roster that a fetch mode replaced #joins'() {
+        given: 'a roster with a player with a contract and a reserve, who is on no roster, and a contract without a player'
+        startDatastore(true)
+        saveRoster()
+
+        when: 'the query orders the players by the names of the contracts of the players of their roster'
+        final rows = ReplacedJoinSortPlayer.withNewSession {
+            list.call().collect { player ->
+                player == null ? null : [player: player.name, roster: player.roster == null ? null : [playersInitialized: Hibernate.isInitialized(player.roster.players), players: player.roster.players*.name.sort()]]
+            }
+        }
+
+        then: 'the rows are those of the joins of the order, and the players of the roster hold all of its players'
+        rows == expected
+
+        where:
+        query                                                                 | joins                                                                       | list                                                                                                                                                                                                                                                                                             || expected
+        'fetches the players of the roster through a left alias'              | 'joins as without the right join, so it keeps the reserve'                  | { ReplacedJoinSortPlayer.createCriteria().list { createAlias('roster.players', 'm', CriteriaSpecification.LEFT_JOIN); join('roster.players'); join('roster.players.contract', JoinType.RIGHT); select('roster.players.contract'); order('roster.players.contract.name') } }                      || [RESERVE_R, PLAYER_P_FETCHED]
+        'fetches the players of the roster through a left alias by fetchMode' | 'joins as without the right join, so it keeps the reserve'                  | { ReplacedJoinSortPlayer.createCriteria().list { createAlias('roster.players', 'm', CriteriaSpecification.LEFT_JOIN); fetchMode('roster.players', FetchMode.JOIN); join('roster.players.contract', JoinType.RIGHT); select('roster.players.contract'); order('roster.players.contract.name') } } || [RESERVE_R, PLAYER_P_FETCHED]
+        'joins the players of the roster with a left alias'                   | 'keeps the right join, which lists its null row and leaves out the reserve' | { ReplacedJoinSortPlayer.createCriteria().list { createAlias('roster.players', 'm', CriteriaSpecification.LEFT_JOIN); join('roster.players.contract', JoinType.RIGHT); select('roster.players.contract'); order('roster.players.contract.name') } }                                              || [PLAYER_P_TO_READ, null]
+        'requests a left join for the players of the roster'                  | 'keeps the right join, which lists its null row and leaves out the reserve' | { ReplacedJoinSortPlayer.createCriteria().list { join('roster.players', JoinType.LEFT); join('roster.players.contract', JoinType.RIGHT); select('roster.players.contract'); order('roster.players.contract.name') } }                                                                            || [PLAYER_P_TO_READ, null]
+    }
+
     private static final Map ALL_SQUADS = [A: ['a1', 'a2'], B: ['b1'], C: []]
     private static final Map ROSTER_A = [roster: 'A', playersInitialized: false, players: ['p'], reserves: ['r']]
+    private static final Map RESERVE_R = [player: 'r', roster: null]
+    private static final Map PLAYER_P_FETCHED = [player: 'p', roster: [playersInitialized: true, players: ['p']]]
+    private static final Map PLAYER_P_TO_READ = [player: 'p', roster: [playersInitialized: false, players: ['p']]]
     private static final Map A_TO_READ = [squad: 'A', initialized: false, members: ['a1', 'a2']]
     private static final Map B_TO_READ = [squad: 'B', initialized: false, members: ['b1']]
 
@@ -239,6 +259,16 @@ class AssociationSortReplacedJoinSpec extends Specification {
             a.save(failOnError: true)
             new ReplacedJoinSortSquad(name: 'B').addToMembers(member('b1', true)).save(failOnError: true)
             new ReplacedJoinSortSquad(name: 'C').save(failOnError: true, flush: true)
+        }
+    }
+
+    private static void saveRoster() {
+        ReplacedJoinSortRoster.withTransaction {
+            final roster = new ReplacedJoinSortRoster(name: 'A')
+            roster.addToPlayers(new ReplacedJoinSortPlayer(name: 'p', contract: new ReplacedJoinSortContract(name: 'contract-p').save(failOnError: true)))
+            roster.addToReserves(new ReplacedJoinSortPlayer(name: 'r'))
+            roster.save(failOnError: true)
+            new ReplacedJoinSortContract(name: 'contract-spare').save(failOnError: true, flush: true)
         }
     }
 
