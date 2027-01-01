@@ -274,7 +274,7 @@ public class HibernateConnectionSourceFactory extends AbstractHibernateConnectio
         Properties hibernateProperties = settings.toProperties();
         configuration.addProperties(hibernateProperties);
         QueryTailSessionFactoryObserver.install(settings.getQueryTail(), configuration);
-        if (hibernateSettings.isAsyncBootstrap()) {
+        if (settings.isAsyncBootstrap()) {
             configuration.setBootstrapExecutor(resolveBootstrapExecutor(name));
         }
         return configuration;

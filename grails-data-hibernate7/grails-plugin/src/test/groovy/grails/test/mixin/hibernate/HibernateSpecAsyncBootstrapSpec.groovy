@@ -36,7 +36,7 @@ class HibernateSpecAsyncBootstrapSpec extends HibernateSpec {
 
     @Override
     Map<String, Object> getConfiguration() {
-        super.getConfiguration() + ['hibernate.asyncBootstrap': true] as Map<String, Object>
+        super.getConfiguration() + ['grails.gorm.hibernate.asyncBootstrap': true] as Map<String, Object>
     }
 
     void "the session factory is built on another thread"() {

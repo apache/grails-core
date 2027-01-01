@@ -89,6 +89,7 @@ public class HibernateConnectionSourceFactory
     protected MessageSource messageSource = new StaticMessageSource();
     private ApplicationContext applicationContext;
 
+    private static final String ASYNC_BOOTSTRAP_SETTING = Settings.PREFIX + ".hibernate.asyncBootstrap";
     private static final String BOOTSTRAP_EXECUTOR_BEAN_NAME = "bootstrapExecutor";
 
     public org.grails.orm.hibernate.proxy.GrailsBytecodeProvider getBytecodeProvider() {
@@ -219,7 +220,7 @@ public class HibernateConnectionSourceFactory
                 ConnectionSource.DEFAULT.equals(name) ? "sessionFactory" : "sessionFactory_" + name);
         configuration.addProperties(settings.toProperties());
         QueryTailSessionFactoryObserver.install(settings.getQueryTail(), configuration);
-        if (hibernateSettings.isAsyncBootstrap()) {
+        if (settings.isAsyncBootstrap()) {
             configuration.setBootstrapExecutor(resolveBootstrapExecutor(name));
         }
         return configuration;
@@ -343,9 +344,28 @@ public class HibernateConnectionSourceFactory
                 DataSourceSettings dsFallback = extractDataSourceFallback(fallbackSettings);
                 settings.setDataSource(new DataSourceSettingsBuilder(configuration, qualified, dsFallback).build());
             }
-            return settings;
+            return withAsyncBootstrap(settings, configuration, fallbackSettings, "");
         }
         return buildSettingsWithPrefix(configuration, fallbackSettings, Settings.SETTING_DATASOURCES + "." + name);
+    }
+
+    /**
+     * Reads {@code grails.gorm.hibernate.asyncBootstrap}, which a named data source overrides with
+     * {@code dataSources.<name>.hibernate.asyncBootstrap}. A connection source added at runtime with a
+     * configuration that does not set it keeps the value of the settings it falls back to.
+     *
+     * @param prefix the prefix the settings of the data source are read from, empty for the default data source
+     *               and for a connection source added at runtime
+     */
+    private HibernateConnectionSourceSettings withAsyncBootstrap(
+            HibernateConnectionSourceSettings settings, PropertyResolver configuration,
+            ConnectionSourceSettings fallbackSettings, String prefix) {
+        boolean inherited = fallbackSettings instanceof HibernateConnectionSourceSettings hibernateFallback &&
+                hibernateFallback.isAsyncBootstrap();
+        boolean global = configuration.getProperty(ASYNC_BOOTSTRAP_SETTING, Boolean.class, inherited);
+        settings.setAsyncBootstrap(prefix.isEmpty() ? global :
+                configuration.getProperty(prefix + ".hibernate.asyncBootstrap", Boolean.class, global));
+        return settings;
     }
 
     private <F extends ConnectionSourceSettings> HibernateConnectionSourceSettings buildSettingsWithPrefix(
@@ -359,7 +379,7 @@ public class HibernateConnectionSourceFactory
                         .isEmpty()) {
             settings.setDataSource(new DataSourceSettingsBuilder(configuration, prefix, dsFallback).build());
         }
-        return settings;
+        return withAsyncBootstrap(settings, configuration, fallbackSettings, prefix);
     }
 
     @Override

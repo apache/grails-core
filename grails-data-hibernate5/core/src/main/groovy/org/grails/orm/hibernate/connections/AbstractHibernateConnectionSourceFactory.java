@@ -46,6 +46,8 @@ import org.grails.orm.hibernate.cfg.Settings;
  */
 public abstract class AbstractHibernateConnectionSourceFactory extends AbstractConnectionSourceFactory<SessionFactory, HibernateConnectionSourceSettings> {
 
+    private static final String ASYNC_BOOTSTRAP_SETTING = Settings.PREFIX + ".hibernate.asyncBootstrap";
+
     protected DataSourceConnectionSourceFactory dataSourceConnectionSourceFactory = new CachedDataSourceConnectionSourceFactory();
 
     /**
@@ -90,7 +92,7 @@ public abstract class AbstractHibernateConnectionSourceFactory extends AbstractC
             String qualified = Settings.SETTING_DATASOURCES + '.' + Settings.SETTING_DATASOURCE;
             builder = new HibernateConnectionSourceSettingsBuilder(configuration, "", fallbackSettings);
             Map config = configuration.getProperty(qualified, Map.class, Collections.emptyMap());
-            settings = builder.build();
+            settings = withAsyncBootstrap(builder.build(), configuration, fallbackSettings, "");
             if (!config.isEmpty()) {
 
                 DataSourceSettings dsfallbackSettings = null;
@@ -109,6 +111,25 @@ public abstract class AbstractHibernateConnectionSourceFactory extends AbstractC
             String prefix = Settings.SETTING_DATASOURCES + "." + name;
             settings = buildSettingsWithPrefix(configuration, fallbackSettings, prefix);
         }
+        return settings;
+    }
+
+    /**
+     * Reads {@code grails.gorm.hibernate.asyncBootstrap}, which a named data source overrides with
+     * {@code dataSources.<name>.hibernate.asyncBootstrap}. A connection source added at runtime with a
+     * configuration that does not set it keeps the value of the settings it falls back to.
+     *
+     * @param prefix the prefix the settings of the data source are read from, empty for the default data source
+     *               and for a connection source added at runtime
+     */
+    private HibernateConnectionSourceSettings withAsyncBootstrap(
+            HibernateConnectionSourceSettings settings, PropertyResolver configuration,
+            ConnectionSourceSettings fallbackSettings, String prefix) {
+        boolean inherited = fallbackSettings instanceof HibernateConnectionSourceSettings &&
+                ((HibernateConnectionSourceSettings) fallbackSettings).isAsyncBootstrap();
+        boolean global = configuration.getProperty(ASYNC_BOOTSTRAP_SETTING, Boolean.class, inherited);
+        settings.setAsyncBootstrap(prefix.isEmpty() ? global :
+                configuration.getProperty(prefix + ".hibernate.asyncBootstrap", Boolean.class, global));
         return settings;
     }
 
@@ -139,6 +160,6 @@ public abstract class AbstractHibernateConnectionSourceFactory extends AbstractC
                 settings.setDataSource(dataSourceSettings);
             }
         }
-        return settings;
+        return withAsyncBootstrap(settings, configuration, fallbackSettings, prefix);
     }
 }

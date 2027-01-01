@@ -11,7 +11,7 @@
     ],
     "properties": [
         {
-            "name": "hibernate.asyncBootstrap",
+            "name": "grails.gorm.hibernate.asyncBootstrap",
             "type": "java.lang.Boolean",
             "description": "Whether the Hibernate SessionFactory is built on another thread while the application goes on starting. The mapping metadata is built on the thread that creates the datastore; the session factory, with the schema management of hibernate.hbm2ddl.auto, is built in the background, and an application context waits for it, and fails to start if the build failed, once its singleton beans are created.",
             "defaultValue": false
