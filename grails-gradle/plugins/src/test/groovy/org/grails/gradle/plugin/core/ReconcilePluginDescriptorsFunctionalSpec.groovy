@@ -157,6 +157,82 @@ class ReconcilePluginDescriptorsFunctionalSpec extends GradleSpecification {
         !imports.exists()
     }
 
+    void 'pure Java plugin jar contains a single AutoConfiguration.imports when the project supplies one'() {
+        given: 'a pure Java plugin project with no Groovy sources, an annotation processor, and a hand-authored imports file'
+        File projectDir = setupTestResourceProject('plugin-descriptor-reconcile').projectDir
+        assert new File(projectDir, 'src/main/groovy').deleteDir()
+        File javaDir = new File(projectDir, 'src/main/java/example')
+        javaDir.mkdirs()
+        new File(javaDir, 'AlphaAutoConfiguration.java').text = 'package example; public class AlphaAutoConfiguration {}'
+        new File(javaDir, 'BetaAutoConfiguration.java').text = 'package example; public class BetaAutoConfiguration {}'
+        new File(javaDir, 'AlphaJavaPlugin.java').text = 'package example; public class AlphaJavaPlugin {}'
+        new File(javaDir, 'BetaJavaPlugin.java').text = 'package example; public class BetaJavaPlugin {}'
+
+        File handAuthored = new File(projectDir,
+                'src/main/resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports')
+        handAuthored.parentFile.mkdirs()
+        handAuthored.text = 'example.AlphaAutoConfiguration\nexample.BetaAutoConfiguration\n'
+
+        new File(projectDir, 'build.gradle') << '''
+            dependencies { annotationProcessor project(':registrar') }
+            tasks.named('compileJava', JavaCompile) {
+                doLast { task ->
+                    List<String> args = task.options.allCompilerArgs
+                    assert !args.contains('-Agrails.plugin.stageDescriptors=true')
+                    String importsArg = args.find { it.startsWith('-Agrails.plugin.autoConfigImports=') }
+                    File outImports = new File(task.destinationDirectory.get().asFile,
+                            'META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports')
+                    boolean hasHandAuthored = importsArg != null &&
+                            importsArg.substring('-Agrails.plugin.autoConfigImports='.length())
+                                    .split(java.util.regex.Pattern.quote(File.pathSeparator))
+                                    .any { new File(it).isFile() }
+                    if (!hasHandAuthored) {
+                        outImports.parentFile.mkdirs()
+                        outImports.text = 'example.AlphaAutoConfiguration\\nexample.BetaAutoConfiguration\\n'
+                    }
+                }
+            }
+        '''
+
+        when: 'building jar with the hand-authored imports file present'
+        BuildResult withHandAuthored = executeTask('jar', ['-PpluginProject'])
+        File jarFile = new File(projectDir, 'build/libs').listFiles().find { it.name.endsWith('.jar') }
+        List<String> entries = []
+        String jarImportsText
+        new java.util.jar.JarFile(jarFile).withCloseable { jar ->
+            jar.entries().each { entry ->
+                if (entry.name == 'META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports') {
+                    entries << entry.name
+                    jarImportsText = jar.getInputStream(entry).getText('UTF-8')
+                }
+            }
+        }
+
+        then: 'jar succeeds with a single AutoConfiguration.imports entry and no duplicate in classes output'
+        withHandAuthored.task(':jar').outcome == TaskOutcome.SUCCESS
+        entries.size() == 1
+        jarImportsText.readLines() == ['example.AlphaAutoConfiguration', 'example.BetaAutoConfiguration']
+        !new File(projectDir, 'build/classes/java/main/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports').exists()
+
+        when: 'the hand-authored imports file is removed and jar is built again'
+        assert handAuthored.delete()
+        BuildResult withoutHandAuthored = executeTask('jar', ['-PpluginProject'])
+        List<String> generatedEntries = []
+        new java.util.jar.JarFile(jarFile).withCloseable { jar ->
+            jar.entries().each { entry ->
+                if (entry.name == 'META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports') {
+                    generatedEntries << entry.name
+                }
+            }
+        }
+
+        then: 'compileJava reruns, emits the generated imports file, and jar still contains a single entry'
+        withoutHandAuthored.task(':compileJava').outcome == TaskOutcome.SUCCESS
+        withoutHandAuthored.task(':jar').outcome == TaskOutcome.SUCCESS
+        generatedEntries.size() == 1
+        new File(projectDir, 'build/classes/java/main/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports').isFile()
+    }
+
     private static PluginDefinition descriptor(File projectDir) {
         new File(projectDir, "$GENERATED/plugins/probe/plugin.json").withReader('UTF-8') { Reader reader ->
             PluginDefinition.read('probe', reader)

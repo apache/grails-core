@@ -18,6 +18,8 @@
  */
 package org.grails.compiler.injection
 
+import java.util.regex.Pattern
+
 import javax.annotation.processing.AbstractProcessor
 import javax.annotation.processing.RoundEnvironment
 import javax.annotation.processing.SupportedAnnotationTypes
@@ -59,8 +61,15 @@ import org.grails.compiler.beans.AutoConfigurationImportsWriter
  */
 @CompileStatic
 @SupportedAnnotationTypes(['grails.plugins.metadata.GrailsPluginDescriptor', 'grails.artefact.Artefact'])
-@SupportedOptions([BuildSettings.PLUGIN_VERSION, BuildSettings.PLUGIN_CONFIG_DIR, 'grails.plugin.stageDescriptors'])
+@SupportedOptions([
+        BuildSettings.PLUGIN_VERSION,
+        BuildSettings.PLUGIN_CONFIG_DIR,
+        'grails.plugin.stageDescriptors',
+        'grails.plugin.autoConfigImports'
+])
 class JavaPluginDescriptorProcessor extends AbstractProcessor {
+
+    static final String AUTO_CONFIG_IMPORTS_OPTION = 'grails.plugin.autoConfigImports'
 
     private static final String PLUGIN_CLASS = 'grails.plugins.Plugin'
     private static final String DESCRIPTOR_ANNOTATION = GrailsPluginDescriptor.name
@@ -298,6 +307,21 @@ class JavaPluginDescriptorProcessor extends AbstractProcessor {
     }
 
     private boolean hasHandAuthoredAutoConfigImports() {
+        String configured = processingEnv.options.get(AUTO_CONFIG_IMPORTS_OPTION)?.trim()
+        if (configured) {
+            for (String entry : configured.split(Pattern.quote(File.pathSeparator))) {
+                String path = entry.trim()
+                if (!path) {
+                    continue
+                }
+                File candidate = new File(path)
+                if (candidate.isFile() ||
+                        (candidate.isDirectory() && new File(candidate, AutoConfigurationImportsWriter.IMPORTS_LOCATION).isFile())) {
+                    return true
+                }
+            }
+            return false
+        }
         String baseDir = System.getProperty('base.dir')
         if (baseDir) {
             File handAuthored = new File(baseDir, 'src/main/resources/' + AutoConfigurationImportsWriter.IMPORTS_LOCATION)

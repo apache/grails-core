@@ -27,11 +27,19 @@ import org.gradle.api.Action
 import org.gradle.api.Project
 import org.gradle.api.Task
 import org.gradle.api.file.Directory
+import org.gradle.api.file.FileCollection
+import org.gradle.api.file.FileSystemLocation
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.GroovySourceDirectorySet
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.Optional
+import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.SourceSetContainer
+import org.gradle.api.tasks.compile.CompileOptions
 import org.gradle.api.tasks.compile.GroovyCompile
 import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.process.CommandLineArgumentProvider
@@ -55,10 +63,10 @@ class ReconcilePluginDescriptors implements Action<Task> {
     private final Provider<Directory> destinationDirectory
     private final Provider<Directory> javaClasses
     private final Provider<Directory> staged
-    private final File sourceImports
+    private final FileCollection sourceImports
 
     ReconcilePluginDescriptors(Provider<Directory> destinationDirectory, Provider<Directory> javaClasses = null,
-                               Provider<Directory> staged = null, File sourceImports = null) {
+                               Provider<Directory> staged = null, FileCollection sourceImports = null) {
         this.destinationDirectory = destinationDirectory
         this.javaClasses = javaClasses
         this.staged = staged
@@ -69,16 +77,14 @@ class ReconcilePluginDescriptors implements Action<Task> {
         SourceSetContainer sets = project.extensions.getByType(SourceSetContainer)
         project.tasks.withType(JavaCompile).configureEach { JavaCompile task ->
             SourceSet source = sets.find { SourceSet candidate -> candidate.compileJavaTaskName == task.name }
-            GroovySourceDirectorySet groovy = source?.extensions?.findByType(GroovySourceDirectorySet)
-            if (groovy != null) {
-                Provider<Boolean> mixed = project.provider { !groovy.empty }
-                task.inputs.property('grailsStagePluginDescriptors', mixed)
-                def options = task.options
-                options.compilerArgumentProviders.add({
-                    mixed.get() && options.annotationProcessorPath && !options.annotationProcessorPath.empty ?
-                            ['-Agrails.plugin.stageDescriptors=true'] : []
-                } as CommandLineArgumentProvider)
+            if (source == null) {
+                return
             }
+            GroovySourceDirectorySet groovy = source.extensions.findByType(GroovySourceDirectorySet)
+            Provider<Boolean> mixed = groovy != null ? project.provider { !groovy.empty } : project.provider { false }
+            FileCollection handAuthoredImports = autoConfigImportsFiles(project, source)
+            task.options.compilerArgumentProviders.add(
+                    new JavaPluginDescriptorOptions(mixed, handAuthoredImports, task.options))
         }
         project.tasks.withType(GroovyCompile).configureEach { GroovyCompile task ->
             SourceSet source = sets.find { SourceSet candidate -> candidate.getCompileTaskName('groovy') == task.name }
@@ -89,11 +95,19 @@ class ReconcilePluginDescriptors implements Action<Task> {
             def javac = project.tasks.named(source.compileJavaTaskName, JavaCompile)
             Provider<Directory> classes = javac.flatMap { JavaCompile c -> c.destinationDirectory }
             Provider<Directory> metadata = javac.flatMap { JavaCompile c -> c.options.generatedSourceOutputDirectory }
-            File imports = project.file("src/${source.name}/resources/${PluginDescriptorWriter.AUTO_CONFIG_IMPORTS_PATH}")
+            FileCollection imports = autoConfigImportsFiles(project, source)
             task.inputs.files(classes, metadata, imports).withPropertyName('grailsPluginMetadata')
                     .withPathSensitivity(PathSensitivity.RELATIVE)
             task.doLast(new ReconcilePluginDescriptors(task.destinationDirectory, classes, metadata, imports))
         }
+    }
+
+    private static FileCollection autoConfigImportsFiles(Project project, SourceSet source) {
+        project.files(source.resources.sourceDirectories.elements.map { Set<FileSystemLocation> dirs ->
+            dirs.collect { FileSystemLocation dir ->
+                new File(dir.asFile, PluginDescriptorWriter.AUTO_CONFIG_IMPORTS_PATH)
+            }
+        })
     }
 
     @Override
@@ -156,8 +170,57 @@ class ReconcilePluginDescriptors implements Action<Task> {
                 }
             }
         }
-        if (!sourceImports?.isFile()) {
+        boolean hasSourceImports = sourceImports != null && sourceImports.files.any { File file -> file.isFile() }
+        if (!hasSourceImports) {
             PluginDescriptorWriter.writeAutoConfigurationImports(kept, output)
+        }
+    }
+
+    @CompileStatic
+    private static final class JavaPluginDescriptorOptions implements CommandLineArgumentProvider {
+
+        private final Provider<Boolean> mixed
+        private final FileCollection autoConfigImports
+        private final CompileOptions options
+
+        JavaPluginDescriptorOptions(Provider<Boolean> mixed, FileCollection autoConfigImports, CompileOptions options) {
+            this.mixed = mixed
+            this.autoConfigImports = autoConfigImports
+            this.options = options
+        }
+
+        @Input
+        Provider<Boolean> getMixed() {
+            mixed
+        }
+
+        @InputFiles
+        @Optional
+        @PathSensitive(PathSensitivity.RELATIVE)
+        FileCollection getAutoConfigImports() {
+            autoConfigImports
+        }
+
+        @Internal
+        CompileOptions getOptions() {
+            options
+        }
+
+        @Override
+        Iterable<String> asArguments() {
+            if (options.annotationProcessorPath == null || options.annotationProcessorPath.empty) {
+                return List.<String>of()
+            }
+            if (mixed.get()) {
+                return ['-Agrails.plugin.stageDescriptors=true']
+            }
+            List<String> existing = autoConfigImports.files
+                    .findAll { File file -> file.isFile() }
+                    .sort { File a, File b -> a.path <=> b.path }*.absolutePath
+            if (existing) {
+                return ["-Agrails.plugin.autoConfigImports=${existing.join(File.pathSeparator)}".toString()]
+            }
+            List.<String>of()
         }
     }
 

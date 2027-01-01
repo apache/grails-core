@@ -394,6 +394,50 @@ class PluginDescriptorTransformationSpec extends Specification {
         messages.toString().contains('beans block or @AutoConfiguration')
     }
 
+    void 'javac skips generated AutoConfiguration.imports when grails.plugin.autoConfigImports points to a hand-authored file'() {
+        given: 'two pure Java plugins declaring autoConfigurations and a hand-authored AutoConfiguration.imports resource'
+        File alphaAuto = new File(project, 'AlphaAutoConfiguration.java')
+        alphaAuto.text = '@org.springframework.boot.autoconfigure.AutoConfiguration public class AlphaAutoConfiguration {}'
+        File betaAuto = new File(project, 'BetaAutoConfiguration.java')
+        betaAuto.text = '@org.springframework.boot.autoconfigure.AutoConfiguration public class BetaAutoConfiguration {}'
+        File alphaPlugin = new File(project, 'AlphaJavaPlugin.java')
+        alphaPlugin.text = '@grails.plugins.metadata.GrailsPluginDescriptor(name="alphaJava", autoConfigurations={AlphaAutoConfiguration.class}) ' +
+                'public class AlphaJavaPlugin extends grails.plugins.Plugin {}'
+        File betaPlugin = new File(project, 'BetaJavaPlugin.java')
+        betaPlugin.text = '@grails.plugins.metadata.GrailsPluginDescriptor(name="betaJava", autoConfigurations={BetaAutoConfiguration.class}) ' +
+                'public class BetaJavaPlugin extends grails.plugins.Plugin {}'
+        File handAuthored = new File(project, 'src/main/resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports')
+        handAuthored.parentFile.mkdirs()
+        handAuthored.text = 'AlphaAutoConfiguration\nBetaAutoConfiguration\n'
+
+        when: 'compiled with -Agrails.plugin.autoConfigImports pointing to the hand-authored file (and no base.dir property)'
+        File withHandAuthoredOutput = new File(project, 'java-hand-authored')
+        withHandAuthoredOutput.mkdirs()
+        def compiler = javax.tools.ToolProvider.systemJavaCompiler
+        def manager = compiler.getStandardFileManager(null, null, null)
+        def options = ['-classpath', System.getProperty('java.class.path'), '-d', withHandAuthoredOutput.path,
+                       '-Agrails.plugin.version=3.0',
+                       "-A${JavaPluginDescriptorProcessor.AUTO_CONFIG_IMPORTS_OPTION}=${handAuthored.absolutePath}".toString()]
+        def task = compiler.getTask(null, manager, null, options, null,
+                manager.getJavaFileObjects(alphaAuto, betaAuto, alphaPlugin, betaPlugin))
+        task.processors = [new JavaPluginDescriptorProcessor()]
+        assert task.call()
+        manager.close()
+
+        then: 'plugin descriptors are written but no duplicate AutoConfiguration.imports is emitted in classes output'
+        definitionsOf(withHandAuthoredOutput).keySet() == ['alphaJava', 'betaJava'] as Set
+        !new File(withHandAuthoredOutput, 'META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports').exists()
+
+        when: 'compiled without a hand-authored file'
+        File generatedOutput = new File(project, 'java-generated-imports')
+        generatedOutput.mkdirs()
+        compileJava(generatedOutput, null, alphaAuto, betaAuto, alphaPlugin, betaPlugin)
+
+        then: 'the processor emits AutoConfiguration.imports listing both auto-configurations'
+        new File(generatedOutput, 'META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports')
+                .readLines('UTF-8') == ['AlphaAutoConfiguration', 'BetaAutoConfiguration']
+    }
+
     private static void compileJava(File output, File configDir, File... sources) {
         StringWriter messages = new StringWriter()
         assert compileJavaTask(output, configDir, messages, sources).call() : messages.toString()
