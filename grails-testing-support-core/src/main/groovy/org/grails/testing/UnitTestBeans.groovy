@@ -35,23 +35,29 @@ import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
 import org.springframework.core.Ordered
 import org.springframework.core.PriorityOrdered
+import org.springframework.core.SimpleAliasRegistry
 import org.springframework.core.type.AnnotationMetadata
 
 /**
  * Which beans of a unit test's context are the test's own, and where the unit test traits register their own beans.
  *
- * <p>The bean definitions the test's configuration classes register while Spring reads them are marked
- * {@link GrailsApplicationBuilder#DECLARED_BY_TEST}, however they register them: a {@code @Bean} method, a component
- * class nested in a configuration class or found by its {@code @ComponentScan}, an {@code @Import} of another class, an
- * {@code ImportBeanDefinitionRegistrar} or a {@code BeanRegistrar}. What registers a bean before the configuration
- * classes are read, as the included plugins do, or after them, as the framework's auto-configurations do, is not the
- * test's. The definitions of the test's {@code doWithSpring} and {@code beanRegistrar()} are marked as they are
- * applied.</p>
+ * <p>The bean definitions the test's configuration classes, and the classes the test imports, register while Spring
+ * reads them are the test's, however they register them: a {@code @Bean} method, a component class nested in a
+ * configuration class or found by its {@code @ComponentScan}, an {@code @Import} of another class, an
+ * {@code ImportBeanDefinitionRegistrar} or a {@code BeanRegistrar}. {@link GrailsApplicationBuilder} marks some of them
+ * {@link GrailsApplicationBuilder#DECLARED_BY_TEST}: those of a {@code @Bean} method of a configuration class, those of
+ * a class the test imports, and those of the test's {@code doWithSpring} and {@code beanRegistrar()}. This marks all of
+ * those the configuration classes register with an attribute of its own, which the unit test traits read beside that
+ * one. What registers a bean before the configuration classes are read, as the included plugins do, or after them, as
+ * the framework's auto-configurations do, is not the test's.</p>
  */
 @CompileStatic
 final class UnitTestBeans {
 
     private static final String BEFORE_TEST_CONFIGURATION = UnitTestBeans.name + '.beforeTestConfiguration'
+
+    /** The attribute of the definition of a bean the test's configuration classes registered while Spring read them. */
+    private static final String REGISTERED_BY_TEST_CONFIGURATION = UnitTestBeans.name + '.registeredByTestConfiguration'
 
     /** The attribute of the definition of a bean a unit test trait mocks, naming the class it mocks. */
     private static final String MOCKED = UnitTestBeans.name + '.mocked'
@@ -71,7 +77,7 @@ final class UnitTestBeans {
      * @return whether the trait registers its bean under the name
      */
     static boolean registersOwn(ConfigurableListableBeanFactory beanFactory, String name, boolean replacing) {
-        if (GrailsApplicationBuilder.isDeclaredByTest(beanFactory, name)) {
+        if (isTestsOwn(beanFactory, name)) {
             return false
         }
         if (!beanFactory.containsLocalBean(name)) {
@@ -91,6 +97,19 @@ final class UnitTestBeans {
         }
         // a singleton registered by hand, which has no definition to take the place of
         false
+    }
+
+    /**
+     * Whether the bean of a name is the test's: one {@link GrailsApplicationBuilder#isDeclaredByTest} finds, or one the
+     * test's configuration classes registered, however they registered it.
+     */
+    private static boolean isTestsOwn(ConfigurableListableBeanFactory beanFactory, String name) {
+        if (GrailsApplicationBuilder.isDeclaredByTest(beanFactory, name)) {
+            return true
+        }
+        String beanName = beanFactory instanceof SimpleAliasRegistry ? ((SimpleAliasRegistry) beanFactory).canonicalName(name) : name
+        beanFactory.containsBeanDefinition(beanName) &&
+                beanFactory.getBeanDefinition(beanName).getAttribute(REGISTERED_BY_TEST_CONFIGURATION) == Boolean.TRUE
     }
 
     /**
@@ -206,7 +225,7 @@ final class UnitTestBeans {
                 if (definition.beanClassName == AfterTestConfiguration.name) {
                     registry.removeBeanDefinition(name)
                 } else if (before != null && !before[name].is(definition)) {
-                    definition.setAttribute(GrailsApplicationBuilder.DECLARED_BY_TEST, Boolean.TRUE)
+                    definition.setAttribute(REGISTERED_BY_TEST_CONFIGURATION, Boolean.TRUE)
                 }
             }
         }

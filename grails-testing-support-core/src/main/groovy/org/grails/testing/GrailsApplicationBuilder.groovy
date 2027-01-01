@@ -244,7 +244,7 @@ class GrailsApplicationBuilder {
         configurationClasses?.each { Class<?> configurationClass ->
             ((AnnotationConfigRegistry) context).register(configurationClass)
         }
-        // Read after them and before the auto-configurations, to mark what they register as the test's
+        // Read after them and before the auto-configurations, to mark whatever they register as the test's; see UnitTestBeans
         UnitTestBeans.markTestConfiguration((AnnotationConfigRegistry) context, beanFactory)
 
         Set<String> includedPluginAutoConfigurations = generatedAutoConfigurationNames(

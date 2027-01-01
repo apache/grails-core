@@ -278,14 +278,15 @@ class ImportedConfigurationSpec extends ImportingBaseSpec implements ExtendingIm
         applicationContext.getBean('sharedWithBeansBlock').toString() == 'beans block'
     }
 
-    void "an imported bean replaces a harness stand-in but not an unconditional framework or plugin bean"() {
+    void "an imported bean replaces a harness stand-in and the core plugin's default proxy handler but not an unconditional framework bean"() {
         expect:
         applicationContext.getBean('messageSource') instanceof ImportedMessageSource
         GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
 
-        and: 'plugin and unconditional framework beans still win and are not marked test-declared'
-        applicationContext.getBean('proxyHandler').getClass() == DefaultProxyHandler
-        !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'proxyHandler')
+        and: 'the core plugin registers its proxyHandler only where no bean of that name is registered'
+        applicationContext.getBean('proxyHandler').getClass() == ImportedProxyHandler
+
+        and: 'unconditional framework beans still win and are not marked test-declared'
         applicationContext.getBean('codecLookup').getClass() == DefaultCodecLookup
         !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'codecLookup')
         !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'grailsApplication')
