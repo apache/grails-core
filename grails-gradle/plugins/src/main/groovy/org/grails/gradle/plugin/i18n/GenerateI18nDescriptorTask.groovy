@@ -193,11 +193,29 @@ abstract class GenerateI18nDescriptorTask extends DefaultTask {
         File single = new File(outDir, DESCRIPTOR_PATH)
         if (single.exists()) {
             single.delete()
-            single.parentFile?.delete()
         }
         File pluginsDir = new File(outDir, PLUGIN_DESCRIPTORS_PREFIX)
         if (pluginsDir.isDirectory()) {
-            pluginsDir.deleteDir()
+            pluginsDir.listFiles()?.each { File child ->
+                if (child.isDirectory()) {
+                    File pluginDescriptor = new File(child, PLUGIN_DESCRIPTOR_FILE)
+                    if (pluginDescriptor.exists()) {
+                        pluginDescriptor.delete()
+                    }
+                    deleteIfEmpty(child)
+                }
+            }
+            deleteIfEmpty(pluginsDir)
+        }
+        deleteIfEmpty(single.parentFile)
+    }
+
+    private static void deleteIfEmpty(File dir) {
+        if (dir != null && dir.isDirectory()) {
+            File[] children = dir.listFiles()
+            if (children != null && children.length == 0) {
+                dir.delete()
+            }
         }
     }
 

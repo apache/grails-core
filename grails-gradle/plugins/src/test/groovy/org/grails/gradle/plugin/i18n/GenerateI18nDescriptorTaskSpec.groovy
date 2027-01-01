@@ -186,4 +186,23 @@ class GenerateI18nDescriptorTaskSpec extends Specification {
         e.message.contains('alpha')
         e.message.contains('beta')
     }
+
+    void 'clearing stale per-plugin i18n descriptors preserves unrelated files in META-INF/grails/plugins'() {
+        given:
+        GenerateI18nDescriptorTask task = task(GenerateI18nDescriptorTask.TYPE_PLUGIN, 'beta', ['beta.properties'])
+        File outDir = task.outputDirectory.get().asFile
+        File staleDescriptor = new File(outDir, 'META-INF/grails/plugins/alpha/i18n.properties')
+        File unrelatedFile = new File(outDir, 'META-INF/grails/plugins/alpha/plugin.json')
+        staleDescriptor.parentFile.mkdirs()
+        staleDescriptor.text = 'format.version=1\n'
+        unrelatedFile.text = '{"schemaVersion":1}\n'
+
+        when:
+        task.generate()
+
+        then:
+        !staleDescriptor.exists()
+        unrelatedFile.exists()
+        new File(outDir, GenerateI18nDescriptorTask.DESCRIPTOR_PATH).exists()
+    }
 }
