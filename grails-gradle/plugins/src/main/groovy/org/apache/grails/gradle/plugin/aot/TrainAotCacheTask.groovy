@@ -45,11 +45,12 @@ import org.gradle.work.DisableCachingByDefault
  * what the next start is <em>fast at</em> is whatever this run did. A run that only refreshes the
  * context leaves every request path to be worked out on the day.</p>
  *
- * <p>When {@link #getPaths()} is empty, the application is started with Spring Boot's
- * {@code --spring.context.exit=onRefresh} argument so it refreshes the context and exits cleanly
- * on its own, which works on Windows, macOS, and Linux. When paths are configured, the application
- * is started, asked for each path, and then asked to stop; it has to stop of its own accord because
- * the cache is written as the JVM exits, and a run that is killed writes nothing.</p>
+ * <p>When {@link #getPaths()} is empty, the application is started with Spring Framework's
+ * {@code -Dspring.context.exit=onRefresh} JVM system property before {@code -jar} so it refreshes
+ * the context and exits cleanly on its own, which works on Windows, macOS, and Linux. When paths
+ * are configured, the application is started, asked for each path, and then asked to stop; it has
+ * to stop of its own accord because the cache is written as the JVM exits, and a run that is
+ * killed writes nothing.</p>
  *
  * @since 8.0
  */
@@ -301,8 +302,8 @@ abstract class TrainAotCacheTask extends DefaultTask {
     }
 
     /**
-     * Waits for a refresh-only training run ({@code --spring.context.exit=onRefresh}) to exit on
-     * its own within the configured timeout.
+     * Waits for a refresh-only training run ({@code -Dspring.context.exit=onRefresh} before
+     * {@code -jar}) to exit on its own within the configured timeout.
      */
     private void awaitRefreshExit(Process process, File output) {
         try {

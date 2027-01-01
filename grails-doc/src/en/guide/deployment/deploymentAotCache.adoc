@@ -91,7 +91,7 @@ java -XX:AOTCache=build/aot-cache/myapp.aot -Dgrails.env=production \
     -jar build/aot-cache/application/myapp.jar
 ----
 
-If the application was built with the `org.springframework.boot.aot` plugin applied, include `-Dspring.aot.enabled=true` as well to match the training arguments recorded in `aot-cache.properties`:
+Pass the exact JVM flags recorded in `training.arguments` in `aot-cache.properties`. For example, when trained with the default `org.springframework.boot.aot` convention (`training.arguments=-Dspring.aot.enabled=true -Dgrails.env=production`):
 
 [source,bash]
 ----
