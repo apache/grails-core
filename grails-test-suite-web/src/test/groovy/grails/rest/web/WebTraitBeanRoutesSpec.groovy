@@ -109,6 +109,15 @@ class WebTraitBeanRoutesSpec extends Specification {
         mode = overriding ? 'allowed' : 'disabled'
     }
 
+    void "a controller the test uses in each feature is registered once, with bean definition overriding #mode"() {
+        expect:
+        runs(ControllerInEachFeatureRouteSpec, overriding, 2)
+
+        where:
+        overriding << [true, false]
+        mode = overriding ? 'allowed' : 'disabled'
+    }
+
     void "the transactionManager that the test's #route registers is kept by DataTest, with bean definition overriding #mode"() {
         expect:
         runs(spec, overriding)
@@ -133,10 +142,10 @@ class WebTraitBeanRoutesSpec extends Specification {
         mode = overriding ? 'allowed' : 'disabled'
     }
 
-    private static boolean runs(Class<? extends Specification> spec, boolean overriding) {
+    private static boolean runs(Class<? extends Specification> spec, boolean overriding, int features = 1) {
         System.setProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, overriding as String)
         // rethrows the first failure of the spec
-        new EmbeddedSpecRunner().runClass(spec).testsSucceededCount == 1
+        new EmbeddedSpecRunner().runClass(spec).testsSucceededCount == features
     }
 }
 
@@ -296,6 +305,19 @@ class NothingDeclaredRouteSpec extends Specification implements ControllerUnitTe
     }
 }
 
+class ControllerInEachFeatureRouteSpec extends Specification implements ControllerUnitTest<TraitRouteController> {
+
+    void 'the controller is created for the first feature'() {
+        expect:
+        controller.index() == 'index'
+    }
+
+    void 'and for the second, from the definition the first registered'() {
+        expect:
+        controller.index() == 'index'
+    }
+}
+
 /** The assertions of a route of DataTest, which hold with bean definition overriding allowed and disabled. */
 abstract class DataTraitRouteSpec extends Specification implements DataTest {
 
@@ -382,6 +404,10 @@ class DataNothingDeclaredRouteSpec extends Specification implements DataTest {
 
 @Artefact('Controller')
 class TraitRouteController {
+
+    String index() {
+        'index'
+    }
 }
 
 @Entity
