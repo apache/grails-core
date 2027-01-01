@@ -144,3 +144,32 @@ Starting a transaction can open a session even if the transaction executes no SQ
 With lazy opening, session setup and any errors it raises occur on first access.
 Keep `hibernate.osiv.lazy` at its default of `false` if the application relies on setup running before the action.
 The setting has no effect when `hibernate.osiv.enabled` is `false`.
+
+[[upgradingHibernateBeansAutoConfiguration]]
+==== 5. GORM for Hibernate 7 Registers Its Beans From an Auto-Configuration
+
+GORM for Hibernate 7 registers its beans, such as `hibernateDatastore`, `sessionFactory`, `transactionManager`, `hibernateProxyHandler`, `proxyHandler` and `persistenceInterceptor`, the `dataSource_<name>`, `sessionFactory_<name>` and `transactionManager_<name>` beans of each additional data source, and the bean of each data service, from an auto-configuration that Spring Boot reads only while the `hibernate` plugin is loaded, instead of from the `beanRegistrar()` of its plugin. The beans have the same names and classes as before, beside one new bean, `hibernateDatastoreSetup`, which holds what the datastore is built from, and each is registered only when the application context has no bean of its name. Spring Boot reads the auto-configuration after every plugin has registered its beans and after the application's own configuration classes, so:
+
+* A bean that the application declares under one of these names with an `@Bean` method, or in the `beans` block of its `Application` class, is the one the application gets, and GORM registers none. In Grails 9 the bean of GORM was the one the application got, the `@Bean` method being left out, and an application that sets `spring.main.allow-bean-definition-overriding` to `false` did not start.
+* A bean that a plugin registers under one of these names, from its `doWithSpring` or its `beanRegistrar()`, is the one the application gets, whatever order the plugins load in. In Grails 9 the bean of a plugin that registered it from a `beanRegistrar()` and loaded after GORM for Hibernate replaced the bean of GORM, and an application that sets `spring.main.allow-bean-definition-overriding` to `false` did not start.
+* The beans of `grails-app/conf/spring/resources.groovy`, of the application's `doWithSpring` and of its `beanRegistrar()` are registered after those of GORM and replace them, as before, which an application that sets `spring.main.allow-bean-definition-overriding` to `false` refuses, as before.
+* The `dataSource` bean of the default data source is registered as before, once the configuration classes, Spring Boot's auto-configurations among them, have been read, and only when the context has no bean of that name. What Spring Boot's JDBC auto-configuration makes of it is unchanged: in an application with a single data source and `spring-boot-jdbc` on its class path, Spring Boot's own `dataSource` is the one the application gets, as before.
+* The beans are registered after the application's configuration classes are read, so a condition on one of their names in a configuration class of the application, such as `@ConditionalOnBean(name = 'sessionFactory')`, no longer sees them. In Grails 9 the plugin registered them before the configuration classes were read.
+* In an application that uses GORM for Hibernate together with GORM for MongoDB or GORM for Neo4j, the beans that both register under the same name, `transactionManager` and `grailsDatastoreEventPublisher`, are those of GORM for MongoDB or GORM for Neo4j, whose plugins register theirs from their `beanRegistrar()`: `transactionManager` is then the transaction manager of GORM for MongoDB or GORM for Neo4j. In Grails 9 they were those of GORM for Hibernate.
+* `HibernateDatastoreSpringInitializer` registers the same beans, under the same rule, as the plugin does, so a bean that the context already has under one of the names, or that the initializer's own `beanDefinitions` define, is kept. The definitions that `getBeanDefinitions` describes are those of two post-processors, which register the beans of GORM when the context is started, so the beans of GORM are not defined until then. `configureForBeanDefinitionRegistry`, and so `HibernateSpec`, register the beans in a context that has already been started, such as the context of a unit test, at once, keeping the beans that context already has under one of the names; earlier versions replaced them.
+* In a Spring Boot application that uses GORM for Hibernate without Grails, through `grails-data-hibernate7-spring-boot`, the auto-configuration of that module backs off when the context already has a `HibernateDatastore` bean, such as one the application declares, where it registered a second datastore before.
+
+===== Required Actions
+
+* None for an application that replaces one of these beans in `grails-app/conf/spring/resources.groovy` or in its `doWithSpring`.
+* An application that declared one of these beans with an `@Bean` method or in the `beans` block of its `Application` class, and relied on the bean of GORM being used instead, removes its declaration.
+* A configuration class of the application that tests for one of these beans by name tests whether GORM for Hibernate is loaded instead, with `@ConditionalOnGrailsPlugin('hibernate')`.
+* An application that uses GORM for MongoDB or GORM for Neo4j together with GORM for Hibernate, and whose transactions should be those of GORM for Hibernate, declares the transaction manager of GORM for Hibernate as `transactionManager` in `grails-app/conf/spring/resources.groovy`:
++
+[source,groovy]
+.grails-app/conf/spring/resources.groovy
+----
+beans = {
+    transactionManager(hibernateDatastore: 'getTransactionManager')
+}
+----

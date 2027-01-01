@@ -126,6 +126,15 @@ The `grails-upgrade` skill of the last Grails 9 release describes what each sett
 
 The section "Opt Into Spring MVC Content Negotiation for Grails Formats" of the Grails 9 upgrade guide lists every kind of answer that changes.
 
+## GORM for Hibernate 7 Beans From an Auto-Configuration
+
+GORM for Hibernate 7 registers its beans (`hibernateDatastore`, `sessionFactory`, `transactionManager`, `proxyHandler`, the beans of each additional data source and of each data service) from an auto-configuration read only while the `hibernate` plugin is loaded, each only when the context has no bean of its name. The default `dataSource` bean is registered as before.
+
+- Search the `Application` class and other configuration classes for an `@Bean` method, or a `beans` block bean, under one of these names. It is now the bean the application gets; on Grails 9 GORM's replaced it. Remove it where the application relied on GORM's.
+- `resources.groovy` and the application's `doWithSpring` still replace GORM's beans, and still need bean definition overriding.
+- A configuration class condition on one of these names, such as `@ConditionalOnBean(name = 'sessionFactory')`, no longer sees them; test `@ConditionalOnGrailsPlugin('hibernate')` instead.
+- With GORM for MongoDB or GORM for Neo4j beside GORM for Hibernate, `transactionManager` is now the MongoDB or Neo4j transaction manager. To keep Hibernate's, declare `transactionManager(hibernateDatastore: 'getTransactionManager')` in `grails-app/conf/spring/resources.groovy`.
+
 ## MongoDB Subqueries Carried Forward from Grails 9
 
 Grails 10 includes the MongoDB subquery correction carried by Grails 9.0.0. An application that has already applied those upgrade notes needs no further change for it.
@@ -147,6 +156,7 @@ Grails 10 includes the Spring Security Core X.509 entry-point change carried by 
 - [ ] Every announced setting the application depends on is set explicitly.
 - [ ] `grails-xml` is declared if the application serves or reads XML.
 - [ ] Requests answered `406` or in another format than on Grails 9 have been checked against Spring MVC content negotiation, or `grails.mime.negotiation.spring: false` keeps the Grails rules.
+- [ ] An `@Bean` method or `beans` block bean named like a GORM for Hibernate 7 bean is meant to replace it.
 - [ ] The test suite passes on the target Grails 10 version.
 - [ ] The upgrade guide of the target version has been read section by section.
 
