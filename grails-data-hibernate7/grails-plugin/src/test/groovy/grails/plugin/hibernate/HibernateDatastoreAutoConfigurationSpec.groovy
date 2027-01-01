@@ -19,11 +19,14 @@
 package grails.plugin.hibernate
 
 import org.springframework.boot.autoconfigure.AutoConfiguration
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.context.annotation.ImportCandidates
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
+import org.springframework.context.annotation.Bean
 import org.springframework.core.env.MapPropertySource
 
+import grails.plugins.ConditionalOnGrailsPlugin
 import grails.plugins.GrailsPluginManager
 import org.grails.orm.hibernate.HibernateDatastore
 import org.grails.plugin.hibernate.HibernateDatastoreAutoConfiguration
@@ -34,8 +37,8 @@ import spock.lang.Unroll
 
 /**
  * The auto-configuration that registers the beans of the Hibernate plugin: Spring Boot finds it, it is read only while
- * the plugin is loaded, and the open-session-in-view interceptor it registers opens its sessions as the configuration
- * says.
+ * the plugin is loaded and after the configuration classes of the application, and the open-session-in-view
+ * interceptor it registers opens its sessions as the configuration says.
  */
 class HibernateDatastoreAutoConfigurationSpec extends Specification {
 
@@ -83,6 +86,19 @@ class HibernateDatastoreAutoConfigurationSpec extends Specification {
         context.getBeanNamesForType(HibernateDatastore).length == 0
     }
 
+    void 'a configuration class of the application sees that the plugin is loaded, and not the beans its auto-configuration registers'() {
+        when:
+        context = HibernatePluginContexts.start([HibernateGrailsPlugin], ConditionalApplication,
+                HibernatePluginContexts.dataSourceSettings('autoConfigurationConditional', false), false)
+
+        then: 'the auto-configuration is read after the configuration classes of the application'
+        context.containsBean('sessionFactory')
+        !context.containsBean(ConditionalApplication.ON_SESSION_FACTORY)
+
+        and: 'the plugin is loaded before they are read'
+        context.containsBean(ConditionalApplication.ON_HIBERNATE_PLUGIN)
+    }
+
     @Unroll
     void 'with hibernate.osiv.lazy #lazy the open-session-in-view interceptor opens sessions lazily: #expected'() {
         given:
@@ -106,4 +122,22 @@ class HibernateDatastoreAutoConfigurationSpec extends Specification {
 }
 
 class AutoConfigurationApplication extends PluginSpecApplication {
+}
+
+class ConditionalApplication extends PluginSpecApplication {
+
+    static final String ON_SESSION_FACTORY = 'onSessionFactory'
+    static final String ON_HIBERNATE_PLUGIN = 'onHibernatePlugin'
+
+    @Bean(ON_SESSION_FACTORY)
+    @ConditionalOnBean(name = 'sessionFactory')
+    String onSessionFactory() {
+        ON_SESSION_FACTORY
+    }
+
+    @Bean(ON_HIBERNATE_PLUGIN)
+    @ConditionalOnGrailsPlugin('hibernate')
+    String onHibernatePlugin() {
+        ON_HIBERNATE_PLUGIN
+    }
 }
