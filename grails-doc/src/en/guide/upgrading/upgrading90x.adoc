@@ -183,7 +183,9 @@ Each setting now applies to its own bean.
 With `useSecurityEventListener` enabled, the core plugin's `authenticationEventPublisher` publishes a `NoStackUsernameNotFoundException`, which the default user details service throws for an unknown user, as an `AuthenticationFailureBadCredentialsEvent`.
 The REST plugin replaces that bean with its own publisher and did not configure this mapping, so an application with the REST plugin published no such event for an unknown user.
 The REST plugin's publisher now has the same mapping.
-The REST plugin still defines its own `authenticationEventPublisher` class, so `authenticationEventPublisherBeanClass` does not apply to it.
+The REST plugin sets the class of its `authenticationEventPublisher` bean from `authenticationEventPublisherBeanClass` when that class implements `grails.plugin.springsecurity.rest.authentication.RestAuthenticationEventPublisher`, because the plugin calls `publishTokenCreation` on the bean to publish the creation of a token.
+A configured class that does not implement that interface is ignored with a warning that names the setting and the class, and the bean stays a `DefaultRestAuthenticationEventPublisher`, so an application that sets such a class starts as it did before.
+The exception mapping above applies to a configured class that extends `DefaultAuthenticationEventPublisher`.
 
 [TIP]
 ====

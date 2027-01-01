@@ -31,6 +31,7 @@ import com.nimbusds.jose.JWSAlgorithm
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.core.env.Environment
+import org.springframework.security.authentication.DefaultAuthenticationEventPublisher
 import org.springframework.security.authentication.event.AuthenticationFailureBadCredentialsEvent
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.security.web.access.AccessDeniedHandlerImpl
@@ -40,11 +41,13 @@ import org.springframework.security.web.savedrequest.NullRequestCache
 
 import grails.core.GrailsApplication
 import grails.plugin.springsecurity.SpringSecurityCoreGrailsPlugin
+import grails.plugin.springsecurity.BeanTypeResolver
 import grails.plugin.springsecurity.SecurityFilterPosition
 import grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor
 import grails.plugin.springsecurity.SpringSecurityUtils
 import grails.plugin.springsecurity.rest.authentication.DefaultRestAuthenticationEventPublisher
 import grails.plugin.springsecurity.rest.authentication.NullRestAuthenticationEventPublisher
+import grails.plugin.springsecurity.rest.authentication.RestAuthenticationEventPublisher
 import grails.plugin.springsecurity.rest.credentials.DefaultJsonPayloadCredentialsExtractor
 import grails.plugin.springsecurity.rest.credentials.RequestParamsCredentialsExtractor
 import grails.plugin.springsecurity.rest.error.DefaultCallbackErrorHandler
@@ -252,9 +255,12 @@ class SpringSecurityRestGrailsPlugin extends Plugin {
         if (conf.useSecurityEventListener) {
             beans.bean('restSecurityEventListener', RestSecurityEventListener)
 
-            beans.bean('authenticationEventPublisher', DefaultRestAuthenticationEventPublisher)
-                    .property('additionalExceptionMappings',
-                            ([(NoStackUsernameNotFoundException.name): AuthenticationFailureBadCredentialsEvent.name] as Properties))
+            Class publisherClass = restAuthenticationEventPublisherClass(conf)
+            def publisher = beans.bean('authenticationEventPublisher', publisherClass)
+            if (DefaultAuthenticationEventPublisher.isAssignableFrom(publisherClass)) {
+                publisher.property('additionalExceptionMappings',
+                        ([(NoStackUsernameNotFoundException.name): AuthenticationFailureBadCredentialsEvent.name] as Properties))
+            }
         } else {
             beans.bean('authenticationEventPublisher', NullRestAuthenticationEventPublisher)
         }
@@ -264,6 +270,24 @@ class SpringSecurityRestGrailsPlugin extends Plugin {
         }
 
         beans
+    }
+
+    /**
+     * The class of the {@code authenticationEventPublisher} bean: the one set with
+     * {@code authenticationEventPublisherBeanClass} when it implements {@link RestAuthenticationEventPublisher}, which
+     * the plugin needs to publish the creation of a token, and {@link DefaultRestAuthenticationEventPublisher}
+     * otherwise, with a warning when a class that does not implement it is configured.
+     */
+    private Class restAuthenticationEventPublisherClass(conf) {
+        Class beanTypeResolverClass = conf.beanTypeResolverClass ?: BeanTypeResolver
+        Class configured = beanTypeResolverClass.newInstance(conf, grailsApplication)
+                .resolveType('authenticationEventPublisher', DefaultRestAuthenticationEventPublisher)
+        if (RestAuthenticationEventPublisher.isAssignableFrom(configured)) {
+            return configured
+        }
+        log.warn('The class {} set with authenticationEventPublisherBeanClass does not implement {}, which the Spring Security REST plugin needs to publish the creation of a token, so the authenticationEventPublisher bean stays a {}',
+                configured.name, RestAuthenticationEventPublisher.name, DefaultRestAuthenticationEventPublisher.name)
+        DefaultRestAuthenticationEventPublisher
     }
 
     /**

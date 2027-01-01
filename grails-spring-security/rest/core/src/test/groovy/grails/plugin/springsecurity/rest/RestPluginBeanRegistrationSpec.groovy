@@ -25,6 +25,7 @@ import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.config.RuntimeBeanReference
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource
+import org.springframework.security.authentication.DefaultAuthenticationEventPublisher
 import org.springframework.security.authentication.event.AuthenticationFailureBadCredentialsEvent
 import org.springframework.security.crypto.password.DelegatingPasswordEncoder
 import org.springframework.security.crypto.password.NoOpPasswordEncoder
@@ -239,6 +240,34 @@ class RestPluginBeanRegistrationSpec extends Specification {
                 ([(NoStackUsernameNotFoundException.name): AuthenticationFailureBadCredentialsEvent.name] as Properties)
     }
 
+    void 'the class of the event publisher can be configured to one that implements the REST event publisher'() {
+        when:
+        start(['rest.token.storage.jwt.secret': SECRET, useSecurityEventListener: true,
+               authenticationEventPublisherBeanClass: CustomRestEventPublisher.name])
+
+        then:
+        definition('authenticationEventPublisher').beanClass == CustomRestEventPublisher
+        property('authenticationEventPublisher', 'additionalExceptionMappings') ==
+                ([(NoStackUsernameNotFoundException.name): AuthenticationFailureBadCredentialsEvent.name] as Properties)
+    }
+
+    void 'a configured event publisher class that does not implement the REST event publisher is not used'() {
+        when:
+        start(['rest.token.storage.jwt.secret': SECRET, useSecurityEventListener: true,
+               authenticationEventPublisherBeanClass: DefaultAuthenticationEventPublisher.name])
+
+        then:
+        definition('authenticationEventPublisher').beanClass == DefaultRestAuthenticationEventPublisher
+    }
+
+    void 'the REST event publisher is used when no event publisher class is configured'() {
+        when:
+        start(['rest.token.storage.jwt.secret': SECRET, useSecurityEventListener: true])
+
+        then:
+        definition('authenticationEventPublisher').beanClass == DefaultRestAuthenticationEventPublisher
+    }
+
     void 'the class of the password encoder can be configured'() {
         when:
         start(['rest.token.storage.jwt.secret': SECRET, passwordEncoderBeanClass: PasswordEncoderSubclass.name])
@@ -427,6 +456,9 @@ class ServiceArtefactsApplication extends RestSecurityApplication {
 }
 
 class ReplacingTokenGenerator extends SecureRandomTokenGenerator {
+}
+
+class CustomRestEventPublisher extends DefaultRestAuthenticationEventPublisher {
 }
 
 class PasswordEncoderSubclass extends DelegatingPasswordEncoder {
