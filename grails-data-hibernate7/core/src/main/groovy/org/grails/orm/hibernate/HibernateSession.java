@@ -346,6 +346,9 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
     public long deleteAll(final QueryableCriteria criteria) {
         rejectPagination(criteria, "deleteAll()");
         return getHibernateTemplate().execute((GrailsHibernateTemplate.HibernateCallback<Integer>) session -> {
+            if (comparesWithInstances(criteria.getPersistentEntity(), criteria.getCriteria())) {
+                return modifyByIdentifiers(session, criteria, null);
+            }
             JpaQueryBuilder builder = new JpaQueryBuilder(criteria);
             builder.setConversionService(getMappingContext().getConversionService());
             builder.setHibernateCompatible(true);
@@ -532,6 +535,28 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             changed += result;
         }
         return changed;
+    }
+
+    /**
+     * Whether the criteria compare an association with the instances of a subquery of the entity that the association
+     * targets, by {@code eq} or {@code ne} without a projection. The update and delete statements cannot express that,
+     * so the instances are selected first, as a query of the criteria selects them.
+     */
+    private boolean comparesWithInstances(PersistentEntity entity, List<Query.Criterion> criteria) {
+        for (Query.Criterion criterion : criteria) {
+            if (criterion instanceof Query.Junction junction && comparesWithInstances(entity, junction.getCriteria())) {
+                return true;
+            }
+            if ((criterion instanceof Query.Equals || criterion instanceof Query.NotEquals) &&
+                    ((Query.PropertyCriterion) criterion).getValue() instanceof QueryableCriteria<?> subquery &&
+                    subquery.getProjections().isEmpty() &&
+                    entity.getPropertyByName(((Query.PropertyCriterion) criterion).getProperty()) instanceof Association<?> association &&
+                    association.getAssociatedEntity() != null &&
+                    association.getAssociatedEntity().getJavaClass().isAssignableFrom(subquery.getPersistentEntity().getJavaClass())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean hasRequestedSubqueryJoin(List<Query.Criterion> criteria) {
@@ -796,6 +821,9 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
                 properties.put(GormProperties.LAST_UPDATED, timestampProvider.createTimestamp(type));
             }
 
+            if (comparesWithInstances(targetEntity, criteria.getCriteria())) {
+                return modifyByIdentifiers(session, criteria, properties);
+            }
             JpaQueryInfo built = builder.buildUpdate(properties);
             if (hasRequestedSubqueryJoin(criteria.getCriteria()) || joinsSiblingTable(criteria)) {
                 return modifyByIdentifiers(session, criteria, properties);

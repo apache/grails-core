@@ -128,7 +128,7 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
     private static Predicate handleEquals(CriterionContext context, Query.PropertyCriterion pc, Expression<?> propertyPath) {
         HibernateCriteriaBuilder criteriaBuilder = context.getCriteriaBuilder();
         if (pc.getValue() instanceof QueryableCriteria<?> qc) {
-            return criteriaBuilder.equal(propertyPath, buildSubquery(context, propertyPath, qc, pc.getProperty()));
+            return criteriaBuilder.equal(propertyPath, buildEqualitySubquery(context, propertyPath, qc, pc.getProperty()));
         }
         return criteriaBuilder.equal(propertyPath, context.convertComparisonValue(pc.getProperty(), pc.getValue(), propertyPath));
     }
@@ -159,7 +159,7 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
             return comparedAsStatement ? criteriaBuilder.notEqual(propertyPath, (Object) null) : criteriaBuilder.isNotNull(propertyPath);
         }
         if (value instanceof QueryableCriteria<?> qc) {
-            Subquery<?> subquery = buildSubquery(context, propertyPath, qc, pc.getProperty());
+            Subquery<?> subquery = buildEqualitySubquery(context, propertyPath, qc, pc.getProperty());
             return criteriaBuilder.or(criteriaBuilder.notEqual(propertyPath, subquery), criteriaBuilder.isNull(propertyPath));
         }
         Predicate notEqual = criteriaBuilder.notEqual(propertyPath, context.convertComparisonValue(pc.getProperty(), value, propertyPath));
@@ -199,13 +199,26 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
     }
 
     /**
+     * Creates the subquery of an equality comparison. An association that targets the entity of the subquery is
+     * compared with the instances of the subquery, not with the same property of them.
+     */
+    private static Subquery<?> buildEqualitySubquery(CriterionContext context, Expression<?> propertyPath,
+            QueryableCriteria<?> criteria, String propertyName) {
+        if (criteria.getProjections().isEmpty() &&
+                propertyPath.getJavaType().isAssignableFrom(criteria.getPersistentEntity().getJavaClass())) {
+            return buildSubquery(context, propertyPath, criteria, propertyName, context.isComparedAsStatement(), false);
+        }
+        return buildSubquery(context, propertyPath, criteria, propertyName);
+    }
+
+    /**
      * Creates the subquery that a property is compared with, which selects the compared property when it has no
      * projection. The statement of an update or a delete compares with its instances instead.
      */
     static Subquery<?> buildSubquery(CriterionContext context, Expression<?> propertyPath, QueryableCriteria<?> criteria,
             String propertyName) {
-        return buildSubquery(context, propertyPath, criteria, propertyName,
-                context.isComparedAsStatement() && criteria.getProjections().isEmpty());
+        boolean selectsInstances = context.isComparedAsStatement() && criteria.getProjections().isEmpty();
+        return buildSubquery(context, propertyPath, criteria, propertyName, selectsInstances, !selectsInstances);
     }
 
     /**
@@ -214,17 +227,17 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
      */
     static Subquery<?> buildValueSubquery(CriterionContext context, Expression<?> left, QueryableCriteria<?> criteria,
             String propertyName) {
-        return buildSubquery(context, left, criteria, propertyName, false);
+        return buildSubquery(context, left, criteria, propertyName, false, true);
     }
 
     @SuppressWarnings("unchecked")
     private static Subquery<?> buildSubquery(CriterionContext context, Expression<?> propertyPath,
-            QueryableCriteria<?> criteria, String propertyName, boolean selectsInstances) {
+            QueryableCriteria<?> criteria, String propertyName, boolean selectsInstances, boolean selectsProperty) {
         Query.ProjectionList projections = new Query.ProjectionList();
         for (Query.Projection projection : criteria.getProjections()) {
             projections.add(projection);
         }
-        if (projections.isEmpty() && !selectsInstances) {
+        if (projections.isEmpty() && selectsProperty) {
             String name = propertyName.contains(grails.orm.HibernateCriteriaBuilder.ALIAS_SEPARATOR) ?
                     propertyName.split(grails.orm.HibernateCriteriaBuilder.ALIAS_SEPARATOR)[1] : propertyName;
             if (criteria.getPersistentEntity().getPropertyByName(name) != null) {
