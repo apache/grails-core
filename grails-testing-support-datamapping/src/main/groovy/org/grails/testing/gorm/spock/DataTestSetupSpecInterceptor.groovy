@@ -25,6 +25,7 @@ import groovy.transform.CompileStatic
 import org.spockframework.runtime.extension.IMethodInterceptor
 import org.spockframework.runtime.extension.IMethodInvocation
 
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.core.convert.converter.Converter
 import org.springframework.core.convert.support.ConfigurableConversionService
@@ -38,6 +39,7 @@ import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.datastore.mapping.model.MappingContext
 import org.grails.datastore.mapping.simple.SimpleMapDatastore
 import org.grails.datastore.mapping.transactions.DatastoreTransactionManager
+import org.grails.testing.UnitTestBeans
 import org.grails.validation.ConstraintEvalUtils
 
 @CompileStatic
@@ -56,6 +58,12 @@ class DataTestSetupSpecInterceptor implements IMethodInterceptor {
     @CompileDynamic
     void setupDataTestBeans(DataTest testInstance) {
 
+        ConfigurableListableBeanFactory beanFactory = testInstance.applicationContext.beanFactory
+        // Each is registered only under a name nothing has registered, as the context's stand-ins are, so a bean the test
+        // registers under the name, however it does, is the one it gets. The in-memory datastore's beans replace one of
+        // the framework or of an included plugin, such as the domain class plugin's mapping context and constraints
+        // evaluator, since the domain classes the test mocks are mapped and validated with them.
+        Closure<Boolean> registersOwn = { String name -> UnitTestBeans.registersOwn(beanFactory, name, true) }
         testInstance.defineBeans {
             ConfigurableConversionService conversionService = application.mainContext.getEnvironment().getConversionService()
             conversionService.addConverter(new Converter<String, Class>() {
@@ -64,16 +72,26 @@ class DataTestSetupSpecInterceptor implements IMethodInterceptor {
                     Class.forName(source)
                 }
             })
-            grailsDatastore(SimpleMapDatastore, DatastoreUtils.createPropertyResolver(application.config), application.config?.dataSources?.keySet() ?: ([] as Set<String>), testInstance.domainClassesToMock ?: [] as Class<?>[])
+            if (registersOwn('grailsDatastore')) {
+                grailsDatastore(SimpleMapDatastore, DatastoreUtils.createPropertyResolver(application.config), application.config?.dataSources?.keySet() ?: ([] as Set<String>), testInstance.domainClassesToMock ?: [] as Class<?>[])
+            }
 
+            if (registersOwn('constraintRegistry')) {
                 constraintRegistry(DefaultConstraintRegistry, ref('messageSource'))
+            }
+            if (registersOwn('grailsDomainClassMappingContext')) {
                 grailsDomainClassMappingContext(grailsDatastore: 'getMappingContext')
+            }
 
-                "${BEAN_NAME}"(constraintsEvaluator, constraintRegistry, grailsDomainClassMappingContext,
+            if (registersOwn(BEAN_NAME)) {
+                "${BEAN_NAME}"(constraintsEvaluator, ref('constraintRegistry'), ref('grailsDomainClassMappingContext'),
                         ConstraintEvalUtils.getDefaultConstraints(application.config), true, ConstraintEvalUtils.getDefaultNullable(application.config))
+            }
 
-            transactionManager(DatastoreTransactionManager) {
-                datastore = ref('grailsDatastore')
+            if (registersOwn('transactionManager')) {
+                transactionManager(DatastoreTransactionManager) {
+                    datastore = ref('grailsDatastore')
+                }
             }
         }
 

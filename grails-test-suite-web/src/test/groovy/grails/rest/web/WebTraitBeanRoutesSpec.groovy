@@ -31,6 +31,7 @@ import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
 import org.springframework.core.env.Environment
 import org.springframework.core.type.AnnotationMetadata
 import org.springframework.stereotype.Component
+import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.web.servlet.i18n.SessionLocaleResolver
 import spock.lang.Specification
 import spock.util.EmbeddedSpecRunner
@@ -38,20 +39,26 @@ import spock.util.environment.RestoreSystemProperties
 
 import grails.artefact.Artefact
 import grails.config.Settings
+import grails.persistence.Entity
 import grails.rest.web.routes.scanned.ScannedRouteUrlMappingsHolder
+import grails.testing.gorm.DataTest
 import grails.testing.web.controllers.ControllerUnitTest
 import grails.web.mapping.LinkGenerator
 import grails.web.mapping.UrlMappingsHolder
+import org.grails.datastore.mapping.model.MappingContext
+import org.grails.datastore.mapping.simple.SimpleMapDatastore
+import org.grails.datastore.mapping.transactions.DatastoreTransactionManager
 import org.grails.web.mapping.CachingLinkGenerator
 import org.grails.web.mapping.DefaultLinkGenerator
 import org.grails.web.mapping.DefaultUrlMappingsHolder
 import org.grails.web.mapping.mvc.GrailsControllerUrlMappings
 
 /**
- * The web test traits register each of their beans only under a name nothing has registered, as the stand-ins of a
- * unit test's context are: a bean the test registers under the name is the one it gets, however the test registers it,
- * and the context starts whether or not it allows a bean definition to be overridden. The URL mappings holder and link
- * generator of an included plugin are replaced with the traits' own. Each row runs a spec through the traits, with bean definition overriding allowed and disabled; run on
+ * The web and data test traits register each of their beans only under a name nothing has registered, as the stand-ins
+ * of a unit test's context are: a bean the test registers under the name is the one it gets, however the test registers
+ * it, and the context starts whether or not it allows a bean definition to be overridden. The URL mappings holder and
+ * link generator of an included plugin, and the in-memory datastore's beans of the framework, are replaced with the
+ * traits' own. Each row runs a spec through the traits, with bean definition overriding allowed and disabled; run on
  * its own, each of those specs runs with overriding allowed.
  */
 @RestoreSystemProperties
@@ -96,6 +103,30 @@ class WebTraitBeanRoutesSpec extends Specification {
     void "a test that registers none of these beans gets the traits' own, with bean definition overriding #mode"() {
         expect:
         runs(NothingDeclaredRouteSpec, overriding)
+
+        where:
+        overriding << [true, false]
+        mode = overriding ? 'allowed' : 'disabled'
+    }
+
+    void "the transactionManager that the test's #route registers is kept by DataTest, with bean definition overriding #mode"() {
+        expect:
+        runs(spec, overriding)
+
+        where:
+        [route, spec, overriding] << [[
+                ['@Bean method', DataBeanMethodRouteSpec],
+                ['component class nested in a configuration class', DataNestedComponentRouteSpec],
+                ['@Import of an ImportBeanDefinitionRegistrar', DataImportedRegistrarRouteSpec],
+                ['doWithSpring', DataDoWithSpringRouteSpec],
+                ['beanRegistrar()', DataBeanRegistrarRouteSpec]
+        ], [true, false]].combinations().collect { List row -> row[0] + [row[1]] }
+        mode = overriding ? 'allowed' : 'disabled'
+    }
+
+    void "DataTest replaces the domain class plugin's mapping context with the in-memory datastore's, with bean definition overriding #mode"() {
+        expect:
+        runs(DataNothingDeclaredRouteSpec, overriding)
 
         where:
         overriding << [true, false]
@@ -265,8 +296,97 @@ class NothingDeclaredRouteSpec extends Specification implements ControllerUnitTe
     }
 }
 
+/** The assertions of a route of DataTest, which hold with bean definition overriding allowed and disabled. */
+abstract class DataTraitRouteSpec extends Specification implements DataTest {
+
+    Class<?>[] getDomainClassesToMock() {
+        [TraitRouteBook] as Class<?>[]
+    }
+
+    void 'the transaction manager the test registers is the one it gets, and the domain class is mocked'() {
+        expect:
+        ((DefaultListableBeanFactory) applicationContext.beanFactory).allowBeanDefinitionOverriding ==
+                Boolean.parseBoolean(System.getProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, 'true'))
+        applicationContext.getBean('transactionManager') instanceof RouteTransactionManager
+        datastore.mappingContext.getPersistentEntity(TraitRouteBook.name) != null
+    }
+}
+
+class DataBeanMethodRouteSpec extends DataTraitRouteSpec {
+
+    @Configuration
+    static class RouteConfiguration {
+
+        @Bean
+        PlatformTransactionManager transactionManager() {
+            new RouteTransactionManager()
+        }
+    }
+}
+
+class DataNestedComponentRouteSpec extends DataTraitRouteSpec {
+
+    @Configuration
+    static class RouteConfiguration {
+
+        @Component('transactionManager')
+        static class NestedTransactionManager extends RouteTransactionManager {
+        }
+    }
+}
+
+class DataImportedRegistrarRouteSpec extends DataTraitRouteSpec {
+
+    @Configuration
+    @Import(RouteTransactionManagerRegistrar)
+    static class RouteConfiguration {
+    }
+}
+
+class DataDoWithSpringRouteSpec extends DataTraitRouteSpec {
+
+    Closure doWithSpring() {
+        { ->
+            // DataTest has a transactionManager property, which the closure would call
+            delegate.transactionManager(RouteTransactionManager)
+        }
+    }
+}
+
+class DataBeanRegistrarRouteSpec extends DataTraitRouteSpec {
+
+    BeanRegistrar beanRegistrar() {
+        return { BeanRegistry registry, Environment environment ->
+            registry.registerBean('transactionManager', RouteTransactionManager)
+        } as BeanRegistrar
+    }
+}
+
+class DataNothingDeclaredRouteSpec extends Specification implements DataTest {
+
+    Class<?>[] getDomainClassesToMock() {
+        [TraitRouteBook] as Class<?>[]
+    }
+
+    void "DataTest's in-memory datastore, its mapping context and its transaction manager are the ones the test gets"() {
+        expect:
+        ((DefaultListableBeanFactory) applicationContext.beanFactory).allowBeanDefinitionOverriding ==
+                Boolean.parseBoolean(System.getProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, 'true'))
+        applicationContext.getBean('grailsDatastore') instanceof SimpleMapDatastore
+        applicationContext.getBean('grailsDomainClassMappingContext', MappingContext).is(datastore.mappingContext)
+        grailsApplication.mappingContext.is(datastore.mappingContext)
+        applicationContext.getBean('transactionManager').getClass() == DatastoreTransactionManager
+        TraitRouteBook.count() == 0
+    }
+}
+
 @Artefact('Controller')
 class TraitRouteController {
+}
+
+@Entity
+class TraitRouteBook {
+    String title
 }
 
 class RouteUrlMappingsHolder extends DefaultUrlMappingsHolder {
@@ -281,6 +401,9 @@ class RouteLinkGenerator extends DefaultLinkGenerator {
     RouteLinkGenerator() {
         super('https://route.example')
     }
+}
+
+class RouteTransactionManager extends DatastoreTransactionManager {
 }
 
 @Configuration
@@ -312,5 +435,13 @@ class RouteBeanRegistrar implements BeanRegistrar {
     void register(BeanRegistry registry, Environment env) {
         registry.registerBean('grailsUrlMappingsHolder', RouteUrlMappingsHolder)
         registry.registerBean('grailsLinkGenerator', RouteLinkGenerator)
+    }
+}
+
+class RouteTransactionManagerRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('transactionManager', new RootBeanDefinition(RouteTransactionManager))
     }
 }
