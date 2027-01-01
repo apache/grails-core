@@ -57,6 +57,7 @@ import org.springframework.transaction.PlatformTransactionManager
 
 import grails.gorm.services.Service
 import grails.gorm.transactions.NotTransactional
+import grails.gorm.transactions.ReadOnly
 import grails.gorm.transactions.Transactional
 import org.apache.grails.common.compiler.GroovyTransformOrder
 import org.grails.datastore.gorm.GormEnhancer
@@ -281,7 +282,7 @@ class ServiceTransformation extends AbstractTraitApplyingGormASTTransformation i
             weaveTraitWithGenerics(impl, getTraitClass(), targetDomainClass)
 
             // Auto-inherit datasource from domain class's mapping if the service
-            // does not already have an explicit @Transactional(connection=...)
+            // does not name a connection itself with @Transactional or @ReadOnly
             if (targetDomainClass != ClassHelper.OBJECT_TYPE) {
                 def domainConnection = resolveDomainDatasource(targetDomainClass)
                 if (domainConnection != null
@@ -548,16 +549,14 @@ class ServiceTransformation extends AbstractTraitApplyingGormASTTransformation i
         return names.first()
     }
 
+    /**
+     * Whether a service names its connection, as the {@code connection} or the {@code value} of
+     * {@code @Transactional} or {@code @ReadOnly}. When a service has both annotations,
+     * {@code @Transactional} decides, as in {@link TransactionalTransform#findTransactionalAnnotation}.
+     */
     private static boolean hasExplicitConnectionAnnotation(ClassNode classNode) {
-        def ann = findAnnotation(classNode, Transactional)
-        if (ann != null) {
-            def connection = ann.getMember('connection')
-            if (connection instanceof ConstantExpression) {
-                def value = ((ConstantExpression) connection).value?.toString()
-                return value != null && !value.isEmpty()
-            }
-        }
-        return false
+        final ann = findAnnotation(classNode, Transactional) ?: findAnnotation(classNode, ReadOnly)
+        ann != null && (ann.getMember('connection')?.text || ann.getMember('value')?.text)
     }
 
     private static void applyDomainConnectionToService(ClassNode classNode, ClassNode implClass, String connectionName) {
