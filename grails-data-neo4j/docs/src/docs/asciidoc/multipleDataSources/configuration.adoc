@@ -33,3 +33,5 @@ grails:
 ----
 
 You can configure individual settings for each Bolt driver. A driver option that a connection does not set is inherited from the default connection when the default connection sets it, and otherwise takes the driver's own default.
+
+In a Spring Boot application that uses GORM for Neo4j without Grails, the connections are those that the names of its properties declare under `grails.neo4j.connections`, in its `application.yml`, its command-line arguments, the JVM's system properties or any other of its property sources that list their properties. An environment variable, such as `GRAILS_NEO4J_CONNECTIONS_MOREBOOKS_URL`, does not declare a connection.
