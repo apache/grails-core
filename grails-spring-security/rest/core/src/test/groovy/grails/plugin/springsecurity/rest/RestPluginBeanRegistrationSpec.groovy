@@ -94,9 +94,9 @@ class RestPluginBeanRegistrationSpec extends Specification {
         when: 'an application that does not allow a bean definition to be replaced starts with both plugins'
         start(['rest.token.storage.jwt.secret': SECRET], [], false, RestSecurityApplication)
 
-        then: 'the REST plugin defines the password encoder and the event publisher, and the core plugin its other beans'
+        then: 'the REST plugin defines the event publisher, and the core plugin the password encoder and its other beans'
         context.getBean('passwordEncoder') instanceof DelegatingPasswordEncoder
-        definedBy('passwordEncoder') == 'springSecurityRest'
+        definedBy('passwordEncoder') == 'springSecurityCore'
         context.getBean('authenticationEventPublisher') instanceof NullRestAuthenticationEventPublisher
         definedBy('authenticationEventPublisher') == 'springSecurityRest'
         definedBy('userDetailsService') == 'springSecurityCore'
@@ -234,7 +234,7 @@ class RestPluginBeanRegistrationSpec extends Specification {
 
         then:
         definition('passwordEncoder').beanClass == PasswordEncoderSubclass
-        definedBy('passwordEncoder') == 'springSecurityRest'
+        definedBy('passwordEncoder') == 'springSecurityCore'
     }
 
     void 'signed tokens need a JWT secret'() {

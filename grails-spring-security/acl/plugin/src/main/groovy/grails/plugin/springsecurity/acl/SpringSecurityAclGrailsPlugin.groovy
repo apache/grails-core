@@ -48,18 +48,10 @@ import org.springframework.security.acls.domain.DefaultPermissionGrantingStrateg
 import org.springframework.security.acls.domain.SidRetrievalStrategyImpl
 import org.springframework.security.core.GrantedAuthority
 import org.springframework.security.core.authority.AuthorityUtils
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
-import org.springframework.security.crypto.password.DelegatingPasswordEncoder
-import org.springframework.security.crypto.password.LdapShaPasswordEncoder
-import org.springframework.security.crypto.password.Md4PasswordEncoder
-import org.springframework.security.crypto.password.MessageDigestPasswordEncoder
-import org.springframework.security.crypto.password.NoOpPasswordEncoder
 import org.springframework.security.crypto.password.PasswordEncoder
-import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder
-import org.springframework.security.crypto.password.StandardPasswordEncoder
-import org.springframework.security.crypto.scrypt.SCryptPasswordEncoder
 
 import grails.plugin.springsecurity.BeanTypeResolver
+import grails.plugin.springsecurity.SpringSecurityCoreGrailsPlugin
 import grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor
 import grails.plugin.springsecurity.SpringSecurityUtils
 import grails.plugin.springsecurity.acl.access.GroovyAwareAclVoter
@@ -224,10 +216,6 @@ class SpringSecurityAclGrailsPlugin extends Plugin {
                 .property('aclCache', ref('aclCache'))
                 .property('permissionFactory', ref('aclPermissionFactory'))
                 .property('permissionGrantingStrategy', ref('aclPermissionGrantingStrategy'))
-        String algorithm = conf.password.algorithm
-        beans.bean('passwordEncoder', classFor('passwordEncoder', DelegatingPasswordEncoder))
-                .constructorArg(algorithm)
-                .constructorArg(idToPasswordEncoder(conf))
     }
 
     private void configureExpressionBeans(SpringSecurityBeanDefinitionsPostProcessor beans, conf) {
@@ -481,31 +469,15 @@ class SpringSecurityAclGrailsPlugin extends Plugin {
 //      println message
     }
 
+    /**
+     * The encoders the {@code passwordEncoder} of the Spring Security core plugin chooses between by id.
+     *
+     * @deprecated the Spring Security core plugin defines {@code passwordEncoder}; use
+     * {@link SpringSecurityCoreGrailsPlugin#idToPasswordEncoder(ConfigObject)}
+     */
+    @Deprecated
     Map<String, PasswordEncoder> idToPasswordEncoder(ConfigObject conf) {
-
-        MessageDigestPasswordEncoder messsageDigestPasswordEncoderMD5 = new MessageDigestPasswordEncoder(ENCODING_ID_MD5)
-        messsageDigestPasswordEncoderMD5.encodeHashAsBase64 = conf.password.encodeHashAsBase64 // false
-        messsageDigestPasswordEncoderMD5.iterations = conf.password.hash.iterations // 10000
-
-        MessageDigestPasswordEncoder messsageDigestPasswordEncoderSHA1 = new MessageDigestPasswordEncoder(ENCODING_ID_SHA1)
-        messsageDigestPasswordEncoderSHA1.encodeHashAsBase64 = conf.password.encodeHashAsBase64 // false
-        messsageDigestPasswordEncoderSHA1.iterations = conf.password.hash.iterations // 10000
-
-        MessageDigestPasswordEncoder messsageDigestPasswordEncoderSHA256 = new MessageDigestPasswordEncoder(ENCODING_IDSHA256)
-        messsageDigestPasswordEncoderSHA256.encodeHashAsBase64 = conf.password.encodeHashAsBase64 // false
-        messsageDigestPasswordEncoderSHA256.iterations = conf.password.hash.iterations // 10000
-
-        int strength = conf.password.bcrypt.logrounds
-        [(ENCODING_ID_BCRYPT): new BCryptPasswordEncoder(strength),
-         (ENCODING_ID_LDAP): new LdapShaPasswordEncoder(),
-         (ENCODING_ID_MD4): new Md4PasswordEncoder(),
-         (ENCODING_ID_MD5): messsageDigestPasswordEncoderMD5,
-         (ENCODING_ID_NOOP): NoOpPasswordEncoder.getInstance(),
-         (ENCODING_ID_PBKDF2): Pbkdf2PasswordEncoder.defaultsForSpringSecurity_v5_8(),
-         (ENCODING_ID_SCRYPT): SCryptPasswordEncoder.defaultsForSpringSecurity_v5_8(),
-         (ENCODING_ID_SHA1): messsageDigestPasswordEncoderSHA1,
-         (ENCODING_IDSHA256): messsageDigestPasswordEncoderSHA256,
-         'sha256': new StandardPasswordEncoder()]
+        SpringSecurityCoreGrailsPlugin.idToPasswordEncoder(conf)
     }
 
     private Class classFor(String beanName, Class defaultType) {

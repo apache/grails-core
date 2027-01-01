@@ -31,24 +31,14 @@ import com.nimbusds.jose.JWSAlgorithm
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.core.env.Environment
-import org.springframework.security.crypto.argon2.Argon2PasswordEncoder
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
-import org.springframework.security.crypto.password.DelegatingPasswordEncoder
-import org.springframework.security.crypto.password.LdapShaPasswordEncoder
-import org.springframework.security.crypto.password.Md4PasswordEncoder
-import org.springframework.security.crypto.password.MessageDigestPasswordEncoder
-import org.springframework.security.crypto.password.NoOpPasswordEncoder
 import org.springframework.security.crypto.password.PasswordEncoder
-import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder
-import org.springframework.security.crypto.password.StandardPasswordEncoder
-import org.springframework.security.crypto.scrypt.SCryptPasswordEncoder
 import org.springframework.security.web.access.AccessDeniedHandlerImpl
 import org.springframework.security.web.access.ExceptionTranslationFilter
 import org.springframework.security.web.authentication.Http403ForbiddenEntryPoint
 import org.springframework.security.web.savedrequest.NullRequestCache
 
 import grails.core.GrailsApplication
-import grails.plugin.springsecurity.BeanTypeResolver
+import grails.plugin.springsecurity.SpringSecurityCoreGrailsPlugin
 import grails.plugin.springsecurity.SecurityFilterPosition
 import grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor
 import grails.plugin.springsecurity.SpringSecurityUtils
@@ -265,14 +255,6 @@ class SpringSecurityRestGrailsPlugin extends Plugin {
             beans.bean('authenticationEventPublisher', NullRestAuthenticationEventPublisher)
         }
 
-        String algorithm = conf.password.algorithm
-        Class beanTypeResolverClass = conf.beanTypeResolverClass ?: BeanTypeResolver
-        def beanTypeResolver = beanTypeResolverClass.newInstance(conf, grailsApplication)
-
-        beans.bean('passwordEncoder', beanTypeResolver.resolveType('passwordEncoder', DelegatingPasswordEncoder))
-                .constructorArg(algorithm)
-                .constructorArg(idToPasswordEncoder(conf))
-
         if (printStatusMessages) {
             println '... finished configuring Spring Security REST\n'
         }
@@ -380,43 +362,15 @@ class SpringSecurityRestGrailsPlugin extends Plugin {
         }
     }
 
+    /**
+     * The encoders the {@code passwordEncoder} of the Spring Security core plugin chooses between by id.
+     *
+     * @deprecated the Spring Security core plugin defines {@code passwordEncoder}; use
+     * {@link SpringSecurityCoreGrailsPlugin#idToPasswordEncoder(ConfigObject)}
+     */
+    @Deprecated
     Map<String, PasswordEncoder> idToPasswordEncoder(ConfigObject conf) {
-
-        final String ENCODING_ID_BCRYPT = 'bcrypt'
-        final String ENCODING_ID_LDAP = 'ldap'
-        final String ENCODING_ID_MD4 = 'MD4'
-        final String ENCODING_ID_MD5 = 'MD5'
-        final String ENCODING_ID_NOOP = 'noop'
-        final String ENCODING_ID_PBKDF2 = 'pbkdf2'
-        final String ENCODING_ID_SCRYPT = 'scrypt'
-        final String ENCODING_ID_ARGON2 = 'argon2'
-        final String ENCODING_ID_SHA1 = 'SHA-1'
-        final String ENCODING_IDSHA256 = 'SHA-256'
-
-        MessageDigestPasswordEncoder messageDigestPasswordEncoderMD5 = new MessageDigestPasswordEncoder(ENCODING_ID_MD5)
-        messageDigestPasswordEncoderMD5.encodeHashAsBase64 = conf.password.encodeHashAsBase64 // false
-        messageDigestPasswordEncoderMD5.iterations = conf.password.hash.iterations // 10000
-
-        MessageDigestPasswordEncoder messsageDigestPasswordEncoderSHA1 = new MessageDigestPasswordEncoder(ENCODING_ID_SHA1)
-        messsageDigestPasswordEncoderSHA1.encodeHashAsBase64 = conf.password.encodeHashAsBase64 // false
-        messsageDigestPasswordEncoderSHA1.iterations = conf.password.hash.iterations // 10000
-
-        MessageDigestPasswordEncoder messsageDigestPasswordEncoderSHA256 = new MessageDigestPasswordEncoder(ENCODING_IDSHA256)
-        messsageDigestPasswordEncoderSHA256.encodeHashAsBase64 = conf.password.encodeHashAsBase64 // false
-        messsageDigestPasswordEncoderSHA256.iterations = conf.password.hash.iterations // 10000
-
-        int strength = conf.password.bcrypt.logrounds
-        [(ENCODING_ID_BCRYPT): new BCryptPasswordEncoder(strength),
-         (ENCODING_ID_LDAP): new LdapShaPasswordEncoder(),
-         (ENCODING_ID_MD4): new Md4PasswordEncoder(),
-         (ENCODING_ID_MD5): messageDigestPasswordEncoderMD5,
-         (ENCODING_ID_NOOP): NoOpPasswordEncoder.getInstance(),
-         (ENCODING_ID_PBKDF2): Pbkdf2PasswordEncoder.defaultsForSpringSecurity_v5_8(),
-         (ENCODING_ID_SCRYPT): SCryptPasswordEncoder.defaultsForSpringSecurity_v5_8(),
-         (ENCODING_ID_ARGON2): Argon2PasswordEncoder.defaultsForSpringSecurity_v5_8(),
-         (ENCODING_ID_SHA1): messsageDigestPasswordEncoderSHA1,
-         (ENCODING_IDSHA256): messsageDigestPasswordEncoderSHA256,
-         'sha256': new StandardPasswordEncoder()]
+        SpringSecurityCoreGrailsPlugin.idToPasswordEncoder(conf)
     }
 
     private boolean springSecurityPluginsAreActive() {

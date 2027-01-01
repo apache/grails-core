@@ -23,7 +23,6 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource
 import org.springframework.security.access.intercept.RunAsManagerImpl
 import org.springframework.security.acls.AclPermissionEvaluator
-import org.springframework.security.crypto.password.DelegatingPasswordEncoder
 import spock.lang.Specification
 
 import grails.boot.config.GrailsEarlyPluginRegistrationPostProcessor
@@ -57,11 +56,11 @@ class AclPluginBeanRegistrationSpec extends Specification {
         when: 'an application that does not allow a bean definition to be replaced starts with both plugins'
         start(useRunAs: true, 'runAs.key': 'run-as-key')
 
-        then: 'the ACL plugin defines the permission evaluator, the password encoder and the run-as manager, and nothing failed'
+        then: 'the ACL plugin defines the permission evaluator and the run-as manager, the core plugin the password encoder, and nothing failed'
         definition('permissionEvaluator').beanClass == AclPermissionEvaluator
         definedBy('permissionEvaluator') == 'springSecurityAcl'
-        definition('passwordEncoder').beanClass == DelegatingPasswordEncoder
-        definedBy('passwordEncoder') == 'springSecurityAcl'
+        definedBy('passwordEncoder') == 'springSecurityCore'
+        context.getBean('passwordEncoder').matches('secret', context.getBean('passwordEncoder').encode('secret'))
         definition('runAsManager').beanClass == RunAsManagerImpl
         definedBy('runAsManager') == 'springSecurityAcl'
 
