@@ -172,11 +172,12 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
         pinnedRenderings = new IdentityHashMap<>();
     }
 
-    private void finalizeRender(Writer out) {
+    private void finalizeRender(Writer out, boolean flushWriter) {
         try {
             jsonWriter.flush();
-            // Do not flush out before closing: close() flushes buffered output and lets servlet
-            // containers compute Content-Length and commit the response in a single socket write.
+            if (flushWriter) {
+                out.flush();
+            }
             out.close();
         }
         catch (Exception e) {
@@ -193,6 +194,10 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
      *
      */
     public void render(Writer out) throws ConverterException {
+        render(out, true);
+    }
+
+    private void render(Writer out, boolean flushWriter) throws ConverterException {
         prepareRender(out);
         try {
             Object root = target == null || ConvertersConfigurationHolder.isLegacyJson() ? null :
@@ -222,7 +227,7 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
             throw new ConverterException("The value is nested deeper than the thread's stack lets the converter write it, " +
                     "or is an object graph without end", e);
         }
-        finalizeRender(out);
+        finalizeRender(out, flushWriter);
     }
 
     /**
@@ -238,7 +243,9 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
     private void renderInternal(HttpServletResponse response) throws ConverterException {
         response.setContentType(GrailsWebUtil.getContentType(contentType, encoding));
         try {
-            render(response.getWriter());
+            // Do not flush the servlet response writer before closing: close() flushes buffered
+            // output and lets servlet containers compute Content-Length and commit in a single write.
+            render(response.getWriter(), false);
         }
         catch (IOException e) {
             throw new ConverterException(e);

@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.LongAdder
 import jakarta.servlet.http.HttpServlet
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
+import jakarta.servlet.http.HttpServletResponseWrapper
 
 import org.apache.catalina.Context
 import org.apache.catalina.connector.Connector
@@ -46,7 +47,6 @@ import org.grails.web.converters.configuration.ConvertersConfigurationHolder
 import org.grails.web.converters.configuration.ConvertersConfigurationInitializer
 import org.grails.web.converters.exceptions.ConverterException
 
-import spock.lang.AutoCleanup
 import spock.lang.Shared
 import spock.lang.Specification
 import spock.lang.TempDir
@@ -59,7 +59,6 @@ import spock.lang.Unroll
 class JsonResponseRenderingSpec extends Specification {
 
     @Shared
-    @AutoCleanup('stop')
     Tomcat tomcat
 
     @Shared
@@ -115,6 +114,22 @@ class JsonResponseRenderingSpec extends Specification {
 
         tomcat.start()
         port = tomcat.connector.localPort
+    }
+
+    void cleanupSpec() {
+        try {
+            if (tomcat != null) {
+                try {
+                    tomcat.stop()
+                }
+                finally {
+                    tomcat.destroy()
+                }
+            }
+        }
+        finally {
+            client?.close()
+        }
     }
 
     void setup() {
@@ -225,8 +240,10 @@ class JsonResponseRenderingSpec extends Specification {
         new String(response.body(), StandardCharsets.UTF_8) == 'handled-error'
     }
 
-    void 'render(Writer) closes without calling flush() on the target writer beforehand'() {
+    @Unroll
+    void 'render(Writer) flushes and then closes the target writer (legacy=#legacy)'() {
         given:
+        initializeConverters(legacy)
         List<String> lifecycleCalls = []
         StringWriter backing = new StringWriter()
         Writer recording = new FilterWriter(backing) {
@@ -248,7 +265,101 @@ class JsonResponseRenderingSpec extends Specification {
 
         then:
         backing.toString() == '{"title":"Grails"}'
+        lifecycleCalls == ['flush', 'close']
+
+        where:
+        legacy << [true, false]
+    }
+
+    @Unroll
+    void 'render(HttpServletResponse) closes the response writer without flushing beforehand (legacy=#legacy)'() {
+        given:
+        initializeConverters(legacy)
+        List<String> lifecycleCalls = []
+        StringWriter backing = new StringWriter()
+        Writer recording = new FilterWriter(backing) {
+            @Override
+            void flush() throws IOException {
+                lifecycleCalls << 'flush'
+                super.flush()
+            }
+
+            @Override
+            void close() throws IOException {
+                lifecycleCalls << 'close'
+                super.close()
+            }
+        }
+        PrintWriter responseWriter = new PrintWriter(recording, false)
+        MockHttpServletResponse mockResponse = new MockHttpServletResponse()
+        HttpServletResponse response = new HttpServletResponseWrapper(mockResponse) {
+            @Override
+            PrintWriter getWriter() {
+                return responseWriter
+            }
+        }
+
+        when:
+        new JSON([title: 'Grails']).render(response)
+
+        then:
+        mockResponse.contentType == 'application/json;charset=UTF-8'
+        backing.toString() == '{"title":"Grails"}'
         lifecycleCalls == ['close']
+
+        where:
+        legacy << [true, false]
+    }
+
+    @Unroll
+    void 'render(Writer) flushes buffered output for a non-closing writer wrapper (legacy=#legacy)'() {
+        given:
+        initializeConverters(legacy)
+        StringWriter backing = new StringWriter()
+        BufferedWriter buffered = new BufferedWriter(backing)
+        Writer nonClosingWriter = new FilterWriter(buffered) {
+            @Override
+            void close() {
+                // Intentionally no-op, like CloseShieldWriter
+            }
+        }
+
+        when:
+        new JSON([title: 'Grails', count: 2]).render(nonClosingWriter)
+
+        then:
+        backing.toString() == '{"title":"Grails","count":2}'
+
+        where:
+        legacy << [true, false]
+    }
+
+    @Unroll
+    void 'render(Writer) flushes buffered output before close() throws #exceptionType.simpleName (legacy=#legacy)'() {
+        given:
+        initializeConverters(legacy)
+        StringWriter backing = new StringWriter()
+        BufferedWriter buffered = new BufferedWriter(backing)
+        Writer throwingCloseWriter = new FilterWriter(buffered) {
+            @Override
+            void close() throws IOException {
+                throw exceptionFactory.call()
+            }
+        }
+
+        when:
+        new JSON([ok: true]).render(throwingCloseWriter)
+
+        then:
+        noExceptionThrown()
+        backing.toString() == '{"ok":true}'
+
+        where:
+        exceptionType                 | exceptionFactory                                                | legacy
+        UnsupportedOperationException | { -> new UnsupportedOperationException('close not supported') } | true
+        UnsupportedOperationException | { -> new UnsupportedOperationException('close not supported') } | false
+        IOException                   | { -> new IOException('simulated close failure') }               | true
+        IOException                   | { -> new IOException('simulated close failure') }               | false
     }
 
     void 'render(Writer) flushes buffered output through close() for standard and Grails writers'() {
@@ -289,25 +400,6 @@ class JsonResponseRenderingSpec extends Specification {
         response.contentType == 'application/json;charset=UTF-8'
         response.isCommitted()
         response.contentAsString == '{"title":"Grails","version":10}'
-    }
-
-    void 'render(Writer) swallows exceptions thrown while closing the writer'() {
-        given:
-        StringWriter backing = new StringWriter()
-        Writer failingOnClose = new FilterWriter(backing) {
-            @Override
-            void close() throws IOException {
-                super.flush()
-                throw new IOException('simulated close failure')
-            }
-        }
-
-        when:
-        new JSON([ok: true]).render(failingOnClose)
-
-        then:
-        noExceptionThrown()
-        backing.toString() == '{"ok":true}'
     }
 
     void 'render(Writer) does not close the writer when marshalling throws ConverterException'() {
