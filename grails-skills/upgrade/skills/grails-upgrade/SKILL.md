@@ -104,6 +104,15 @@ The Grails 9 upgrade guide announces these defaults for Grails 10. The Grails 10
 
 The `grails-upgrade` skill of the last Grails 9 release describes what each setting changes and how to check an application with it.
 
+## Hibernate 7 Query Event Listeners
+
+- Review `PreQueryEvent` and `PostQueryEvent` listeners for HQL operations such as `executeQuery`, `count`, `exists`, `list`, `executeUpdate` and `deleteAll`. Both events now carry the same `org.grails.datastore.mapping.query.Query` instance that runs. In Grails 9, each event carried a separate query.
+- Check `PostQueryEvent` listeners that expect the rows of a paged `list`. `def page = Book.list(sort: 'title', max: 2)` returns a `PagedResultList` and publishes only a `PreQueryEvent` for the rows, as in Grails 9. The first read of `page.totalCount` publishes a `PreQueryEvent` and a `PostQueryEvent` for the count, whose results are `[4]` with four books. All three events carry the same query instance, so do not use `event.query` to tell the count from the rows. A `list` without `max` publishes both events for its rows.
+- A `list` whose `fetch` argument names a join type or a nested association runs as a criteria query. It publishes both `PreQueryEvent` and `PostQueryEvent` for its rows, except with `max: 0`, which returns an empty `PagedResultList` without running a row query or publishing row events (the first read of `totalCount` still publishes both events for the count).
+- Use the public `org.grails.datastore.mapping.query.Query` API in listeners instead of assuming or casting `event.query` to a criteria-specific subtype. For HQL operations (`list`, `count`, `exists`, `executeQuery`, `executeUpdate`, `deleteAll`), `event.query` implements `Query` directly.
+- Check pagination in existing `PreQueryEvent` listeners. With two matching books, `event.query.max(1)` now makes `Book.executeQuery('from Book b order by b.title')` return only the first book. Explicit `max` and `offset` arguments to `executeQuery` take precedence over the corresponding listener settings. The pagination of a listener does not apply to `count()`, `exists(id)` or the `totalCount` of a page that `list` returns from an HQL query.
+- Remove pagination calls from listeners that only observe queries. For intentional limits, test the returned rows with and without explicit pagination.
+
 ## Grails Formats Resolved with Spring MVC Content Negotiation
 
 `grails.mime.negotiation.spring` is `true` by default from Grails 10. `request.format`, `response.format`, `withFormat` and the format `respond` writes in are resolved with Spring MVC's content negotiation manager, so the `spring.mvc.contentnegotiation.*` settings apply to them, and the `format` parameter, URL extensions and the `grails.mime` settings of the `Accept` header decide what Spring MVC writes for an action too, such as a `ResponseEntity`. A Spring MVC endpoint, and Spring Security's filters before a URL mapping has matched a request, negotiate as before.

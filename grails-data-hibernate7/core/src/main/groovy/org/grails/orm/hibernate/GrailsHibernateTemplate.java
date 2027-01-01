@@ -20,6 +20,7 @@ package org.grails.orm.hibernate;
 
 import java.io.Serializable;
 import java.lang.reflect.Proxy;
+import java.lang.reflect.UndeclaredThrowableException;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -30,7 +31,8 @@ import java.util.Objects;
 import javax.sql.DataSource;
 
 import groovy.lang.Closure;
-import org.codehaus.groovy.runtime.DefaultGroovyMethods;
+import groovy.lang.GroovyRuntimeException;
+import org.codehaus.groovy.runtime.ScriptBytecodeAdapter;
 
 import jakarta.persistence.PersistenceException;
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -209,10 +211,24 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
 
     @Override
     public <T> T execute(Closure<T> callable) {
-        @SuppressWarnings("unchecked")
-        HibernateCallback<T> hibernateCallback =
-                (HibernateCallback<T>) DefaultGroovyMethods.asType(callable, HibernateCallback.class);
-        return execute(hibernateCallback);
+        // Preserve Groovy's closure coercion and JDK proxy exception handling without creating a proxy per call.
+        return execute((HibernateCallback<T>) session -> {
+            try {
+                return callable.call(session);
+            } catch (Throwable ex) {
+                Throwable cause = ex instanceof GroovyRuntimeException groovy ? ScriptBytecodeAdapter.unwrap(groovy) : ex;
+                if (cause instanceof RuntimeException runtime) {
+                    throw runtime;
+                }
+                if (cause instanceof Error error) {
+                    throw error;
+                }
+                if (cause instanceof SQLException sql) {
+                    throw sql;
+                }
+                throw new UndeclaredThrowableException(cause);
+            }
+        });
     }
 
     @SuppressWarnings("PMD.DataflowAnomalyAnalysis")

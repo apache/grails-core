@@ -325,6 +325,27 @@ class HibernateGormInstanceApiSpec extends HibernateGormDatastoreSpec {
     }
 
     @Rollback
+    def "a flushing save of an attached instance leaves it with its new version and nothing dirty"() {
+        given:
+        def person = new PersonInstanceApi(name: 'Bob', age: 40).save(flush: true)
+
+        when:
+        person.name = 'Robert'
+        def saved = person.save(flush: true)
+
+        then:
+        saved.is(person)
+        person.version == 1
+        !person.hasChanged()
+
+        when: 'it is saved again without a change'
+        person.save(flush: true)
+
+        then:
+        person.version == 1
+    }
+
+    @Rollback
     def "save with validate:false skips validation"() {
         given:
         def person = new ConstrainedPerson(name: '')  // blank name violates constraint

@@ -33,6 +33,9 @@
  */
 package org.grails.orm.hibernate
 
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
 
@@ -59,6 +62,7 @@ import org.hibernate.jpa.LegacySpecHints
 import org.hibernate.persister.entity.EntityPersister
 import org.hibernate.query.QueryFlushMode
 
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.core.convert.ConversionService
 import org.springframework.transaction.PlatformTransactionManager
 
@@ -107,6 +111,59 @@ import org.grails.orm.hibernate.support.HibernateRuntimeUtils
 @CompileStatic
 class HibernateGormStaticApi<D> extends GormStaticApi<D> {
 
+    private static final int OVERRIDE_LEGACY_PRE = 1 << 0
+    private static final int OVERRIDE_LEGACY_POST = 1 << 1
+    private static final int OVERRIDE_QUERY_PRE = 1 << 2
+    private static final int OVERRIDE_QUERY_POST = 1 << 3
+
+    private static final ClassValue<Integer> QUERY_EVENT_OVERRIDES = new ClassValue<Integer>() {
+        @Override
+        protected Integer computeValue(Class<?> type) {
+            int flags = 0
+            for (Class<?> current = type; current != null && current != HibernateGormStaticApi; current = current.superclass) {
+                for (Method method : current.declaredMethods) {
+                    int modifiers = method.modifiers
+                    if (Modifier.isStatic(modifiers) || Modifier.isPrivate(modifiers) ||
+                            method.returnType != Void.TYPE || method.isBridge() || method.isSynthetic()) {
+                        continue
+                    }
+                    String name = method.name
+                    if ('firePreQueryEvent' == name) {
+                        Class<?>[] parameterTypes = method.parameterTypes
+                        if (parameterTypes.length == 0) {
+                            flags |= OVERRIDE_LEGACY_PRE
+                        }
+                        else if (parameterTypes.length == 1 && parameterTypes[0] == GormQuery) {
+                            flags |= OVERRIDE_QUERY_PRE
+                        }
+                    }
+                    else if ('firePostQueryEvent' == name) {
+                        Class<?>[] parameterTypes = method.parameterTypes
+                        if (parameterTypes.length == 1 && parameterTypes[0] == Object) {
+                            flags |= OVERRIDE_LEGACY_POST
+                        }
+                        else if (parameterTypes.length == 2 && parameterTypes[0] == GormQuery && parameterTypes[1] == Object) {
+                            flags |= OVERRIDE_QUERY_POST
+                        }
+                    }
+                }
+            }
+            return Integer.valueOf(flags)
+        }
+    }
+
+    private static final ThreadLocal<ActiveEventQuery> ACTIVE_EVENT_QUERY = new ThreadLocal<>()
+
+    private static final class ActiveEventQuery {
+        final HibernateGormStaticApi<?> api
+        final GormQuery query
+
+        ActiveEventQuery(HibernateGormStaticApi<?> api, GormQuery query) {
+            this.api = api
+            this.query = query
+        }
+    }
+
     protected GrailsHibernateTemplate hibernateTemplate
     protected ConversionService conversionService
     protected final HibernateSession hibernateSession
@@ -117,6 +174,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     protected String qualifier
     private HibernateGormInstanceApi<D> instanceApi
     private final String readByIdHql
+    private final int queryEventOverrides
 
     HibernateGormStaticApi(Class<D> persistentClass, HibernateDatastore datastore, List<FinderMethod> finders,
                            ClassLoader classLoader, PlatformTransactionManager transactionManager, String qualifier = null) {
@@ -134,6 +192,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         this.readByIdHql = "from ${persistentEntity.name} where ${persistentEntity.identity?.name} = :id"
         this.instanceApi = new HibernateGormInstanceApi<>(persistentClass, datastore, classLoader)
         this.qualifier = qualifier
+        this.queryEventOverrides = getClass() == HibernateGormStaticApi ? 0 : QUERY_EVENT_OVERRIDES.get(getClass()).intValue()
     }
 
     GrailsHibernateTemplate getHibernateTemplate() {
@@ -337,14 +396,23 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
 
         // Keep a query so tenant and application filters apply, even for an id already in the session.
         // Only the id varies. Bind it directly and let Hibernate inherit the transaction's flush mode.
-        firePreQueryEvent()
+        HibernateQuery eventQuery = null
+        if (datastore.applicationEventPublisher != null || queryEventOverrides != 0) {
+            // Both events carry one query, on a GORM session of its own: this API outlives a Hibernate session, so
+            // what a listener stores in the GORM session of the API would be visible to every later read.
+            HibernateSession eventSession = new HibernateSession((HibernateDatastore) datastore, sessionFactory)
+            eventQuery = new HibernateQuery(eventSession, (GrailsHibernatePersistentEntity) persistentEntity)
+            firePreQueryEvent(eventQuery)
+        }
         GrailsHibernateTemplate.HibernateCallback<D> readById = (Session session) ->
                 session.createQuery(readByIdHql, persistentClass)
                         .setParameter('id', id)
                         .setReadOnly(true)
                         .uniqueResult()
         D result = hibernateTemplate.execute(readById)
-        firePostQueryEvent(result)
+        if (eventQuery != null) {
+            firePostQueryEvent(eventQuery, result)
+        }
         return (D) proxyHandler.unwrap(result)
     }
 
@@ -386,7 +454,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     @Override
     Long count() {
         String entity = persistentEntity.name
-        doSingleInternal("select count(*) from $entity" as String, [:], [], [:], false) as Long
+        executeCountHqlQuery("select count(*) from $entity" as String, [:])
     }
 
     @Override
@@ -395,7 +463,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         if (converted == null) return false
         String entity = persistentEntity.name
         String idName = persistentEntity.identity.name
-        (doSingleInternal("select count(*) from $entity where $idName = :id" as String, [id: converted], [], [:], false) as Long) > 0
+        executeCountHqlQuery("select count(*) from $entity where $idName = :id" as String, [id: converted]) > 0
     }
 
     @Override
@@ -846,9 +914,9 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     }
 
     protected List<D> executeListHqlQuery(GormQuery hqlQuery) {
-        firePreQueryEvent()
+        firePreQueryEvent(hqlQuery)
         def ds = (List<D>) hqlQuery.list()
-        firePostQueryEvent(ds)
+        firePostQueryEvent(hqlQuery, ds)
         return ds
     }
 
@@ -864,10 +932,23 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
 
     @SuppressWarnings('GroovyAssignabilityCheck')
     private D executeSingleHqlQuery(GormQuery hqlQuery) {
-        firePreQueryEvent()
+        firePreQueryEvent(hqlQuery)
         def sm = hqlQuery.singleResult()
-        firePostQueryEvent(sm)
+        firePostQueryEvent(hqlQuery, sm)
         return (D) sm
+    }
+
+    /**
+     * Runs a count of this API, which has one row. The {@code max} and {@code offset} that a listener sets limit the
+     * rows of a query, and would discard that row, so they do not apply to a count.
+     */
+    private Long executeCountHqlQuery(String hql, Map<String, Object> namedParams) {
+        GormQuery hqlQuery = prepareHqlQuery(hql, false, false, namedParams, Collections.emptyList(), Collections.emptyMap())
+        firePreQueryEvent(hqlQuery)
+        hqlQuery.max(-1).offset(-1)
+        Object count = hqlQuery.singleResult()
+        firePostQueryEvent(hqlQuery, count)
+        return count as Long
     }
 
     @Override
@@ -885,9 +966,9 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
                                             Collection positionalParams,
                                             Map args) {
         def hqlQuery = prepareHqlQuery(hql, false, true, namedParams, positionalParams, args)
-        firePreQueryEvent()
+        firePreQueryEvent(hqlQuery)
         def execute = ((MutationHqlQuery) hqlQuery).executeUpdate()
-        firePostQueryEvent(execute)
+        firePostQueryEvent(hqlQuery, execute)
         return (Integer) execute
     }
 
@@ -900,16 +981,49 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
                                         , Map<String, Object> querySettings
                                         , Map<String, Object> hints = [:]) {
         if (hints.isEmpty() && querySettings != null) {
-            hints = querySettings.findAll { AvailableHints.getDefinedHints().contains(it.key) }
+            hints = definedHints(querySettings)
         }
-        Map<String, Object> coercedParams = namedParams?.collectEntries { k, v -> [k.toString(), v] } ?: [:]
-        def ctx = HqlQueryContext.prepare(persistentEntity, hql, coercedParams, positionalParams, querySettings, hints, isNative, isUpdate)
+        def ctx = HqlQueryContext.prepare(persistentEntity, hql, withStringKeys(namedParams), positionalParams, querySettings, hints, isNative, isUpdate)
         return HibernateHqlQueryCreator.createHqlQuery(
                 (HibernateDatastore) datastore,
                 sessionFactory,
                 persistentEntity,
                 ctx
         )
+    }
+
+    private static Map<String, Object> definedHints(Map<?, Object> querySettings) {
+        Map<String, Object> hints = Collections.emptyMap()
+        Set<String> definedHints = AvailableHints.definedHints
+        for (Map.Entry<?, Object> setting : querySettings.entrySet()) {
+            if (definedHints.contains(setting.key)) {
+                if (hints.isEmpty()) {
+                    hints = new LinkedHashMap<String, Object>()
+                }
+                hints.put((String) setting.key, setting.value)
+            }
+        }
+        hints
+    }
+
+    /**
+     * The parameters by the text of their names, which can be GStrings. A map that has only String names is returned
+     * as it is, since the query context copies it.
+     */
+    private static Map<String, Object> withStringKeys(Map<?, Object> namedParams) {
+        if (!namedParams) {
+            return Collections.emptyMap()
+        }
+        for (Object name : namedParams.keySet()) {
+            if (!(name instanceof String)) {
+                Map<String, Object> coerced = new LinkedHashMap<>()
+                for (Map.Entry<?, Object> parameter : namedParams.entrySet()) {
+                    coerced.put(parameter.key.toString(), parameter.value)
+                }
+                return coerced
+            }
+        }
+        (Map<String, Object>) namedParams
     }
 
     protected Serializable convertIdentifier(Serializable id) {
@@ -941,7 +1055,6 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         if (requiresCriteriaFetch(params)) {
             return listAsCriteria(params)
         }
-        firePreQueryEvent()
         HqlListQueryBuilder builder = new HqlListQueryBuilder((GrailsHibernatePersistentEntity) persistentEntity, params)
         String hql = builder.buildListHql()
         HqlQueryContext ctx = HqlQueryContext.prepare(persistentEntity, hql, Collections.emptyMap(), Collections.emptyList(), params, new HashMap<String, Object>(), false, false)
@@ -951,11 +1064,12 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
                 persistentEntity,
                 ctx
         )
+        firePreQueryEvent(hqlQuery)
         if (params.containsKey('max')) {
             return new HibernatePagedResultList(getHibernateTemplate(), persistentEntity, hqlQuery)
         }
         List<D> result = (List<D>) hqlQuery.list()
-        firePostQueryEvent(result)
+        firePostQueryEvent(hqlQuery, result)
         result
     }
 
@@ -1144,15 +1258,101 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         return new HibernateCriteriaBuilder(persistentClass, sessionFactory, (HibernateDatastore) datastore)
     }
 
-    protected void firePostQueryEvent(Object result) {
-        def hibernateQuery = new HibernateQuery(new HibernateSession((HibernateDatastore) datastore, sessionFactory), (GrailsHibernatePersistentEntity) persistentEntity)
-        def list = result instanceof List ? (List) result : Collections.singletonList(result)
-        datastore.applicationEventPublisher.publishEvent(new PostQueryEvent(datastore, hibernateQuery, list))
+    protected void firePostQueryEvent(GormQuery query, Object result) {
+        if ((queryEventOverrides & (OVERRIDE_LEGACY_POST | OVERRIDE_QUERY_POST)) == OVERRIDE_LEGACY_POST) {
+            dispatchLegacyPostQueryEvent(query, result)
+            return
+        }
+        publishPostQueryEvent(query, result)
     }
 
+    /**
+     * @deprecated Override {@link #firePostQueryEvent(org.grails.datastore.mapping.query.Query, Object)} instead so
+     * listeners receive the executing query.
+     */
+    @Deprecated(since = '10.0', forRemoval = true)
+    protected void firePostQueryEvent(Object result) {
+        GormQuery query = activeOrFallbackEventQuery()
+        if (query != null) {
+            publishPostQueryEvent(query, result)
+        }
+    }
+
+    protected void firePreQueryEvent(GormQuery query) {
+        if ((queryEventOverrides & (OVERRIDE_LEGACY_PRE | OVERRIDE_QUERY_PRE)) == OVERRIDE_LEGACY_PRE) {
+            dispatchLegacyPreQueryEvent(query)
+            return
+        }
+        publishPreQueryEvent(query)
+    }
+
+    /**
+     * @deprecated Override {@link #firePreQueryEvent(org.grails.datastore.mapping.query.Query)} instead so
+     * listeners receive the executing query.
+     */
+    @Deprecated(since = '10.0', forRemoval = true)
     protected void firePreQueryEvent() {
-        def hibernateSession = new HibernateSession((HibernateDatastore) datastore, sessionFactory)
-        def hibernateQuery = new HibernateQuery(hibernateSession, (GrailsHibernatePersistentEntity) persistentEntity)
-        datastore.applicationEventPublisher.publishEvent(new PreQueryEvent(datastore, hibernateQuery))
+        GormQuery query = activeOrFallbackEventQuery()
+        if (query != null) {
+            publishPreQueryEvent(query)
+        }
+    }
+
+    private void dispatchLegacyPreQueryEvent(GormQuery query) {
+        ActiveEventQuery previous = ACTIVE_EVENT_QUERY.get()
+        ACTIVE_EVENT_QUERY.set(new ActiveEventQuery(this, query))
+        try {
+            firePreQueryEvent()
+        }
+        finally {
+            restoreActiveEventQuery(previous)
+        }
+    }
+
+    private void dispatchLegacyPostQueryEvent(GormQuery query, Object result) {
+        ActiveEventQuery previous = ACTIVE_EVENT_QUERY.get()
+        ACTIVE_EVENT_QUERY.set(new ActiveEventQuery(this, query))
+        try {
+            firePostQueryEvent(result)
+        }
+        finally {
+            restoreActiveEventQuery(previous)
+        }
+    }
+
+    private GormQuery activeOrFallbackEventQuery() {
+        ActiveEventQuery active = ACTIVE_EVENT_QUERY.get()
+        if (active != null && active.api.is(this)) {
+            return active.query
+        }
+        if (datastore.applicationEventPublisher == null) {
+            return null
+        }
+        HibernateSession eventSession = new HibernateSession((HibernateDatastore) datastore, sessionFactory)
+        return new HibernateQuery(eventSession, (GrailsHibernatePersistentEntity) persistentEntity)
+    }
+
+    private static void restoreActiveEventQuery(ActiveEventQuery previous) {
+        if (previous == null) {
+            ACTIVE_EVENT_QUERY.remove()
+        }
+        else {
+            ACTIVE_EVENT_QUERY.set(previous)
+        }
+    }
+
+    private void publishPostQueryEvent(GormQuery query, Object result) {
+        ApplicationEventPublisher publisher = datastore.applicationEventPublisher
+        if (publisher != null) {
+            List<?> list = result instanceof List ? (List<?>) result : Collections.singletonList(result)
+            publisher.publishEvent(new PostQueryEvent(datastore, query, list))
+        }
+    }
+
+    private void publishPreQueryEvent(GormQuery query) {
+        ApplicationEventPublisher publisher = datastore.applicationEventPublisher
+        if (publisher != null) {
+            publisher.publishEvent(new PreQueryEvent(datastore, query))
+        }
     }
 }

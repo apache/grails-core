@@ -144,3 +144,23 @@ Starting a transaction can open a session even if the transaction executes no SQ
 With lazy opening, session setup and any errors it raises occur on first access.
 Keep `hibernate.osiv.lazy` at its default of `false` if the application relies on setup running before the action.
 The setting has no effect when `hibernate.osiv.enabled` is `false`.
+
+==== 5. Review Hibernate 7 Query Event Listeners
+
+For HQL operations such as `executeQuery`, `count`, `exists`, `list`, `executeUpdate` and `deleteAll`, GORM for Hibernate 7 now passes the same `org.grails.datastore.mapping.query.Query` instance that runs to both `PreQueryEvent` and `PostQueryEvent`. In Grails 9, each event carried a separate query.
+
+A `list` call that passes `max` returns a `PagedResultList` and publishes its events differently:
+
+* `def page = Book.list(sort: 'title', max: 2)` publishes a `PreQueryEvent` for the rows of the page, and no `PostQueryEvent`. As in Grails 9, a `PostQueryEvent` listener does not receive these rows.
+* The first read of `page.totalCount` publishes a `PreQueryEvent` and a `PostQueryEvent` for the count. With four books, the results of the `PostQueryEvent` are `[4]`. Both events carry the query of the page, the same instance that the event for the rows carried, so `event.query` does not tell the count from the rows.
+* A `list` call without `max` publishes both events for its rows.
+
+A `list` call whose `fetch` argument makes GORM run it as a criteria query, such as one that names a join type or a nested association, publishes both `PreQueryEvent` and `PostQueryEvent` for its rows, except with `max: 0`, which returns an empty `PagedResultList` without running a row query or publishing row events (the first read of `totalCount` still publishes both events for the count).
+
+For HQL operations such as `list`, `count`, `exists`, `executeQuery`, `executeUpdate` and `deleteAll`, `event.query` implements `org.grails.datastore.mapping.query.Query` directly rather than a criteria-specific query subtype. Use the public `Query` API in listeners instead of assuming or casting `event.query` to a criteria-specific subtype.
+
+Review existing `PreQueryEvent` listeners that change pagination. For example, if two books match `Book.executeQuery('from Book b order by b.title')`, a listener that calls `event.query.max(1)` now limits the result to the first book. An explicit `max` or `offset` argument to `executeQuery` takes precedence over the corresponding listener setting.
+
+The pagination that a listener sets applies to queries that return rows. It does not apply to `count()`, to `exists(id)` or to the `totalCount` of a page that `list` returns from an HQL query, so `event.query.offset(1)` or `event.query.max(0)` leaves their results unchanged.
+
+If a listener only needs to observe queries, remove calls to `event.query.max(...)` and `event.query.offset(...)` to preserve the previous results.

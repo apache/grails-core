@@ -18,6 +18,8 @@
  */
 package org.grails.orm.hibernate
 
+import java.lang.reflect.UndeclaredThrowableException
+import java.sql.SQLException
 import java.util.UUID
 
 import grails.gorm.annotation.Entity
@@ -30,6 +32,7 @@ import org.hibernate.HibernateException
 import org.hibernate.LockMode
 import org.hibernate.Session
 import org.springframework.dao.DataAccessException
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.transaction.support.TransactionSynchronizationManager
 
 class GrailsHibernateTemplateSpec extends HibernateGormDatastoreSpec {
@@ -134,6 +137,12 @@ class GrailsHibernateTemplateSpec extends HibernateGormDatastoreSpec {
 
         then:
         count >= 1L
+    }
+
+    void "execute with Closure passes the current session and returns the result of the closure"() {
+        expect:
+        template.execute { Session sess -> sess.is(sessionFactory.currentSession) }
+        template.execute { Session sess -> null } == null
     }
 
     void "execute with HibernateCallback runs query inside a session"() {
@@ -999,6 +1008,54 @@ class GrailsHibernateTemplateSpec extends HibernateGormDatastoreSpec {
     // doExecute — exception paths
     // -------------------------------------------------------------------------
 
+    void "withSession wraps an undeclared checked exception from the closure"() {
+        given:
+        def failure = new IOException('read failed')
+
+        when:
+        TemplateBook.withSession { throw failure }
+
+        then:
+        def wrapped = thrown(UndeclaredThrowableException)
+        wrapped.cause.is(failure)
+    }
+
+    void "execute unwraps a GroovyRuntimeException before propagating its cause"() {
+        given:
+        def failure = new IllegalStateException('invalid state')
+
+        when:
+        template.execute { throw new GroovyRuntimeException(failure) }
+
+        then:
+        def propagated = thrown(IllegalStateException)
+        propagated.is(failure)
+    }
+
+    void "execute propagates #failure.class.simpleName without a cause unchanged"() {
+        when:
+        template.execute { throw failure }
+
+        then:
+        def propagated = thrown(Throwable)
+        propagated.is(failure)
+
+        where:
+        failure << [new GroovyRuntimeException('no cause'), new AssertionError('failed')]
+    }
+
+    void "execute translates a HibernateException wrapped in a GroovyRuntimeException"() {
+        given:
+        def failure = new HibernateException('query failed')
+
+        when:
+        template.execute { throw new GroovyRuntimeException(failure) }
+
+        then:
+        def translated = thrown(DataAccessException)
+        translated.cause.is(failure)
+    }
+
     void "doExecute wraps HibernateException as DataAccessException"() {
         when:
         template.execute { sess -> throw new HibernateException("simulated") }
@@ -1027,12 +1084,16 @@ class GrailsHibernateTemplateSpec extends HibernateGormDatastoreSpec {
         thrown(PersistenceException)
     }
 
-    void "doExecute wraps SQLException as DataAccessException"() {
-        when: "SQLException with a recognisable SQL state (23=constraint violation) is thrown from callback"
-        template.execute { sess -> throw new java.sql.SQLException("constraint violation", "23000", 23000) }
+    void "execute translates a SQL constraint violation from the closure"() {
+        given:
+        def failure = new SQLException('constraint violation', '23000', 23000)
+
+        when:
+        template.execute { throw failure }
 
         then:
-        thrown(DataAccessException)
+        def translated = thrown(DataIntegrityViolationException)
+        translated.cause.is(failure)
     }
 
     // -------------------------------------------------------------------------

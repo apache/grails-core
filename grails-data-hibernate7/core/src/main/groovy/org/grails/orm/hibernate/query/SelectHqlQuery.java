@@ -92,19 +92,19 @@ public class SelectHqlQuery extends Query implements HqlQueryMethods, Serializab
 
     @Override
     public Integer getMax() {
-        if (max != null && max > -1) {
-            return max;
+        Object setting = queryContext.settings().getSetting(HibernateQueryArgument.MAX);
+        if (setting != null) {
+            return HqlQueryMethods.toInteger(setting);
         }
-        Object m = queryContext.settings().getSetting(HibernateQueryArgument.MAX);
-        return m == null ? -1 : HqlQueryMethods.toInteger(m);
+        return max != null && max >= 0 ? max : -1;
     }
 
     @Override
     public Integer getOffset() {
-        if (offset != null && offset > -1) {
-            return offset;
+        Object setting = queryContext.settings().getSetting(HibernateQueryArgument.OFFSET);
+        if (setting != null) {
+            return HqlQueryMethods.toInteger(setting);
         }
-        Object o = queryContext.settings().getSetting(HibernateQueryArgument.OFFSET);
-        return o == null ? 0 : HqlQueryMethods.toInteger(o);
+        return offset != null && offset >= 0 ? offset : 0;
     }
 }
