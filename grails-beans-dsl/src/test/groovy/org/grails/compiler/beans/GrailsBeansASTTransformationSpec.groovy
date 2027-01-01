@@ -7784,6 +7784,18 @@ class GrailsBeansASTTransformationSpec extends Specification {
                                 flag ? 'd' : 4
                         ).create()
                     }
+                    bean('dependentBoundOverflowRetainsAllReturnCandidates', ServiceApi).autowireByName() {
+                        def n = (int) (System.currentTimeMillis() % 5)
+                        def first = n == 0 ? new ServiceMaker() :
+                                (n == 1 ? new OtherServiceMaker() :
+                                (n == 2 ? new ThirdServiceMaker() :
+                                (n == 3 ? new FourthServiceMaker() : new FifthServiceMaker())))
+                        def second = n == 0 ? new FifthServiceMaker() :
+                                (n == 1 ? new FourthServiceMaker() :
+                                (n == 2 ? new ThirdServiceMaker() :
+                                (n == 3 ? new OtherServiceMaker() : new ServiceMaker())))
+                        GenericServiceFactory.pickDependent(first, second).create()
+                    }
                     group('groupedService') {
                         bean('groupCallingLaterOuterStatic', ServiceApi).autowireByName() {
                             staticMaker().create()
@@ -7804,7 +7816,7 @@ class GrailsBeansASTTransformationSpec extends Specification {
 
             class ConcreteServiceImpl implements ServiceApi { }
 
-            class ServiceMaker {
+            class ServiceMaker implements MakerApi {
                 ConcreteServiceImpl create() { new ConcreteServiceImpl() }
             }
 
@@ -7825,6 +7837,16 @@ class GrailsBeansASTTransformationSpec extends Specification {
 
             class OtherServiceImpl implements ServiceApi { }
 
+            class ThirdServiceImpl implements ServiceApi { }
+
+            class FourthServiceImpl implements ServiceApi { }
+
+            class FifthServiceImpl implements ServiceApi { }
+
+            interface MakerApi {
+                ServiceApi create()
+            }
+
             class GenericMethodRepo<T> {
                 <R extends ConcreteServiceImpl> R makeConcrete() { new ConcreteServiceImpl() as R }
                 <T extends ConcreteServiceImpl> T makeShadowed() { new ConcreteServiceImpl() as T }
@@ -7832,8 +7854,20 @@ class GrailsBeansASTTransformationSpec extends Specification {
                 <R extends T> R makeMaker() { new ServiceMaker() as R }
             }
 
-            class OtherServiceMaker {
+            class OtherServiceMaker implements MakerApi {
                 OtherServiceImpl create() { new OtherServiceImpl() }
+            }
+
+            class ThirdServiceMaker implements MakerApi {
+                ThirdServiceImpl create() { new ThirdServiceImpl() }
+            }
+
+            class FourthServiceMaker implements MakerApi {
+                FourthServiceImpl create() { new FourthServiceImpl() }
+            }
+
+            class FifthServiceMaker implements MakerApi {
+                FifthServiceImpl create() { new FifthServiceImpl() }
             }
 
             class RawHolderA<T extends ServiceMaker> {
@@ -7897,6 +7931,7 @@ class GrailsBeansASTTransformationSpec extends Specification {
                 static <T extends Number> ConcreteServiceImpl makeWithLowerBoundSink(List<? super T> sink) { new ConcreteServiceImpl() }
                 static <T extends ServiceMaker> T makerFromLowerBoundSink(List<? super T> sink) { new ServiceMaker() as T }
                 static <A, B, C, D, E> A pickFirst(A a, B b, C c, D d, E e) { a }
+                static <U extends MakerApi, T extends U> T pickDependent(U first, T second) { second }
             }
         '''
 
@@ -7950,6 +7985,7 @@ class GrailsBeansASTTransformationSpec extends Specification {
         beans.getDeclaredMethod('lowerBoundedWildcardConcreteReturn').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('lowerBoundedWildcardBoundedReturn').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('manyGenericParamsRetainsReturnCandidates').getAnnotation(AutowireByName).targetTypeNames() as Set == ['ConcreteServiceImpl', 'OtherServiceImpl'] as Set
+        beans.getDeclaredMethod('dependentBoundOverflowRetainsAllReturnCandidates').getAnnotation(AutowireByName).targetTypeNames() as Set == ['ConcreteServiceImpl', 'OtherServiceImpl', 'ThirdServiceImpl', 'FourthServiceImpl', 'FifthServiceImpl'] as Set
         groupClass.getDeclaredMethod('groupCallingLaterOuterStatic').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
     }
 

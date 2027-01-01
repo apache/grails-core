@@ -3163,21 +3163,29 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             }
             return combinations;
         }
-        // When the full Cartesian product exceeds the cap, ensure every candidate of every
-        // relevant type parameter is represented in at least one combination before stopping.
-        ClassNode[] baseline = new ClassNode[methodParams.length];
-        for (int k = 0; k < activeIndices.size(); k++) {
-            baseline[activeIndices.get(k)] = candidateLists.get(k).get(0);
-        }
+        // When the full Cartesian product exceeds the cap, avoid pairing every candidate against a
+        // fixed baseline that could violate interdependent bounds (e.g. <U, T extends U>): emit
+        // single-parameter bindings (leaving other parameters to resolve via their upper bounds)
+        // plus diagonal pairings so every feasible candidate remains reachable in linear size.
         List<ClassNode[]> combinations = new ArrayList<>();
-        combinations.add(baseline);
+        int maxLen = 0;
+        for (List<ClassNode> candidates : candidateLists) {
+            maxLen = Math.max(maxLen, candidates.size());
+        }
+        for (int d = 0; d < maxLen; d++) {
+            ClassNode[] diagonal = new ClassNode[methodParams.length];
+            for (int k = 0; k < activeIndices.size(); k++) {
+                List<ClassNode> candidates = candidateLists.get(k);
+                diagonal[activeIndices.get(k)] = candidates.get(d % candidates.size());
+            }
+            combinations.add(diagonal);
+        }
         for (int k = 0; k < activeIndices.size(); k++) {
             int paramIndex = activeIndices.get(k);
-            List<ClassNode> candidates = candidateLists.get(k);
-            for (int c = 1; c < candidates.size(); c++) {
-                ClassNode[] copy = baseline.clone();
-                copy[paramIndex] = candidates.get(c);
-                combinations.add(copy);
+            for (ClassNode candidate : candidateLists.get(k)) {
+                ClassNode[] single = new ClassNode[methodParams.length];
+                single[paramIndex] = candidate;
+                combinations.add(single);
             }
         }
         return combinations;
