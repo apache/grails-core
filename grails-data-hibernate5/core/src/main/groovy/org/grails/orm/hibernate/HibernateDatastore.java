@@ -28,6 +28,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -61,10 +62,11 @@ import org.springframework.util.ReflectionUtils;
 
 import grails.gorm.MultiTenant;
 import org.grails.datastore.gorm.GormRegistry;
-import org.grails.datastore.gorm.events.AutoTimestampEventListener;
+import org.grails.datastore.gorm.events.AutoTimestampEventListenerFactory;
 import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher;
 import org.grails.datastore.gorm.events.ConfigurableApplicationEventPublisher;
 import org.grails.datastore.gorm.events.DefaultApplicationEventPublisher;
+import org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory;
 import org.grails.datastore.gorm.jdbc.MultiTenantConnection;
 import org.grails.datastore.gorm.jdbc.MultiTenantDataSource;
 import org.grails.datastore.gorm.jdbc.connections.DataSourceConnectionSource;
@@ -118,6 +120,9 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
     private final List<ConnectionSource<SessionFactory, HibernateConnectionSourceSettings>> schemaTenantConnectionSources = new CopyOnWriteArrayList<>();
     protected final Metadata metadata;
 
+    /** Creates the auto timestamp event listener of this datastore and of the datastore of each other connection. */
+    protected final AutoTimestampEventListenerFactory autoTimestampEventListenerFactory;
+
     /**
      * Create a new HibernateDatastore for the given connection sources and mapping context
      *
@@ -126,7 +131,24 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
      * @param eventPublisher The {@link ConfigurableApplicationEventPublisher} instance
      */
     public HibernateDatastore(final ConnectionSources<SessionFactory, HibernateConnectionSourceSettings> connectionSources, final HibernateMappingContext mappingContext, final ConfigurableApplicationEventPublisher eventPublisher) {
+        this(connectionSources, mappingContext, eventPublisher, null);
+    }
+
+    /**
+     * Create a new HibernateDatastore for the given connection sources and mapping context, whose auto timestamp
+     * event listener, and that of the datastore of each other connection, the given factory creates
+     *
+     * @param connectionSources The {@link ConnectionSources} instance
+     * @param mappingContext The {@link MappingContext} instance
+     * @param eventPublisher The {@link ConfigurableApplicationEventPublisher} instance
+     * @param autoTimestampEventListenerFactory The factory of the auto timestamp event listeners, or {@code null} for
+     * a {@link DefaultAutoTimestampEventListenerFactory}
+     * @since 10.0
+     */
+    public HibernateDatastore(final ConnectionSources<SessionFactory, HibernateConnectionSourceSettings> connectionSources, final HibernateMappingContext mappingContext, final ConfigurableApplicationEventPublisher eventPublisher, final AutoTimestampEventListenerFactory autoTimestampEventListenerFactory) {
         super(connectionSources, mappingContext);
+        this.autoTimestampEventListenerFactory = autoTimestampEventListenerFactory != null ?
+                autoTimestampEventListenerFactory : new DefaultAutoTimestampEventListenerFactory();
 
         this.metadata = getMetadataInternal();
 
@@ -137,7 +159,9 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
                                                                         org.hibernate.FlushMode.valueOf(defaultFlushModeName));
         this.eventPublisher = eventPublisher;
         this.eventTriggeringInterceptor = new HibernateEventListener(this);
-        this.autoTimestampEventListener = new AutoTimestampEventListener(this);
+        this.autoTimestampEventListener = Objects.requireNonNull(
+                this.autoTimestampEventListenerFactory.createAutoTimestampEventListener(this),
+                "The AutoTimestampEventListenerFactory of the datastore created no listener");
 
         HibernateConnectionSourceSettings settings = defaultConnectionSource.getSettings();
         HibernateConnectionSourceSettings.HibernateSettings hibernateSettings = settings.getHibernate();
@@ -206,7 +230,7 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
                                                     ConfigurableApplicationEventPublisher eventPublisher,
                                                     HibernateDatastore parent,
                                                     SingletonConnectionSources<SessionFactory, HibernateConnectionSourceSettings> singletonConnectionSources) {
-        return new HibernateDatastore(singletonConnectionSources, mappingContext, eventPublisher) {
+        return new HibernateDatastore(singletonConnectionSources, mappingContext, eventPublisher, parent.autoTimestampEventListenerFactory) {
             @Override
             protected HibernateGormEnhancer initialize() {
                 return null;
@@ -235,7 +259,22 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
      * @param eventPublisher The {@link ConfigurableApplicationEventPublisher} instance
      */
     public HibernateDatastore(PropertyResolver configuration, HibernateConnectionSourceFactory connectionSourceFactory, ConfigurableApplicationEventPublisher eventPublisher) {
-        this(ConnectionSourcesInitializer.create(connectionSourceFactory, DatastoreUtils.preparePropertyResolver(configuration, "dataSource", "hibernate", "grails")), connectionSourceFactory.getMappingContext(), eventPublisher);
+        this(configuration, connectionSourceFactory, eventPublisher, (AutoTimestampEventListenerFactory) null);
+    }
+
+    /**
+     * Create a new HibernateDatastore for the given configuration, whose auto timestamp event listener, and that of
+     * the datastore of each other connection, the given factory creates
+     *
+     * @param configuration The configuration
+     * @param connectionSourceFactory The {@link HibernateConnectionSourceFactory} instance
+     * @param eventPublisher The {@link ConfigurableApplicationEventPublisher} instance
+     * @param autoTimestampEventListenerFactory The factory of the auto timestamp event listeners, or {@code null} for
+     * a {@link DefaultAutoTimestampEventListenerFactory}
+     * @since 10.0
+     */
+    public HibernateDatastore(PropertyResolver configuration, HibernateConnectionSourceFactory connectionSourceFactory, ConfigurableApplicationEventPublisher eventPublisher, AutoTimestampEventListenerFactory autoTimestampEventListenerFactory) {
+        this(ConnectionSourcesInitializer.create(connectionSourceFactory, DatastoreUtils.preparePropertyResolver(configuration, "dataSource", "hibernate", "grails")), connectionSourceFactory.getMappingContext(), eventPublisher, autoTimestampEventListenerFactory);
     }
 
     /**
@@ -728,7 +767,7 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
         }
         schemaTenantConnectionSources.add(connectionSource);
         SingletonConnectionSources<SessionFactory, HibernateConnectionSourceSettings> singletonConnectionSources = new SingletonConnectionSources<>(connectionSource, connectionSources.getBaseConfiguration());
-        HibernateDatastore childDatastore = new HibernateDatastore(singletonConnectionSources, (HibernateMappingContext) mappingContext, eventPublisher) {
+        HibernateDatastore childDatastore = new HibernateDatastore(singletonConnectionSources, (HibernateMappingContext) mappingContext, eventPublisher, autoTimestampEventListenerFactory) {
             @Override
             protected HibernateGormEnhancer initialize() {
                 return null;
