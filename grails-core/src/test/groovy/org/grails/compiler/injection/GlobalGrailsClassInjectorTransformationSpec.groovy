@@ -1133,6 +1133,7 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
                     private Object privateObjectClosureLookup = { Class type -> type.name }
                     final def finalDefClosureLookup = { Class type -> type.name }
                     private final def privateFinalDefClosureLookup = { Class type -> type.name }
+                    private final def aLookup = { Class type -> type.name }
                     @spock.lang.Shared
                     Closure sharedClosureLookup = { Class type -> type.name }
                     @spock.lang.Shared
@@ -1141,15 +1142,21 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
                     Object sharedObjectClosureLookup = { Class type -> type.name }
                     @spock.lang.Shared
                     private def privateSharedDefClosureLookup = { Class type -> type.name }
+                    @spock.lang.Shared
+                    private def aSharedLookup = { Class type -> type.name }
                     private Closure privateClosureLookup = { Class type -> type.name }
                     static def staticDefClosureLookup = { Class type -> type.name }
                     static Object staticObjectClosureLookup = { Class type -> type.name }
+                    def methodPointerLookup = this.&lookup
+                    static def staticMethodPointerLookup = String.&valueOf
+                    def methodReferenceLookup = String::valueOf
                     def beans = { ${body} }
                     void register(Object... values) { }
                     void configure(Closure body) { }
                     Object lookup(Class<?> type) { null }
                     Object lookupWithDefault(Class<?> type, String label = 'default') { null }
                     Closure getGetterClosureLookup() { { Class type -> type.name } }
+                    Closure getaGetterLookup() { { Class type -> type.name } }
                 }
             """
 
@@ -1177,19 +1184,25 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
                     "privateObjectClosureLookup(String)",
                     "finalDefClosureLookup(String)",
                     "privateFinalDefClosureLookup(String)",
+                    "aLookup(String)",
                     "sharedClosureLookup(String)",
                     "sharedDefClosureLookup(String)",
                     "sharedObjectClosureLookup(String)",
                     "privateSharedDefClosureLookup(String)",
+                    "aSharedLookup(String)",
                     "privateClosureLookup(String)",
                     "staticDefClosureLookup(String)",
                     "staticObjectClosureLookup(String)",
+                    "methodPointerLookup(String)",
+                    "staticMethodPointerLookup(String)",
+                    "methodReferenceLookup(String)",
                     "inheritedClosureLookup(String)",
                     "inheritedDefClosureLookup(String)",
                     "inheritedObjectClosureLookup(String)",
                     "inheritedSharedDefClosureLookup(String)",
                     "inheritedPrivateSharedDefClosureLookup(String)",
                     "getterClosureLookup(String)",
+                    "aGetterLookup(String)",
                     "Mock(Runnable)",
                     "use(String) { 'category block' }",
                     "asType(String)",
@@ -1520,6 +1533,28 @@ extensionClasses=testing.ext.CustomTestExtensions
                     'void greeting() { }',
                     'void greeting(Class<?> type, String label) { }'
             ]
+    }
+
+    void "a quoted bean builder name with special characters is escaped cleanly in the migration suggestion"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/QuotedBeanNameSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                class QuotedBeanNameSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        "customer's"(String)
+                        "owner's"(String, 'arg')
+                    }
+                }
+            '''
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then:
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.message.contains("bean('customer\\'s', String)")
+            e.message.contains("bean('owner\\'s') { new String('arg') }")
     }
 
     void "an application class's beans closure in bean builder syntax is still left alone"() {

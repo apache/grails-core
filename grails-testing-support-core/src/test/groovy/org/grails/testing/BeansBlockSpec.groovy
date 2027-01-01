@@ -186,9 +186,22 @@ class UnrelatedSharedDefClosureBeansSpec extends Specification implements Grails
 
     @Shared
     def lookup = { Class type -> type.name }
-    def beans = { lookup(String) }
+    @Shared
+    private def aLookup = { Class type -> type.simpleName }
+    private final def aFinalLookup = { Class type -> type.packageName }
+    def methodPointer = this.&formatType
+    def beans = {
+        aLookup(String)
+        aFinalLookup(String)
+        methodPointer(String)
+        lookup(String)
+    }
 
-    void "an unrelated beans closure calling an untyped @Shared closure keeps its Spock initializer"() {
+    String formatType(Class<?> type) {
+        type.name
+    }
+
+    void "an unrelated beans closure calling untyped @Shared, final, a-prefixed, and method-pointer helpers keeps its Spock initializer"() {
         expect:
         beans.call() == 'java.lang.String'
         configurationClasses.isEmpty()

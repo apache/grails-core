@@ -34,6 +34,7 @@ import groovy.xml.MarkupBuilder
 import groovy.xml.StreamingMarkupBuilder
 import groovy.xml.XmlParser
 import groovy.xml.slurpersupport.GPathResult
+import org.apache.groovy.util.BeanUtils
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassHelper
@@ -47,16 +48,19 @@ import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.PropertyNode
 import org.codehaus.groovy.ast.expr.ArrayExpression
+import org.codehaus.groovy.ast.expr.BinaryExpression
 import org.codehaus.groovy.ast.expr.CastExpression
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
 import org.codehaus.groovy.ast.expr.Expression
+import org.codehaus.groovy.ast.expr.FieldExpression
 import org.codehaus.groovy.ast.expr.GStringExpression
 import org.codehaus.groovy.ast.expr.ListExpression
 import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.ast.expr.MethodPointerExpression
 import org.codehaus.groovy.ast.expr.SpreadExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
@@ -67,6 +71,7 @@ import org.codehaus.groovy.control.CompilationFailedException
 import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.ResolveVisitor
 import org.codehaus.groovy.control.SourceUnit
+import org.codehaus.groovy.syntax.Types
 import org.codehaus.groovy.transform.ASTTransformation
 import org.codehaus.groovy.transform.GroovyASTTransformation
 import org.codehaus.groovy.transform.TransformWithPriority
@@ -650,7 +655,7 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         }
         FieldNode spockBackingField = type.getDeclaredField(SPOCK_SHARED_FIELD_PREFIX + name) ?:
                 type.getDeclaredField(SPOCK_FINAL_FIELD_PREFIX + name)
-        String getterName = 'get' + Character.toUpperCase(name.charAt(0)) + name.substring(1)
+        String getterName = 'get' + BeanUtils.capitalize(name)
         for (MethodNode method : type.getDeclaredMethods(getterName)) {
             if (method.parameters.length == 0 && (!method.isPrivate() || type.equals(originClass))) {
                 boolean syntheticGetter = method.isSynthetic() || (method.modifiers & Opcodes.ACC_SYNTHETIC) != 0
@@ -681,8 +686,44 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         if (type != null && !ClassHelper.isObjectType(type)) {
             return false
         }
-        Expression effectiveInitializer = initialExpression ?: GrailsBeansASTTransformation.movedInitializer(owner, field)
-        effectiveInitializer instanceof ClosureExpression
+        Expression effectiveInitializer = initialExpression ?: movedFieldInitializer(owner, field)
+        effectiveInitializer instanceof ClosureExpression || effectiveInitializer instanceof MethodPointerExpression
+    }
+
+    private static @Nullable Expression movedFieldInitializer(ClassNode owner, @Nullable FieldNode field) {
+        if (field == null) {
+            return null
+        }
+        for (MethodNode method : owner.methods) {
+            if (method.code instanceof BlockStatement) {
+                Expression moved = findMovedFieldInitializer((BlockStatement) method.code, field)
+                if (moved != null) {
+                    return moved
+                }
+            }
+        }
+        null
+    }
+
+    private static @Nullable Expression findMovedFieldInitializer(BlockStatement block, FieldNode field) {
+        for (Statement statement : block.statements) {
+            if (statement instanceof BlockStatement) {
+                Expression nested = findMovedFieldInitializer((BlockStatement) statement, field)
+                if (nested != null) {
+                    return nested
+                }
+            }
+            if (statement instanceof ExpressionStatement &&
+                    ((ExpressionStatement) statement).expression instanceof BinaryExpression) {
+                BinaryExpression assignment = (BinaryExpression) ((ExpressionStatement) statement).expression
+                if (assignment.operation.type == Types.ASSIGN &&
+                        assignment.leftExpression instanceof FieldExpression &&
+                        ((FieldExpression) assignment.leftExpression).field.is(field)) {
+                    return assignment.rightExpression
+                }
+            }
+        }
+        null
     }
 
     private static boolean isClosureType(@Nullable ClassNode type) {
@@ -949,15 +990,16 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         List<String> renderedArguments = constructorArguments.collect { Expression argument ->
             argument instanceof ConstantExpression ? renderConstant((ConstantExpression) argument) : null
         }
+        String quotedName = name.inspect()
         if (named != null) {
-            declaration = "bean('${name}', ${typeName}) { ... }"
+            declaration = "bean(${quotedName}, ${typeName}) { ... }"
         } else if (!constructorArguments.isEmpty() && !type.isArray() &&
                 renderedArguments.every { String rendered -> rendered != null }) {
-            declaration = "bean('${name}') { new ${typeName}(${renderedArguments.join(', ')}) }"
+            declaration = "bean(${quotedName}) { new ${typeName}(${renderedArguments.join(', ')}) }"
         } else if (type != null && !type.isArray() && constructorArguments.isEmpty()) {
-            declaration = Introspector.decapitalize(simpleName) == name ? "bean(${typeName})" : "bean('${name}', ${typeName})"
+            declaration = Introspector.decapitalize(simpleName) == name ? "bean(${typeName})" : "bean(${quotedName}, ${typeName})"
         } else {
-            declaration = "bean('${name}', ${typeName}) { ... }"
+            declaration = "bean(${quotedName}, ${typeName}) { ... }"
         }
         "${name}(...) is a bean builder definition, the syntax of doWithSpring and resources.groovy, which a " +
                 "unit test's 'beans' block does not read, so the bean would never be registered. Declare it with " +
