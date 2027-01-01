@@ -53,8 +53,14 @@ dependencies {
     compileOnly 'org.apache.grails:grails-core'
     compileOnly 'org.apache.grails.bootstrap:grails-bootstrap'
     compileOnly 'org.spockframework:spock-core'
+    // the embedded server the connection source factory starts, whose class the configuration's bean methods are
+    // compiled against
+    compileOnly 'org.neo4j.test:neo4j-harness'
 
-    runtimeOnly project(':grails-datastore-web')
+    // the open-session-in-view interceptor Neo4jDatastoreConfiguration registers in a web application
+    implementation project(':grails-datastore-web')
+    // the conditions Neo4jDatastoreConfiguration declares its beans with
+    implementation 'org.springframework.boot:spring-boot-autoconfigure'
 
     api project(':grails-datamapping-support'), {
         exclude group: 'org.springframework', module: 'spring-context'
@@ -83,6 +89,12 @@ dependencies {
     // code path.
     testImplementation 'jakarta.servlet:jakarta.servlet-api'
     testImplementation 'org.neo4j.test:neo4j-harness'
+    // GORM for Hibernate beside GORM for Neo4j, whose beans keep the names both register
+    testImplementation platform(project(':grails-hibernate7-bom'))
+    testImplementation project(':grails-data-hibernate7')
+    testRuntimeOnly 'com.h2database:h2'
+    testRuntimeOnly 'org.apache.tomcat:tomcat-jdbc'
+    testRuntimeOnly 'org.springframework:spring-expression'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 

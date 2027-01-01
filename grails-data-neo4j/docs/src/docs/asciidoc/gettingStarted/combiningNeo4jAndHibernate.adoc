@@ -24,3 +24,6 @@ If you have both the Hibernate and Neo4j plugins installed then by default all c
 static mapWith = "neo4j"
 ----
 
+Both plugins register their beans from an auto-configuration, each only under a name the application context does not have, and that of GORM for Hibernate is read first. GORM for Hibernate therefore keeps the names both use: `transactionManager` is the Hibernate transaction manager, and `grailsDatastoreEventPublisher` and `grailsDomainClassMappingContext` are those of GORM for Hibernate. The beans of GORM for Neo4j keep their own names, such as `neo4jDatastore` and `neo4jTransactionManager`, and the bean of each data service is named after `neo4j`, such as `neo4jBookService`. Without GORM for Hibernate, `transactionManager` and `grailsDomainClassMappingContext` are names of `neo4jTransactionManager` and `neo4jMappingContext`, and a data service bean has the name of its class, such as `bookService`.
+
+A bean the application registers under one of these names, with an `@Bean` method, in the `beans` block of its `Application` class or from a plugin, is the one it gets, and GORM registers none under that name.

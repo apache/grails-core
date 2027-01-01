@@ -25,4 +25,6 @@ If you have both the Hibernate and Mongo plugins installed then by default all c
 static mapWith = "mongo"
 ----
 
+Both plugins register their beans from an auto-configuration, each only under a name the application context does not have, and that of GORM for Hibernate is read first. GORM for Hibernate therefore keeps the names both use: `transactionManager` is the Hibernate transaction manager, and `grailsDatastoreEventPublisher` and `grailsDomainClassMappingContext` are those of GORM for Hibernate. The beans of GORM for MongoDB keep their own names, such as `mongoDatastore` and `mongoTransactionManager`, and the bean of each data service is named after `mongo`, such as `mongoBookService`. Without GORM for Hibernate, `transactionManager` and `grailsDomainClassMappingContext` are names of `mongoTransactionManager` and `mongoMappingContext`, and a data service bean has the name of its class, such as `bookService`.
 
+A bean the application registers under one of these names, with an `@Bean` method, in the `beans` block of its `Application` class or from a plugin, is the one it gets, and GORM registers none under that name.

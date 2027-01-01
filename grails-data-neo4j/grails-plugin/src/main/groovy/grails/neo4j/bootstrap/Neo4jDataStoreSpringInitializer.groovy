@@ -20,22 +20,18 @@
 package grails.neo4j.bootstrap
 
 import grails.neo4j.Neo4jEntity
-import grails.spring.BeanBuilder
+import groovy.transform.CompileStatic
 import groovy.transform.InheritConstructors
 import org.apache.grails.common.aot.AheadOfTimeProcessing
 import org.grails.datastore.gorm.bootstrap.AbstractDatastoreInitializer
-import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher
-import org.grails.datastore.gorm.events.DefaultApplicationEventPublisher
-import org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory
 import org.grails.datastore.gorm.neo4j.Neo4jDatastore
-import org.grails.datastore.gorm.neo4j.connections.Neo4jConnectionSourceFactory
-import org.grails.datastore.gorm.plugin.support.PersistenceContextInterceptorAggregator
+import org.grails.datastore.gorm.neo4j.Neo4jDatastoreConfigurationPostProcessor
+import org.grails.datastore.gorm.neo4j.Neo4jDatastoreSetup
 import org.grails.datastore.gorm.support.AbstractDatastorePersistenceContextInterceptor
 import org.grails.datastore.gorm.support.DatastorePersistenceContextInterceptor
-import org.grails.datastore.mapping.config.DatastoreServiceMethodInvokingFactoryBean
-import org.springframework.beans.factory.groovy.GroovyBeanDefinitionReader
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
-import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.context.support.GenericApplicationContext
 import org.springframework.util.ClassUtils
 
 /**
@@ -81,71 +77,63 @@ class Neo4jDataStoreSpringInitializer extends AbstractDatastoreInitializer {
         }
     }
 
+    /**
+     * Registers the beans of GORM for Neo4j with the registry, as {@link AbstractDatastoreInitializer} does: the
+     * post-processor that reads the configuration the Neo4j plugin reads in a Grails application, built from the
+     * configuration and the persistent classes of this initializer.
+     *
+     * <p>The configuration registers each bean only when the registry has no bean of its name, so a bean the
+     * registry already has is the one it keeps. A context that has already been started runs no post-processor
+     * registered with it, so the configuration is read into such a context here.</p>
+     *
+     * @param beanDefinitionRegistry the registry, usually an application context
+     */
+    @Override
+    void configureForBeanDefinitionRegistry(BeanDefinitionRegistry beanDefinitionRegistry) {
+        super.configureForBeanDefinitionRegistry(beanDefinitionRegistry)
+        ConfigurableListableBeanFactory beanFactory = startedBeanFactory(beanDefinitionRegistry)
+        if (beanFactory != null && beanDefinitionRegistry.containsBeanDefinition(Neo4jDatastoreConfigurationPostProcessor.BEAN_NAME)) {
+            beanFactory.getBean(Neo4jDatastoreConfigurationPostProcessor.BEAN_NAME, Neo4jDatastoreConfigurationPostProcessor)
+                    .read(beanDefinitionRegistry)
+        }
+    }
+
+    /**
+     * The bean definitions of GORM for Neo4j, in the bean builder DSL: the post-processor that reads, when the context
+     * is started, the configuration the Neo4j plugin reads in a Grails application, built from the configuration and
+     * the persistent classes of this initializer. Each bean of the configuration is registered only when the context
+     * has no bean of its name.
+     *
+     * @param beanDefinitionRegistry the registry the definitions are registered with
+     * @return the bean definitions
+     */
     @Override
     Closure getBeanDefinitions(BeanDefinitionRegistry beanDefinitionRegistry) {
         refuseWhereTheConfigurationWouldBeWrittenOut()
+        Neo4jDatastoreSetup setup = new Neo4jDatastoreSetup(configuration, collectMappedClasses(DATASTORE_TYPE), secondaryDatastore)
         return { ->
             def callable = getCommonConfiguration(beanDefinitionRegistry, DATASTORE_TYPE)
             callable.delegate = delegate
             callable.call()
 
-            // Registered rather than built here, so what the datastore holds is a reference the
-            // container can build. Holding the publisher itself puts a live object in the
-            // definition, and generating code for a definition means writing out what it holds --
-            // which a publisher bound to a running context is not.
-            //
-            // Both halves of the condition, because this bean is registered under one name by four
-            // initializers and whichever drains last defines it for all of them. The other three
-            // resolve the class through AbstractDatastoreInitializer.findEventPublisherClass, which
-            // also accepts a resource loader that is a context -- so testing only the registry here
-            // let a Hibernate-and-Neo4j application end up publishing Hibernate's events through
-            // DefaultApplicationEventPublisher, which does nothing with them: GORM events stop
-            // firing and auto-timestamping stops working, with nothing logged.
-            grailsDatastoreEventPublisher(beanDefinitionRegistry instanceof ConfigurableApplicationContext
-                    || resourcePatternResolver.resourceLoader instanceof ConfigurableApplicationContext
-                    ? ConfigurableApplicationContextEventPublisher
-                    : DefaultApplicationEventPublisher)
-            neo4jConnectionSourceFactory(Neo4jConnectionSourceFactory) { bean ->
-                bean.autowire = true
-            }
-            neo4jAutoTimestampEventListenerFactory(DefaultAutoTimestampEventListenerFactory)
-            neo4jDatastore(Neo4jDatastore, configuration, ref('neo4jConnectionSourceFactory'), ref('grailsDatastoreEventPublisher'),
-                    ref('neo4jAutoTimestampEventListenerFactory'), collectMappedClasses(DATASTORE_TYPE))
-            neo4jMappingContext(neo4jDatastore: 'getMappingContext')
-            neo4jTransactionManager(neo4jDatastore: 'getTransactionManager')
-            neo4jAutoTimestampEventListener(neo4jDatastore: 'getAutoTimestampEventListener')
-            neo4jDriver(neo4jDatastore: 'getBoltDriver')
-            neo4jPersistenceInterceptor(getPersistenceInterceptorClass(), ref('neo4jDatastore'))
-            neo4jPersistenceContextInterceptorAggregator(PersistenceContextInterceptorAggregator)
-            if (!secondaryDatastore) {
-                if (delegate instanceof BeanBuilder) {
-                    springConfig.addAlias 'grailsDomainClassMappingContext', 'neo4jMappingContext'
-                } else if (delegate instanceof GroovyBeanDefinitionReader) {
-                    registerAlias 'neo4jMappingContext', 'grailsDomainClassMappingContext'
-                }
-            }
-
-            String transactionManagerBeanName = TRANSACTION_MANAGER_BEAN
-            if (!containsRegisteredBean(delegate, beanDefinitionRegistry, transactionManagerBeanName)) {
-                beanDefinitionRegistry.registerAlias('neo4jTransactionManager', transactionManagerBeanName)
-            }
-
-            ClassLoader classLoader = getClass().getClassLoader()
-            if (isWebApplicationRegistry(beanDefinitionRegistry) && ClassUtils.isPresent(OSIV_CLASS_NAME, classLoader)) {
-                String interceptorName = 'neo4jOpenSessionInViewInterceptor'
-                "${interceptorName}"(ClassUtils.forName(OSIV_CLASS_NAME, classLoader)) {
-                    datastore = ref('neo4jDatastore')
-                }
-            }
-
-            loadDataServices(secondaryDatastore ? 'neo4j' : null).each { serviceName, serviceClass ->
-                "$serviceName"(DatastoreServiceMethodInvokingFactoryBean, serviceClass) {
-                    targetObject = ref('neo4jDatastore')
-                    targetMethod = 'getService'
-                    arguments = [serviceClass]
-                }
-            }
+            "${Neo4jDatastoreConfigurationPostProcessor.BEAN_NAME}"(Neo4jDatastoreConfigurationPostProcessor, setup)
         }
+    }
+
+    /**
+     * The bean factory of a registry whose post-processors have already run, as those of a started context have,
+     * or {@code null}.
+     */
+    @CompileStatic
+    private static ConfigurableListableBeanFactory startedBeanFactory(BeanDefinitionRegistry registry) {
+        ConfigurableListableBeanFactory beanFactory = null
+        if (registry instanceof GenericApplicationContext) {
+            beanFactory = ((GenericApplicationContext) registry).beanFactory
+        }
+        else if (registry instanceof ConfigurableListableBeanFactory) {
+            beanFactory = (ConfigurableListableBeanFactory) registry
+        }
+        beanFactory?.configurationFrozen ? beanFactory : null
     }
 
     /**

@@ -54,6 +54,9 @@ import org.grails.orm.hibernate.connections.HibernateConnectionSourceFactory
 /**
  * Auto configuration for GORM for Hibernate
  *
+ * <p>It backs off when the context already has a {@link HibernateDatastore}, such as the one the GORM for Hibernate
+ * plugin registers in a Grails application, whose auto-configuration is read before this one.</p>
+ *
  * <p>The datastore is given the {@code hibernateAutoTimestampEventListenerFactory} bean, which creates the
  * auto-timestamp listener of each of its data sources: the application's bean of that name, or a
  * {@link DefaultAutoTimestampEventListenerFactory} when it declares none.</p>
@@ -65,8 +68,8 @@ import org.grails.orm.hibernate.connections.HibernateConnectionSourceFactory
 @Configuration
 @ConditionalOnClass(HibernateMappingContextConfiguration)
 @ConditionalOnBean(DataSource)
-@ConditionalOnMissingBean(type = 'grails.orm.bootstrap.HibernateDatastoreSpringInitializer')
-@AutoConfigureAfter(DataSourceAutoConfiguration)
+@ConditionalOnMissingBean(HibernateDatastore)
+@AutoConfigureAfter(value = [DataSourceAutoConfiguration], name = ['org.grails.plugin.hibernate.HibernateDatastoreAutoConfiguration'])
 @AutoConfigureBefore(name = 'org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration')
 class HibernateGormAutoConfiguration implements ApplicationContextAware,BeanFactoryAware {
 
@@ -153,7 +156,7 @@ class HibernateGormAutoConfiguration implements ApplicationContextAware,BeanFact
     @Override
     void setApplicationContext(ApplicationContext applicationContext) throws BeansException {
         if (!(applicationContext instanceof ConfigurableApplicationContext)) {
-            throw new IllegalArgumentException('Neo4jAutoConfiguration requires an instance of ConfigurableApplicationContext')
+            throw new IllegalArgumentException('HibernateGormAutoConfiguration requires an instance of ConfigurableApplicationContext')
         }
         this.applicationContext = (ConfigurableApplicationContext) applicationContext
     }

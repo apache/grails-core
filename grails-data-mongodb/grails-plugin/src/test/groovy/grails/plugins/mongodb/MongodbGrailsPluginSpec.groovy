@@ -18,51 +18,64 @@
  */
 package grails.plugins.mongodb
 
-import org.springframework.beans.factory.BeanRegistrar
-import org.springframework.beans.factory.config.AutowireCapableBeanFactory
-import org.springframework.beans.factory.config.RuntimeBeanReference
-import org.springframework.beans.factory.support.AbstractBeanDefinition
-import org.springframework.beans.factory.support.BeanRegistryAdapter
-import org.springframework.beans.factory.support.RootBeanDefinition
-import org.springframework.context.support.GenericApplicationContext
+import java.lang.reflect.Field
 
-import grails.config.Config
-import grails.core.GrailsApplication
-import grails.core.GrailsClass
-import grails.plugins.GrailsPlugin
+import com.mongodb.client.MongoClient
+
+import org.springframework.beans.factory.annotation.Qualifier
+import org.springframework.context.ApplicationListener
+import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.context.annotation.Bean
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.support.AbstractPlatformTransactionManager
+import org.springframework.transaction.support.DefaultTransactionStatus
+
+import grails.boot.config.GrailsAutoConfiguration
+import grails.gorm.annotation.Entity
+import grails.mongodb.MongoEntity
 import grails.plugins.GrailsPluginManager
+import grails.plugins.Plugin
+import org.grails.config.PropertySourcesConfig
+import org.grails.datastore.gorm.events.AutoTimestampEventListener
+import org.grails.datastore.gorm.events.AutoTimestampEventListenerFactory
 import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher
 import org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory
+import org.grails.datastore.gorm.services.DefaultTransactionService
+import org.grails.datastore.gorm.support.DatastorePersistenceContextInterceptor
+import org.grails.datastore.mapping.core.Datastore
+import org.grails.datastore.mapping.core.connections.AbstractConnectionSourceFactory
+import org.grails.datastore.mapping.engine.event.DatastoreInitializedEvent
+import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingContext
 import org.grails.datastore.mapping.mongo.MongoDatastore
-import spock.lang.AutoCleanup
+import org.grails.datastore.mapping.mongo.config.MongoMappingContext
+import org.grails.datastore.mapping.mongo.config.MongoSettings
+import org.grails.datastore.mapping.mongo.connections.MongoConnectionSourceFactory
+import org.grails.datastore.mapping.multitenancy.TenantResolver
+import org.grails.datastore.mapping.multitenancy.resolvers.NoTenantResolver
+import org.grails.datastore.mapping.web.support.OpenSessionInViewInterceptor
+import org.grails.plugins.mongodb.MongoDatastoreSetup
+
 import spock.lang.Specification
+import spock.lang.Unroll
 
 /**
- * Drives {@link MongodbGrailsPlugin#beanRegistrar()} through the adapter Spring applies a
- * {@link BeanRegistrar} with, against a context that does not allow a bean to be defined twice, so a
- * name the plugin registered twice, or over a bean registered before it, fails the registration.
+ * Starts applications with the MongoDB plugin the way a Grails application starts, through the plugin lifecycle and
+ * with the plugin's auto-configuration imported as Spring Boot imports it, in contexts that do not allow a bean to be
+ * defined twice, so a name registered twice fails them. The datastore connects to an in-memory MongoDB server.
  */
 class MongodbGrailsPluginSpec extends Specification {
 
-    GrailsApplication grailsApplication = Stub(GrailsApplication) {
-        getConfig() >> Stub(Config)
-        getArtefacts(_) >> ([] as GrailsClass[])
-        getClassLoader() >> getClass().classLoader
-    }
+    ConfigurableApplicationContext context
 
-    @AutoCleanup
-    GenericApplicationContext applicationContext = new GenericApplicationContext()
-
-    MongodbGrailsPlugin plugin = new MongodbGrailsPlugin(
-            grailsApplication: grailsApplication,
-            applicationContext: applicationContext
-    )
-
-    void setup() {
-        applicationContext.allowBeanDefinitionOverriding = false
+    void cleanup() {
+        MongoPluginContexts.close(context)
     }
 
     void "exposes the expected Grails plugin descriptor metadata"() {
+        given:
+        MongodbGrailsPlugin plugin = new MongodbGrailsPlugin()
+
         expect:
         plugin.license == 'Apache 2.0 License'
         plugin.title == 'GORM MongoDB'
@@ -75,142 +88,315 @@ class MongodbGrailsPluginSpec extends Specification {
         plugin.loadAfter == ['domainClass', 'hibernate', 'services']
     }
 
-    void "beanRegistrar registers the MongoDB datastore beans once"() {
-        given:
-        withPlugins()
-
+    void "the plugin registers the MongoDB beans once, and they start a datastore"() {
         when:
-        register()
+        context = MongoPluginContexts.start([MongodbGrailsPlugin], MongoPluginSpecApplication, MongoPluginContexts.databaseSettings('pluginSpecBeans'), false)
+        MongoDatastore datastore = context.getBean('mongoDatastore', MongoDatastore)
 
-        then:
-        ['mongoDatastore', 'mongoMappingContext', 'mongoTransactionManager', 'mongo', 'mongoConnectionSourceFactory',
-         'mongoAutoTimestampEventListener', 'mongoAutoTimestampEventListenerFactory', 'mongoPersistenceInterceptor', 'mongoPersistenceContextInterceptorAggregator',
-         'grailsDatastoreEventPublisher'].every { applicationContext.containsBeanDefinition(it) }
-        applicationContext.getBeanDefinition('mongoDatastore').beanClassName == MongoDatastore.name
-        applicationContext.getBeanDefinition('grailsDatastoreEventPublisher').beanClassName == ConfigurableApplicationContextEventPublisher.name
+        then: 'the MongoDB beans are the datastore\'s'
+        context.getBean('mongoMappingContext', MongoMappingContext).is(datastore.mappingContext)
+        context.getBean('mongoTransactionManager').is(datastore.transactionManager)
+        context.getBean('mongoAutoTimestampEventListener').is(datastore.autoTimestampEventListener)
+        context.getBean('mongo', MongoClient).is(datastore.mongoClient)
+        context.getBean('mongoConnectionSourceFactory', MongoConnectionSourceFactory).is(datastore.connectionSources.factory)
+        context.getBean('mongoPersistenceInterceptor', DatastorePersistenceContextInterceptor).datastore.is(datastore)
+        context.getBean('mongoAutoTimestampEventListenerFactory') instanceof DefaultAutoTimestampEventListenerFactory
+        context.getBean('grailsDatastoreEventPublisher').is(datastore.applicationEventPublisher)
+        context.getBean('grailsDatastoreEventPublisher') instanceof ConfigurableApplicationContextEventPublisher
 
-        and: 'the datastore is given the factory of its auto-timestamp listeners'
-        applicationContext.getBeanDefinition('mongoDatastore').constructorArgumentValues.genericArgumentValues*.value
-                .any { it instanceof RuntimeBeanReference && it.beanName == 'mongoAutoTimestampEventListenerFactory' }
-        applicationContext.getBeanDefinition('mongoAutoTimestampEventListenerFactory').beanClassName == DefaultAutoTimestampEventListenerFactory.name
-        applicationContext.getBeanDefinition('mongoAutoTimestampEventListener').factoryBeanName == 'mongoDatastore'
+        and: 'with no other datastore, the default names are aliases of its beans'
+        context.getAliases('mongoTransactionManager') as List == ['transactionManager']
+        context.getAliases('mongoMappingContext') as List == ['grailsDomainClassMappingContext']
+        context.getBean(PlatformTransactionManager).is(datastore.transactionManager)
 
-        and: 'the factory-method beans keep their factory method'
-        applicationContext.getBeanDefinition('mongoTransactionManager').factoryBeanName == 'mongoDatastore'
-        applicationContext.getBeanDefinition('mongoTransactionManager').factoryMethodName == 'getTransactionManager'
-        applicationContext.getBeanDefinition('mongo').factoryMethodName == 'getMongoClient'
+        and: 'each data service is a bean, under its own name'
+        context.getBean('defaultTransactionService').is(datastore.getService(DefaultTransactionService))
 
-        and: 'the connection source factory keeps its autowiring'
-        ((AbstractBeanDefinition) applicationContext.getBeanDefinition('mongoConnectionSourceFactory')).autowireMode ==
-                AutowireCapableBeanFactory.AUTOWIRE_BY_NAME
+        and: 'outside a web application it opens no session for each request'
+        !context.containsBean('mongoOpenSessionInViewInterceptor')
+
+        and: 'the datastore maps the domain class'
+        MongoPluginSpecBook.withNewSession { MongoPluginSpecBook.count() } == 0
     }
 
-    void "beanRegistrar aliases the mongo transaction manager as the default transactionManager bean"() {
-        given:
-        withPlugins()
-
+    void "in a web application the open-session-in-view interceptor opens the datastore's sessions"() {
         when:
-        register()
+        context = MongoPluginContexts.start([MongodbGrailsPlugin], MongoPluginSpecApplication, MongoPluginContexts.databaseSettings('pluginSpecWeb'), false, true)
 
         then:
-        applicationContext.isAlias('transactionManager')
-        applicationContext.getAliases('mongoTransactionManager').contains('transactionManager')
+        context.getBean('mongoOpenSessionInViewInterceptor', OpenSessionInViewInterceptor).datastore.is(context.getBean(MongoDatastore))
     }
 
-    void "a transactionManager alias another datastore registered first is kept, with overriding #overridingState"() {
-        given: 'GORM for Neo4j, without GORM for Hibernate, registered first and aliased its transaction manager'
-        applicationContext.allowBeanDefinitionOverriding = overriding
-        withPlugins()
-        applicationContext.registerBeanDefinition('neo4jTransactionManager', new RootBeanDefinition(Object))
-        applicationContext.registerAlias('neo4jTransactionManager', 'transactionManager')
-
+    void "the connection source factory is given the beans named after its properties"() {
         when:
-        register()
+        context = MongoPluginContexts.start([MongodbGrailsPlugin], MongoPluginSpecTenantResolverApplication,
+                MongoPluginContexts.databaseSettings('pluginSpecTenantResolver'), false)
 
-        then: 'the alias still names the first datastore\'s transaction manager'
-        applicationContext.getAliases('neo4jTransactionManager') as List == ['transactionManager']
-        applicationContext.getAliases('mongoTransactionManager').length == 0
+        then:
+        tenantResolverOf(context.getBean(MongoConnectionSourceFactory)).is(context.getBean('tenantResolver'))
+    }
 
-        and: 'the MongoDB transaction manager is registered all the same'
-        applicationContext.getBeanDefinition('mongoTransactionManager').factoryBeanName == 'mongoDatastore'
+    void "with a Hibernate plugin loaded, the datastore is secondary: its data services are named after it and grailsDomainClassMappingContext is not its"() {
+        when:
+        context = MongoPluginContexts.start([grails.plugins.mongodb.standin.HibernateGrailsPlugin, MongodbGrailsPlugin],
+                MongoPluginSpecSecondaryApplication, MongoPluginContexts.databaseSettings('pluginSpecSecondary'), false)
+        MongoDatastore datastore = context.getBean(MongoDatastore)
+
+        then:
+        context.getBean(GrailsPluginManager.BEAN_NAME, GrailsPluginManager).allPlugins*.name == ['hibernate', 'mongodb']
+        datastore.mappingContext.getPersistentEntity(MongoPluginSpecEntity.name) != null
+        context.getBean('mongoDefaultTransactionService').is(datastore.getService(DefaultTransactionService))
+        !context.containsBean('defaultTransactionService')
+        !context.containsBean('grailsDomainClassMappingContext')
+        context.getAliases('mongoMappingContext').length == 0
+    }
+
+    @Unroll
+    void "a datastore secondary #secondary maps #mapped of the domain classes"() {
+        expect: 'a secondary datastore maps only the MongoDB entities and the classes mapped with mongo'
+        MongoDatastoreSetup.of(new PropertySourcesConfig([:]), [MongoPluginSpecEntity, MongoPluginSpecMappedWithMongo, Object], secondary)
+                .persistentClasses as List == mapped
 
         where:
-        overriding << [true, false]
-        overridingState = overriding ? 'allowed' : 'not allowed'
+        secondary || mapped
+        false     || [MongoPluginSpecEntity, MongoPluginSpecMappedWithMongo, Object]
+        true      || [MongoPluginSpecEntity, MongoPluginSpecMappedWithMongo]
     }
 
-    void "beanRegistrar aliases the mongo mapping context as the default grailsDomainClassMappingContext bean"() {
-        given: 'no GORM for Hibernate, so MongoDB is the primary datastore'
-        withPlugins()
-
-        when:
-        register()
-
-        then:
-        applicationContext.isAlias('grailsDomainClassMappingContext')
-        applicationContext.getAliases('mongoMappingContext') as List == ['grailsDomainClassMappingContext']
-    }
-
-    void "with GORM for Hibernate the mongo mapping context is not aliased as the default one"() {
-        given: 'GORM for Hibernate, whose mapping context is the default one, though it has not registered it yet'
-        withPlugins('hibernate')
-
-        when:
-        register()
-
-        then:
-        !applicationContext.containsBean('grailsDomainClassMappingContext')
-        applicationContext.getAliases('mongoMappingContext').length == 0
-    }
-
-    void "with GORM for Hibernate the beans it registered first are kept and none of them is aliased"() {
-        given: 'the beans GORM for Hibernate, which loads first, registers under the names they share'
-        withPlugins('hibernate')
-        def hibernateBeans = ['transactionManager', 'grailsDatastoreEventPublisher', 'grailsDomainClassMappingContext']
-        Map<String, RootBeanDefinition> registered = hibernateBeans.collectEntries { [(it): new RootBeanDefinition(Object)] }
-        registered.each { String name, RootBeanDefinition definition -> applicationContext.registerBeanDefinition(name, definition) }
-
-        when:
-        register()
-
-        then: 'each name is still the bean registered first'
-        hibernateBeans.every { applicationContext.getBeanDefinition(it).is(registered[it]) }
-        hibernateBeans.every { !applicationContext.isAlias(it) }
-
-        and: 'the MongoDB beans are registered all the same'
-        applicationContext.containsBeanDefinition('mongoDatastore')
-        applicationContext.containsBeanDefinition('mongoTransactionManager')
-        applicationContext.getAliases('mongoTransactionManager').length == 0
-    }
-
-    void "a #beanName bean registered before the plugin's, as a doWithSpring bean is, is kept"() {
+    @Unroll
+    void "the database is named after the application #expected when the configuration names #configured and the application is #applicationName"() {
         given:
-        withPlugins()
-        def provided = new RootBeanDefinition(Object)
-        applicationContext.registerBeanDefinition(beanName, provided)
+        PropertySourcesConfig config = new PropertySourcesConfig(configured ? [(MongoSettings.SETTING_DATABASE_NAME): configured] as Map<String, Object> : [:])
 
         when:
-        register()
+        MongodbGrailsPlugin.applyDatabaseNameFallback(config, applicationName)
 
         then:
-        applicationContext.getBeanDefinition(beanName).is(provided)
-        !applicationContext.isAlias(beanName)
-        applicationContext.containsBeanDefinition('mongoDatastore') || beanName == 'mongoDatastore'
+        config.getProperty(MongoSettings.SETTING_DATABASE_NAME) == expected
 
         where:
-        beanName << ['mongoDatastore', 'mongoTransactionManager', 'mongo', 'grailsDatastoreEventPublisher',
-                     'grailsDomainClassMappingContext', 'mongoAutoTimestampEventListenerFactory']
+        configured | applicationName || expected
+        null       | 'books'         || 'books'
+        'library'  | 'books'         || 'library'
+        null       | 'test'          || null
+        null       | ' '             || null
+        null       | null            || null
     }
 
-    private void withPlugins(String... names) {
-        plugin.pluginManager = Stub(GrailsPluginManager) {
-            getAllPlugins() >> (names.collect { String name -> Stub(GrailsPlugin) { getName() >> name } } as GrailsPlugin[])
+    @Unroll
+    void "a #beanName bean that the doWithSpring of another plugin registers is kept"() {
+        when:
+        context = MongoPluginContexts.start([MongoPluginSpecProvidingGrailsPlugin, MongodbGrailsPlugin], MongoPluginSpecApplication,
+                MongoPluginContexts.databaseSettings("pluginSpecKeeps${beanName.capitalize()}") + [(MongoPluginSpecProvidingGrailsPlugin.NAME_PROPERTY): beanName], false)
+
+        then: 'the name is the provided bean, and no alias'
+        context.getBean(beanName).class == type
+        !context.isAlias(beanName)
+
+        and: 'the MongoDB beans are there all the same'
+        context.getBean(MongoDatastore).mappingContext.getPersistentEntity(MongoPluginSpecBook.name) != null
+
+        where:
+        beanName                          | type
+        'grailsDatastoreEventPublisher'   | ConfigurableApplicationContextEventPublisher
+        'transactionManager'              | MongoPluginSpecTransactionManager
+        'grailsDomainClassMappingContext' | MongoPluginSpecMappingContext
+    }
+
+    @Unroll
+    void "the beans the plugin registers, and a listener bean that needs the datastore registered by #route, start without circular references"() {
+        when:
+        context = MongoPluginContexts.start(plugins, application, MongoPluginContexts.databaseSettings("pluginSpecRecorder${application.simpleName}") +
+                [(MongoPluginSpecProvidingGrailsPlugin.NAME_PROPERTY): 'initializedEventRecorder'], false, false, false)
+        MongoDatastore datastore = context.getBean(MongoDatastore)
+
+        then: 'the listener bean is given the datastore'
+        context.getBean(MongoPluginSpecEventRecorder).datastore.is(datastore)
+        context.getBean('mongoAutoTimestampEventListener').is(datastore.autoTimestampEventListener)
+
+        where:
+        route                                | plugins                                                     | application
+        'the doWithSpring of a plugin'       | [MongoPluginSpecProvidingGrailsPlugin, MongodbGrailsPlugin] | MongoPluginSpecApplication
+        'an @Bean method of the application' | [MongodbGrailsPlugin]                                       | MongoPluginSpecRecorderApplication
+    }
+
+    @Unroll
+    void "a factory registered by #route creates the listener of the datastore, which starts without circular references"() {
+        when:
+        context = MongoPluginContexts.start(plugins, application, MongoPluginContexts.databaseSettings("pluginSpecFactory${application.simpleName}") +
+                [(MongoPluginSpecProvidingGrailsPlugin.NAME_PROPERTY): 'mongoAutoTimestampEventListenerFactory'], overriding, false, false)
+        MongoDatastore datastore = context.getBean(MongoDatastore)
+
+        then:
+        context.getBean('mongoAutoTimestampEventListenerFactory', RecordingMongoListenerFactory).datastores == [datastore]
+        context.getBean('mongoAutoTimestampEventListener').is(datastore.autoTimestampEventListener)
+        MongoPluginSpecBook.autoTimestampEventListener.is(datastore.autoTimestampEventListener)
+
+        where:
+        route                                 | plugins                                                     | application                            | overriding
+        'the doWithSpring of a plugin'        | [MongoPluginSpecProvidingGrailsPlugin, MongodbGrailsPlugin] | MongoPluginSpecApplication             | false
+        'an @Bean method of the application'  | [MongodbGrailsPlugin]                                       | MongoPluginSpecFactoryApplication      | false
+        'the doWithSpring of the application' | [MongodbGrailsPlugin]                                       | MongoPluginSpecDoWithSpringApplication | true
+    }
+
+    /** The tenant resolver the connection source factory was given, which it keeps in a field of its own. */
+    private static Object tenantResolverOf(MongoConnectionSourceFactory factory) {
+        Field field = AbstractConnectionSourceFactory.getDeclaredField('tenantResolver')
+        field.accessible = true
+        field.get(factory)
+    }
+}
+
+class MongoPluginSpecApplication extends GrailsAutoConfiguration {
+
+    @Override
+    Collection<Class> classes() {
+        [MongoPluginSpecBook]
+    }
+}
+
+class MongoPluginSpecSecondaryApplication extends GrailsAutoConfiguration {
+
+    @Override
+    Collection<Class> classes() {
+        [MongoPluginSpecBook, MongoPluginSpecEntity]
+    }
+}
+
+class MongoPluginSpecTenantResolverApplication extends MongoPluginSpecApplication {
+
+    @Bean
+    TenantResolver tenantResolver() {
+        new NoTenantResolver()
+    }
+}
+
+class MongoPluginSpecRecorderApplication extends MongoPluginSpecApplication {
+
+    @Bean
+    MongoPluginSpecEventRecorder initializedEventRecorder(@Qualifier('mongoDatastore') MongoDatastore mongoDatastore) {
+        new MongoPluginSpecEventRecorder(mongoDatastore)
+    }
+}
+
+class MongoPluginSpecFactoryApplication extends MongoPluginSpecApplication {
+
+    @Bean
+    AutoTimestampEventListenerFactory mongoAutoTimestampEventListenerFactory() {
+        new RecordingMongoListenerFactory()
+    }
+}
+
+/** Registers, from its doWithSpring, as {@code grails-app/conf/spring/resources.groovy} does, the factory of the listeners. */
+class MongoPluginSpecDoWithSpringApplication extends MongoPluginSpecApplication {
+
+    @Override
+    Closure doWithSpring() {
+        { ->
+            mongoAutoTimestampEventListenerFactory(RecordingMongoListenerFactory)
         }
     }
+}
 
-    private void register() {
-        BeanRegistrar registrar = plugin.beanRegistrar()
-        new BeanRegistryAdapter(applicationContext, applicationContext.beanFactory, applicationContext.environment, registrar.getClass())
-                .register(registrar)
+/** Registers, from its doWithSpring, a bean under the name the configuration gives. */
+class MongoPluginSpecProvidingGrailsPlugin extends Plugin {
+
+    static final String NAME_PROPERTY = 'providing.name'
+
+    def version = '1.0'
+    def loadBefore = ['mongodb']
+
+    @Override
+    Closure doWithSpring() {
+        String name = config.getProperty(NAME_PROPERTY)
+        return { ->
+            switch (name) {
+                case 'grailsDatastoreEventPublisher':
+                    grailsDatastoreEventPublisher(ConfigurableApplicationContextEventPublisher)
+                    break
+                case 'transactionManager':
+                    transactionManager(MongoPluginSpecTransactionManager)
+                    break
+                case 'grailsDomainClassMappingContext':
+                    grailsDomainClassMappingContext(MongoPluginSpecMappingContext)
+                    break
+                case 'initializedEventRecorder':
+                    initializedEventRecorder(MongoPluginSpecEventRecorder, ref('mongoDatastore'))
+                    break
+                case 'mongoAutoTimestampEventListenerFactory':
+                    mongoAutoTimestampEventListenerFactory(RecordingMongoListenerFactory)
+                    break
+            }
+        }
     }
+}
+
+class MongoPluginSpecMappingContext extends KeyValueMappingContext {
+
+    MongoPluginSpecMappingContext() {
+        super('mongoPluginSpec')
+    }
+}
+
+class MongoPluginSpecTransactionManager extends AbstractPlatformTransactionManager {
+
+    @Override
+    protected Object doGetTransaction() {
+        new Object()
+    }
+
+    @Override
+    protected void doBegin(Object transaction, TransactionDefinition definition) {
+    }
+
+    @Override
+    protected void doCommit(DefaultTransactionStatus status) {
+    }
+
+    @Override
+    protected void doRollback(DefaultTransactionStatus status) {
+    }
+}
+
+/** Hears the datastore initialized, and needs the MongoDB datastore to be created. */
+class MongoPluginSpecEventRecorder implements ApplicationListener<DatastoreInitializedEvent> {
+
+    final MongoDatastore datastore
+    final List<Object> sources = []
+
+    MongoPluginSpecEventRecorder(MongoDatastore datastore) {
+        this.datastore = datastore
+    }
+
+    @Override
+    void onApplicationEvent(DatastoreInitializedEvent event) {
+        sources << event.source
+    }
+}
+
+class RecordingMongoListenerFactory implements AutoTimestampEventListenerFactory {
+
+    final List<Datastore> datastores = []
+
+    @Override
+    AutoTimestampEventListener createAutoTimestampEventListener(Datastore datastore) {
+        datastores << datastore
+        new AutoTimestampEventListener(datastore)
+    }
+}
+
+@Entity
+class MongoPluginSpecBook {
+    String title
+}
+
+/** A MongoDB entity, which a datastore secondary to GORM for Hibernate maps. */
+@Entity
+class MongoPluginSpecEntity implements MongoEntity<MongoPluginSpecEntity> {
+    String name
+}
+
+/** A class that is mapped with mongo, without being a MongoDB entity. */
+class MongoPluginSpecMappedWithMongo {
+    static String mapWith = 'mongo'
 }

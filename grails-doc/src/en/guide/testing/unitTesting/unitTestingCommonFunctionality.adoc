@@ -151,7 +151,7 @@ WARNING: If you override this method, the default plugins will not be included. 
 
 An included plugin's `doWithSpring` and `beanRegistrar` beans are registered before the test's configuration is read, as an application's early phase registers them, and after the test's `doWithConfig` is applied. So a `@ConditionalOnMissingBean` bean backs off from them, whether it is the framework's, the plugin's own (from its `beans` block) or the test's. A bean the test's `doWithSpring` or `beanRegistrar` registers under the same name replaces one, as an application's does.
 
-NOTE: The framework's own auto-configurations are registered whichever plugins are included.
+NOTE: The framework's own auto-configurations are registered whichever plugins are included. They are registered, with those of the included plugins, after the test's own configuration classes and after the beans of the included plugins, in the order Spring Boot reads them in an application, so an auto-configuration conditional on a loaded plugin with `@ConditionalOnGrailsPlugin`, such as those of GORM for Hibernate, GORM for MongoDB and GORM for Neo4j, is read when the test includes the plugin.
 
 ==== Beans the testing traits register
 

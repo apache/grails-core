@@ -19,12 +19,9 @@
 
 package org.grails.datastore.gorm.neo4j
 
-import grails.core.GrailsClass
-import grails.neo4j.bootstrap.Neo4jDataStoreSpringInitializer
 import grails.plugins.GrailsPlugin
 import grails.plugins.Plugin
 import groovy.transform.CompileStatic
-import org.grails.core.artefact.DomainClassArtefactHandler
 import org.grails.datastore.gorm.neo4j.converters.InstantToLongConverter
 import org.grails.datastore.gorm.neo4j.converters.LocalDateTimeToLongConverter
 import org.grails.datastore.gorm.neo4j.converters.LocalDateToLongConverter
@@ -41,13 +38,10 @@ import org.grails.datastore.gorm.neo4j.converters.OffsetTimeToLongConverter
 import org.grails.datastore.gorm.neo4j.converters.PeriodToStringConverter
 import org.grails.datastore.gorm.neo4j.converters.StringToPeriodConverter
 import org.grails.datastore.gorm.neo4j.converters.ZonedDateTimeToLongConverter
-import org.grails.datastore.gorm.plugin.support.BeanDefinitionsSupport
 import org.grails.datastore.gorm.plugin.support.ConfigSupport
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
-import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.core.env.Environment
-import org.springframework.core.env.PropertyResolver
 
 class Neo4jGrailsPlugin extends Plugin {
 
@@ -76,23 +70,17 @@ class Neo4jGrailsPlugin extends Plugin {
     ]
 
     /**
-     * Registers the beans {@link Neo4jDataStoreSpringInitializer} defines. Their definitions use
-     * factory methods and autowiring, which a {@code BeanRegistry} cannot express, so they are
-     * registered as the bean definitions the initializer describes, under every name the context does
-     * not already have: a bean a plugin or the application provides under one of them is kept, and so
-     * is the bean GORM for Hibernate, which loads first, registered under a name both define.
+     * Prepares the configuration, so that it converts a {@code String} to a {@code Class}. The beans of GORM for Neo4j
+     * are registered by the auto-configuration this plugin enables, {@link Neo4jDatastoreAutoConfiguration}, which
+     * Spring Boot reads after the application's own configuration classes and after the auto-configuration of GORM
+     * for Hibernate, each only when the context has no bean of its name.
      */
     @Override
     @CompileStatic
     BeanRegistrar beanRegistrar() {
         return { BeanRegistry registry, Environment environment ->
             ConfigSupport.prepareConfig(config, applicationContext)
-            def initializer = new Neo4jDataStoreSpringInitializer((PropertyResolver) config, grailsApplication.getArtefacts(DomainClassArtefactHandler.TYPE).collect() { GrailsClass cls -> cls.clazz })
-            initializer.setSecondaryDatastore(hasHibernatePlugin())
-            BeanDefinitionRegistry definitionRegistry = (BeanDefinitionRegistry) applicationContext
-            BeanDefinitionsSupport.registerMissing(definitionRegistry,
-                    initializer.getBeanDefinitions(definitionRegistry), grailsApplication.classLoader)
-        }
+        } as BeanRegistrar
     }
 
     @CompileStatic

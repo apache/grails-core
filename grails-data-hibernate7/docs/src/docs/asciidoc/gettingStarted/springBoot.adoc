@@ -71,6 +71,8 @@ class Person {
 }
 ----
 
+An application that declares a `HibernateDatastore` bean of its own keeps it, and GORM declares none of its beans. In a Grails application, whose datastore the GORM for Hibernate plugin registers, the auto-configuration of this module backs off in the same way.
+
 GORM gives the datastore the `hibernateAutoTimestampEventListenerFactory` bean, which creates the listener that sets the `dateCreated` and `lastUpdated` properties of each data source. It is a `DefaultAutoTimestampEventListenerFactory` unless the application declares a bean of that name, for example one with a `TimestampProvider` of its own (see <<eventsAutoTimestamping>>).
 
 Note that Spring Boot does not include any kind of OpenSessionInView interceptor so if you try and invoke GORM methods in a Spring `@Controller` you may encounter a session not found error. To eliminate this problem make sure your `@Controller` methods are annotated with `@Transactional`. For example:

@@ -41,9 +41,12 @@ import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.boot.autoconfigure.AutoConfiguration
+import org.springframework.boot.autoconfigure.AutoConfigurations
+import org.springframework.boot.context.annotation.Configurations
 import org.springframework.boot.context.annotation.ImportCandidates
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer
 import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.context.annotation.AnnotatedBeanDefinitionReader
 import org.springframework.context.annotation.AnnotationConfigRegistry
 import org.springframework.context.annotation.AnnotationConfigUtils
 import org.springframework.context.support.ConversionServiceFactoryBean
@@ -212,12 +215,13 @@ class GrailsApplicationBuilder {
 
         Set<String> includedPluginAutoConfigurations = generatedAutoConfigurationNames(
                 registerPluginDiscoveryBean(context, beanFactory))
+        List<Class<?>> autoConfigurations = []
         ImportCandidates.load(AutoConfiguration, classLoader).asList().findAll {
             (it.startsWith('org.grails')
                     && !it.contains('UrlMappingsAutoConfiguration')) // this currently is causing an issue with tests
             || includedPluginAutoConfigurations.contains(it)
         }.each {
-            ((AnnotationConfigRegistry) context).register(ClassUtils.forName(it, classLoader))
+            autoConfigurations << ClassUtils.forName(it, classLoader)
         }
 
         if (isWebTest()) {
@@ -227,14 +231,14 @@ class GrailsApplicationBuilder {
                     'org.springframework.boot.http.converter.autoconfigure.HttpMessageConvertersAutoConfiguration'
             ].each { String autoConfiguration ->
                 if (ClassUtils.isPresent(autoConfiguration, classLoader)) {
-                    ((AnnotationConfigRegistry) context).register(ClassUtils.forName(autoConfiguration, classLoader))
+                    autoConfigurations << ClassUtils.forName(autoConfiguration, classLoader)
                 }
             }
         }
         prepareContext(context, beanFactory)
         // Added by hand, so it runs before the configuration classes are read, as an application's
-        // early phase does
-        context.addBeanFactoryPostProcessor(new IncludedPluginBeansPostProcessor(this, context))
+        // early phase does. It registers the auto-configurations once the plugin manager exists.
+        context.addBeanFactoryPostProcessor(new IncludedPluginBeansPostProcessor(this, context, autoConfigurations))
         context.refresh()
         context.registerShutdownHook()
         return context
@@ -528,10 +532,21 @@ class GrailsApplicationBuilder {
 
         private final GrailsApplicationBuilder builder
         private final ConfigurableApplicationContext context
+        private final List<Class<?>> autoConfigurations
 
         IncludedPluginBeansPostProcessor(GrailsApplicationBuilder builder, ConfigurableApplicationContext context) {
+            this(builder, context, [])
+        }
+
+        /**
+         * @param autoConfigurations the auto-configurations the test reads, which are registered once the plugin
+         * manager is, in the order Spring Boot reads them in
+         */
+        IncludedPluginBeansPostProcessor(GrailsApplicationBuilder builder, ConfigurableApplicationContext context,
+                                         List<Class<?>> autoConfigurations) {
             this.builder = builder
             this.context = context
+            this.autoConfigurations = autoConfigurations
         }
 
         @Override
@@ -546,6 +561,24 @@ class GrailsApplicationBuilder {
                 processor.registerPluginBeans(registry)
             }
             builder.registerWebPluginBeans(context, registry)
+            registerAutoConfigurations(registry)
+        }
+
+        /**
+         * Registers the auto-configurations after the test's own configuration classes, as an application reads them
+         * after its own, and once the plugin manager is registered, so that one conditional on a loaded plugin with
+         * {@code @ConditionalOnGrailsPlugin} on its class finds it. They are registered in the order Spring Boot reads
+         * them in, by their {@code @AutoConfigureOrder}, {@code @AutoConfigureBefore} and {@code @AutoConfigureAfter},
+         * so that one that declares it is read before or after another is, as in an application.
+         */
+        private void registerAutoConfigurations(BeanDefinitionRegistry registry) {
+            if (!autoConfigurations) {
+                return
+            }
+            AnnotatedBeanDefinitionReader reader = new AnnotatedBeanDefinitionReader(registry, context.environment)
+            for (Class<?> autoConfiguration : Configurations.getClasses(AutoConfigurations.of(autoConfigurations as Class<?>[]))) {
+                reader.registerBean(autoConfiguration)
+            }
         }
 
         @Override

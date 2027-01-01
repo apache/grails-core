@@ -21,15 +21,21 @@ package grails.orm.bootstrap
 import javax.sql.DataSource
 
 import grails.gorm.annotation.Entity
+import grails.spring.BeanBuilder
+import org.grails.datastore.gorm.services.DefaultTransactionService
 import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.datastore.mapping.core.connections.ConnectionSource
+import org.grails.datastore.mapping.engine.event.DatastoreInitializedEvent
 import org.grails.orm.hibernate.HibernateDatastore
 import org.hibernate.Session
 import org.hibernate.SessionFactory
 import org.hibernate.dialect.H2Dialect
+import org.springframework.beans.factory.config.RuntimeBeanReference
 import org.springframework.beans.factory.support.RootBeanDefinition
+import org.springframework.context.ApplicationListener
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.support.GenericApplicationContext
+import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.transaction.PlatformTransactionManager
 import spock.lang.AutoCleanup
@@ -291,6 +297,138 @@ class HibernateDatastoreSpringInitializerSpec extends Specification{
 
         cleanup:
         applicationContext?.close()
+    }
+
+    void "additional data sources are configured in a context that does not allow bean definition overriding"() {
+        given: 'a context that rejects a second definition of a bean name'
+        def context = new GenericApplicationContext()
+        context.allowBeanDefinitionOverriding = false
+        applicationContext = context
+        def datastoreInitializer = new HibernateDatastoreSpringInitializer([
+                'dataSource.url': 'jdbc:h2:mem:noOverridePeople;LOCK_TIMEOUT=10000',
+                'hibernate.hbm2ddl.auto': 'create',
+                'dataSources.books.url': 'jdbc:h2:mem:noOverrideBooks;LOCK_TIMEOUT=10000'
+        ], Person, Book, Author)
+
+        when: 'the datastore beans are registered and the context is started'
+        datastoreInitializer.configureForBeanDefinitionRegistry(context)
+        context.refresh()
+
+        then: 'each bean of the additional data source is defined once and resolves to that data source'
+        def hibernateDatastore = context.getBean(HibernateDatastore)
+        context.getBean('sessionFactory_books', SessionFactory).is(hibernateDatastore.getDatastoreForConnection('books').sessionFactory)
+        context.getBean('transactionManager_books', PlatformTransactionManager).is(hibernateDatastore.getDatastoreForConnection('books').transactionManager)
+        context.getBean('dataSource_books', DataSource).connection.withCloseable { it.metaData.URL } == 'jdbc:h2:mem:noOverrideBooks'
+    }
+
+    void "the bean definitions an existing caller evaluates with a bean builder register the datastore beans"() {
+        given: 'an initializer and a context that does not allow bean definition overriding'
+        def datastoreInitializer = new HibernateDatastoreSpringInitializer([
+                'dataSource.url': 'jdbc:h2:mem:beanDefinitionsCaller;LOCK_TIMEOUT=10000',
+                'hibernate.hbm2ddl.auto': 'create',
+                'dataSources.books.url': 'jdbc:h2:mem:beanDefinitionsCallerBooks;LOCK_TIMEOUT=10000'
+        ], Person, Book, Author)
+        def context = new GenericApplicationContext()
+        context.allowBeanDefinitionOverriding = false
+        applicationContext = context
+
+        when: 'the definitions are evaluated inside a bean builder closure of the caller, as a plugin\'s doWithSpring does'
+        def beanBuilder = new BeanBuilder()
+        beanBuilder.beans {
+            def definitions = datastoreInitializer.getBeanDefinitions(context)
+            definitions.delegate = delegate
+            definitions.call()
+        }
+        beanBuilder.registerBeans(context)
+        context.refresh()
+        def hibernateDatastore = context.getBean('hibernateDatastore', HibernateDatastore)
+
+        then: 'the datastore beans are registered, each once'
+        context.getBean('sessionFactory', SessionFactory).is(hibernateDatastore.sessionFactory)
+        context.getBean('transactionManager', PlatformTransactionManager).is(hibernateDatastore.transactionManager)
+        context.getBean('sessionFactory_books', SessionFactory).is(hibernateDatastore.getDatastoreForConnection('books').sessionFactory)
+        context.getBean('dataSource', DataSource).is(hibernateDatastore.dataSource)
+        context.getBean('dataSource_books', DataSource).connection.withCloseable { it.metaData.URL } == 'jdbc:h2:mem:beanDefinitionsCallerBooks'
+
+        and: 'a data service is a bean, the datastore\'s service'
+        context.getBean('defaultTransactionService').is(hibernateDatastore.getService(DefaultTransactionService))
+    }
+
+    void "configured into a context that has already started, the initializer adds the datastore beans and keeps the context's own"() {
+        given: 'a started context with a transactionManager, that does not allow bean definition overriding'
+        def context = new GenericApplicationContext()
+        context.allowBeanDefinitionOverriding = false
+        def transactionManager = new DataSourceTransactionManager(new DriverManagerDataSource('jdbc:h2:mem:startedContextTransactionManager'))
+        context.registerBean('transactionManager', PlatformTransactionManager, { transactionManager })
+        context.refresh()
+        applicationContext = context
+        def datastoreInitializer = new HibernateDatastoreSpringInitializer([
+                'dataSource.url': 'jdbc:h2:mem:startedContext;LOCK_TIMEOUT=10000',
+                'hibernate.hbm2ddl.auto': 'create',
+                'dataSources.books.url': 'jdbc:h2:mem:startedContextBooks;LOCK_TIMEOUT=10000'
+        ], Person, Book, Author)
+
+        when:
+        datastoreInitializer.configureForBeanDefinitionRegistry(context)
+        def hibernateDatastore = context.getBean('hibernateDatastore', HibernateDatastore)
+
+        then: 'the datastore maps the persistent classes'
+        hibernateDatastore.mappingContext.getPersistentEntity(Person.name) != null
+
+        and: 'the context keeps its transactionManager, and the other beans are the datastore\'s'
+        context.getBean('transactionManager').is(transactionManager)
+        context.getBean('sessionFactory', SessionFactory).is(hibernateDatastore.sessionFactory)
+        context.getBean('sessionFactory_books', SessionFactory).is(hibernateDatastore.getDatastoreForConnection('books').sessionFactory)
+        context.getBean('transactionManager_books', PlatformTransactionManager).is(hibernateDatastore.getDatastoreForConnection('books').transactionManager)
+    }
+
+    @Unroll
+    void "the beans of the initializer start with circular references allowed #allowCircularReferences, and a bean that needs the datastore #withRecorder"() {
+        given: 'a context with or without a listener bean of its own that needs the datastore, registered before the initializer\'s beans'
+        def datastoreInitializer = new HibernateDatastoreSpringInitializer(
+                ['dataSource.url': "jdbc:h2:mem:initializerCircular${allowCircularReferences}${withRecorder};LOCK_TIMEOUT=10000".toString(),
+                 'dataSources.books.url': "jdbc:h2:mem:initializerCircularBooks${allowCircularReferences}${withRecorder};LOCK_TIMEOUT=10000".toString()], Person)
+        def context = new GenericApplicationContext()
+        context.allowCircularReferences = allowCircularReferences
+        if (withRecorder) {
+            def recorder = new RootBeanDefinition(InitializerEventRecorder)
+            recorder.constructorArgumentValues.addGenericArgumentValue(new RuntimeBeanReference('hibernateDatastore'))
+            context.registerBeanDefinition('initializedEventRecorder', recorder)
+        }
+        applicationContext = context
+
+        when:
+        datastoreInitializer.configureForBeanDefinitionRegistry(context)
+        context.refresh()
+        def hibernateDatastore = context.getBean(HibernateDatastore)
+
+        then: 'the context starts, and the listener bean heard the datastore of each data source initialized'
+        hibernateDatastore.mappingContext.getPersistentEntity(Person.name) != null
+        context.getBean('dataSource_books', DataSource).connection.withCloseable { it.metaData.URL } ==
+                "jdbc:h2:mem:initializerCircularBooks${allowCircularReferences}${withRecorder}".toString()
+        !withRecorder || context.getBean(InitializerEventRecorder).sources == [hibernateDatastore.getDatastoreForConnection('books'), hibernateDatastore]
+
+        where:
+        allowCircularReferences | withRecorder
+        false                   | false
+        false                   | true
+        true                    | false
+        true                    | true
+    }
+}
+/** Hears each datastore initialized, and needs the Hibernate datastore to be created. */
+class InitializerEventRecorder implements ApplicationListener<DatastoreInitializedEvent> {
+
+    final HibernateDatastore datastore
+    final List<Object> sources = []
+
+    InitializerEventRecorder(HibernateDatastore datastore) {
+        this.datastore = datastore
+    }
+
+    @Override
+    void onApplicationEvent(DatastoreInitializedEvent event) {
+        sources << event.source
     }
 }
 @Entity

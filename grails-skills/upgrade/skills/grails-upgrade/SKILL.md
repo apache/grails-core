@@ -127,14 +127,14 @@ The `grails-upgrade` skill of the last Grails 9 release describes what each sett
 
 The section "Opt Into Spring MVC Content Negotiation for Grails Formats" of the Grails 9 upgrade guide lists every kind of answer that changes.
 
-## GORM for Hibernate 7 Beans From an Auto-Configuration
+## GORM Beans From Auto-Configurations
 
-GORM for Hibernate 7 registers its beans (`hibernateDatastore`, `sessionFactory`, `transactionManager`, `proxyHandler`, the beans of each additional data source and of each data service) from an auto-configuration read only while the `hibernate` plugin is loaded, each only when the context has no bean of its name. The default `dataSource` bean is registered as before.
+GORM for Hibernate 5 and 7, GORM for MongoDB and GORM for Neo4j register their beans (such as `hibernateDatastore`, `sessionFactory`, `transactionManager`, `proxyHandler`, `mongoDatastore`, `mongo`, `mongoTransactionManager`, `neo4jDatastore`, `neo4jTransactionManager`, the beans of each additional Hibernate data source and of each data service) from an auto-configuration read only while their plugin (`hibernate`, `mongodb` or `neo4j`) is loaded, each only when the context has no bean of its name. GORM for Hibernate's is read first, so with GORM for MongoDB or GORM for Neo4j beside it, `transactionManager`, `grailsDatastoreEventPublisher` and `grailsDomainClassMappingContext` stay GORM for Hibernate's, as on Grails 9. The default `dataSource` bean is registered as before.
 
 - Search the `Application` class and other configuration classes for an `@Bean` method, or a `beans` block bean, under one of these names. It is now the bean the application gets; on Grails 9 GORM's replaced it. Remove it where the application relied on GORM's.
 - `resources.groovy` and the application's `doWithSpring` still replace GORM's beans, and still need bean definition overriding.
-- A configuration class condition on one of these beans, by name or by type, such as `@ConditionalOnBean(name = 'sessionFactory')`, no longer sees them; test `@ConditionalOnGrailsPlugin('hibernate')` instead. A plugin's `beanRegistrar()` no longer sees them either; test `manager.hasGrailsPlugin('hibernate')` there. A `BeanDefinitionRegistryPostProcessor` that looks for them implements `Ordered`, not `PriorityOrdered`. The conditions of every other auto-configuration still see them.
-- With GORM for MongoDB or GORM for Neo4j beside GORM for Hibernate, `transactionManager` is now the MongoDB or Neo4j transaction manager. To keep Hibernate's, declare `transactionManager(hibernateDatastore: 'getTransactionManager')` in `grails-app/conf/spring/resources.groovy`.
+- A configuration class condition on one of these beans, by name or by type, such as `@ConditionalOnBean(name = 'sessionFactory')`, no longer sees them; test `@ConditionalOnGrailsPlugin('hibernate')` (or `'mongodb'`, `'neo4j'`) instead. A plugin's `beanRegistrar()` no longer sees them either; test `manager.hasGrailsPlugin('hibernate')` there. A `BeanDefinitionRegistryPostProcessor` that looks for them implements `Ordered`, not `PriorityOrdered`. The conditions of every other auto-configuration still see them.
+- A unit test that includes a GORM plugin with `getIncludePlugins()` gets its beans from that auto-configuration: a unit test now reads the auto-configurations after the included plugins' beans, in the order Spring Boot reads them in an application.
 
 ## Auto-Timestamp Listener Factories and Bean Names
 
@@ -208,7 +208,7 @@ Grails 10 includes the Spring Security Core X.509 entry-point change carried by 
 - [ ] Every announced setting the application depends on is set explicitly.
 - [ ] `grails-xml` is declared if the application serves or reads XML.
 - [ ] Requests answered `406` or in another format than on Grails 9 have been checked against Spring MVC content negotiation, or `grails.mime.negotiation.spring: false` keeps the Grails rules.
-- [ ] An `@Bean` method or `beans` block bean named like a GORM for Hibernate 7 bean is meant to replace it.
+- [ ] An `@Bean` method or `beans` block bean named like a bean of GORM for Hibernate, MongoDB or Neo4j is meant to replace it.
 - [ ] No `beans` block of the configuration sets a property of `autoTimestampEventListener`; it names `hibernateAutoTimestampEventListener` or the factory bean instead.
 - [ ] The application and its tests start with circular references disallowed, or the application sets `spring.main.allow-circular-references: true` for a cycle it cannot remove yet.
 - [ ] The test suite passes on the target Grails 10 version.

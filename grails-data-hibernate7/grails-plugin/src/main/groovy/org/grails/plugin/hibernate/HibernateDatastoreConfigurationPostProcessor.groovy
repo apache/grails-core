@@ -20,34 +20,12 @@ package org.grails.plugin.hibernate
 
 import groovy.transform.CompileStatic
 
-import org.springframework.beans.BeansException
-import org.springframework.beans.factory.BeanClassLoaderAware
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
-import org.springframework.beans.factory.config.SingletonBeanRegistry
-import org.springframework.beans.factory.support.BeanDefinitionRegistry
-import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor
-import org.springframework.beans.factory.support.RootBeanDefinition
-import org.springframework.context.ConfigurableApplicationContext
-import org.springframework.context.EnvironmentAware
-import org.springframework.context.ResourceLoaderAware
-import org.springframework.context.annotation.AnnotationConfigUtils
-import org.springframework.context.annotation.ConfigurationClassPostProcessor
-import org.springframework.core.Ordered
-import org.springframework.core.env.Environment
-import org.springframework.core.env.EnvironmentCapable
-import org.springframework.core.env.StandardEnvironment
-import org.springframework.core.io.ResourceLoader
+import org.grails.datastore.gorm.plugin.support.DatastoreConfigurationPostProcessor
 
 /**
  * Reads {@link HibernateDatastoreConfiguration} into a context that is not a Grails application, building the
  * datastore from a given {@link HibernateDatastoreSetup}, so that such a context has the beans a Grails application
  * gets from the plugin, registered under the same rule: each only when the context has no bean of its name.
- *
- * <p>It registers the setup as a singleton and the configuration class as a bean definition, each only when the
- * registry has nothing under its name, and reads the configuration with a configuration class post-processor of its
- * own, which reads only the configuration classes the context has not read yet. It leaves a registry that already
- * has the configuration class, as a Grails application does once it has read the plugin's auto-configuration, as it
- * is.</p>
  *
  * <p>It runs after the context's own configuration class post-processor, so the configuration sees the beans the
  * configuration classes of the context declare, and before the post-processor that registers the {@code dataSource}
@@ -57,8 +35,7 @@ import org.springframework.core.io.ResourceLoader
  * @since 10.0
  */
 @CompileStatic
-class HibernateDatastoreConfigurationPostProcessor implements BeanDefinitionRegistryPostProcessor, Ordered,
-        EnvironmentAware, ResourceLoaderAware, BeanClassLoaderAware {
+class HibernateDatastoreConfigurationPostProcessor extends DatastoreConfigurationPostProcessor {
 
     /** The name the post-processor is registered under. */
     static final String BEAN_NAME = 'hibernateDatastoreConfigurationPostProcessor'
@@ -69,84 +46,8 @@ class HibernateDatastoreConfigurationPostProcessor implements BeanDefinitionRegi
     /** What the datastore is built from. */
     final HibernateDatastoreSetup setup
 
-    private Environment environment
-    private ResourceLoader resourceLoader
-    private ClassLoader classLoader = HibernateDatastoreConfigurationPostProcessor.classLoader
-
     HibernateDatastoreConfigurationPostProcessor(HibernateDatastoreSetup setup) {
+        super(HibernateDatastoreConfiguration, HibernateDatastoreSetup.BEAN_NAME, setup)
         this.setup = setup
-    }
-
-    @Override
-    void setEnvironment(Environment environment) {
-        this.environment = environment
-    }
-
-    @Override
-    void setResourceLoader(ResourceLoader resourceLoader) {
-        this.resourceLoader = resourceLoader
-    }
-
-    @Override
-    void setBeanClassLoader(ClassLoader classLoader) {
-        this.classLoader = classLoader
-    }
-
-    @Override
-    void postProcessBeanDefinitionRegistry(BeanDefinitionRegistry registry) throws BeansException {
-        read(registry)
-    }
-
-    @Override
-    void postProcessBeanFactory(ConfigurableListableBeanFactory beanFactory) throws BeansException {
-    }
-
-    /**
-     * Reads the configuration into the registry, unless the registry already has it. The configuration is read into
-     * the bean factory of an application context, which holds its singletons as well as its bean definitions.
-     *
-     * @param context the registry of the context, or the context
-     */
-    void read(BeanDefinitionRegistry context) {
-        BeanDefinitionRegistry registry = context
-        if (context instanceof ConfigurableApplicationContext &&
-                ((ConfigurableApplicationContext) context).beanFactory instanceof BeanDefinitionRegistry) {
-            registry = (BeanDefinitionRegistry) ((ConfigurableApplicationContext) context).beanFactory
-        }
-        if (registry.containsBeanDefinition(CONFIGURATION_BEAN_NAME)) {
-            return
-        }
-        if (registry instanceof SingletonBeanRegistry && HibernateDatastoreBeanDefinitionRegistrar.isMissing(registry, HibernateDatastoreSetup.BEAN_NAME)) {
-            ((SingletonBeanRegistry) registry).registerSingleton(HibernateDatastoreSetup.BEAN_NAME, setup)
-        }
-        // qualifiers of the parameters of the configuration's bean methods are honoured only by the candidate resolver
-        // this installs, each processor being registered only where the context does not have it yet
-        AnnotationConfigUtils.registerAnnotationConfigProcessors(registry)
-        registry.registerBeanDefinition(CONFIGURATION_BEAN_NAME, new RootBeanDefinition(HibernateDatastoreConfiguration))
-
-        ConfigurationClassPostProcessor configurationReader = new ConfigurationClassPostProcessor()
-        configurationReader.environment = environmentOf(context)
-        if (resourceLoader != null) {
-            configurationReader.resourceLoader = resourceLoader
-        }
-        else if (context instanceof ResourceLoader) {
-            configurationReader.resourceLoader = (ResourceLoader) context
-        }
-        configurationReader.beanClassLoader = classLoader
-        configurationReader.processConfigBeanDefinitions(registry)
-    }
-
-    @Override
-    int getOrder() {
-        // after the PriorityOrdered configuration class post-processor of the context, and before the registrar of
-        // the default data source, which runs at HIGHEST_PRECEDENCE + 100
-        HIGHEST_PRECEDENCE + 50
-    }
-
-    private Environment environmentOf(BeanDefinitionRegistry registry) {
-        if (environment != null) {
-            return environment
-        }
-        registry instanceof EnvironmentCapable ? ((EnvironmentCapable) registry).environment : new StandardEnvironment()
     }
 }
