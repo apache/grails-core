@@ -109,6 +109,11 @@ class AwaitablePromiseFactorySpec extends Specification {
         executor.shutdownNow()
     }
 
+    void 'a task runs on a virtual thread by default'() {
+        expect:
+        Promises.createPromise { Thread.currentThread().virtual }.get(30, TimeUnit.SECONDS)
+    }
+
     void 'an unfulfilled promise is a dataflow variable completed by accept'() {
         given:
         Promise<String> promise = Promises.createPromise(String)
