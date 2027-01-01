@@ -357,15 +357,7 @@ class MyErrorsStrategy extends DefaultErrorsStrategy {
 }
 ----
 
-[source,groovy]
-.grails-app/conf/spring/resources.groovy
-----
-import com.myapp.MyErrorsStrategy
-
-beans = {
-   uiErrorsStrategy(MyErrorsStrategy)
-}
-----
+Register the class as the `uiErrorsStrategy` bean and it is used in place of the default.
 
 The `ErrorsStrategy` and `PropertiesStrategy` methods of `SpringSecurityUiService`, such as `handleException` and `setProperties`, handle errors and properties the way `DefaultErrorsStrategy` and `DefaultPropertiesStrategy` do, whichever strategy beans are registered, with the class mappings of the `uiPropertiesStrategy` bean. A strategy of your own can therefore hand a call to the `springSecurityUiService` bean to have it handled the default way. The plugin's controllers, tag library and service handle errors and properties through the strategy beans, so overriding these methods in a subclass of `SpringSecurityUiService` does not change how they are handled: override them in a strategy instead.
 
