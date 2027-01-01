@@ -57,7 +57,10 @@ class RxPromiseFactory extends AbstractPromiseFactory {
     }
 
     /**
-     * @param scheduler the scheduler the tasks of the promises run on
+     * @param scheduler the scheduler the tasks of the promises run on. For {@code cancel(true)} to interrupt a
+     * running task on a scheduler that wraps an executor, create the scheduler with
+     * {@code Schedulers.from(executor, true)}: RxJava does not interrupt the tasks of
+     * {@code Schedulers.from(executor)}, which run to their end
      * @since 9.0
      */
     RxPromiseFactory(Scheduler scheduler) {

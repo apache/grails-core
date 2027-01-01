@@ -1797,6 +1797,8 @@ Events of `grails-events-rxjava3`, as every other event bus delivers them:
 * The subscribers of an event are called one after another, in the order they subscribed. Each subscriber was called independently of the others, so two subscribers of one event could run at the same time.
 * A subscriber that throws stays subscribed. Its subscription ended, and it received no later event.
 * A request sent with `sendAndReceive` also reaches the subscribers that are not closures, which do not reply. It did not reach them, and it ended their subscriptions.
+* An event goes to the subscribers its id has when the event is delivered, so a subscriber added while the event waits for a subscriber that is busy receives it. It went to the subscribers the id had when it was published.
+* Cancelling a subscription does not interrupt its subscriber, so a call that is running finishes. It interrupted the thread of that call.
 
 Two more changes to the event bus:
 
@@ -1813,6 +1815,7 @@ Two more changes to the event bus:
 * Where `waitAll` with a timeout relied on each promise having that long, give the list the time all of them need, or call `get(timeout, unit)` on each promise.
 * Where two subscribers of one event must not wait for each other, move the work that takes long out of the subscriber, for example into a task.
 * A subscriber that must receive no more events after it failed cancels the `Subscription` that `on` or `subscribe` returned.
+* A subscriber that relied on being interrupted when its `Subscription` is cancelled ends its work itself, for example by checking `isCancelled()` on that subscription.
 * A class that extends `RxEventBus` can no longer read its `subjects` map, which is gone.
 * No setting restores the previous results.
 

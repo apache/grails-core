@@ -34,6 +34,7 @@ import reactor.core.publisher.Mono
 import reactor.core.scheduler.Scheduler
 
 import grails.async.Promise
+import org.grails.async.factory.future.CompletableFuturePromise
 
 /**
  * Promise based on Project Reactor
@@ -98,8 +99,17 @@ class ReactorPromise<T> implements Promise<T> {
 
     private Disposable subscribe(Mono<?> source) {
         source.subscribe({ Object value ->
-            value instanceof Failure ? future.completeExceptionally(((Failure) value).cause) : future.complete(value)
-        }, { Throwable failure -> future.completeExceptionally(failure) })
+            value instanceof Failure ? fail(((Failure) value).cause) : future.complete(value)
+        }, { Throwable failure -> fail(failure) })
+    }
+
+    /**
+     * Fails this promise with the failure a task or a callback ended with. Code that waits for another future
+     * throws the failure of that future inside a {@code CompletionException} or an {@link ExecutionException},
+     * and the promise fails with the failure itself, as with the default and Groovy promise factories.
+     */
+    private boolean fail(Throwable failure) {
+        return future.completeExceptionally(CompletableFuturePromise.unwrap(failure))
     }
 
     /**

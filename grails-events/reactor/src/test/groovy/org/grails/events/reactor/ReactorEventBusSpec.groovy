@@ -823,6 +823,67 @@ class ReactorEventBusSpec extends Specification {
             'Reactor bus' | { ExecutorService pool -> new ReactorEventBus(Schedulers.fromExecutorService(pool)) }
     }
 
+    void 'cancelling a subscription of the #type lets a call that is running finish'() {
+        given: 'a subscriber that waits, and records how its wait ended'
+            ExecutorService executor = Executors.newSingleThreadExecutor()
+            EventBus bus = busOn(executor)
+            def entered = new CountDownLatch(1)
+            def release = new CountDownLatch(1)
+            def ended = new LinkedBlockingQueue<String>()
+            Subscription subscription = bus.on('test') {
+                entered.countDown()
+                try {
+                    release.await(60, TimeUnit.SECONDS)
+                    ended.add('finished')
+                }
+                catch (InterruptedException ignored) {
+                    ended.add('interrupted')
+                }
+            }
+
+        when: 'the subscription is cancelled while the subscriber handles an event'
+            bus.notify('test', 1)
+            boolean busy = entered.await(30, TimeUnit.SECONDS)
+            subscription.cancel()
+            String atOnce = ended.poll(1, TimeUnit.SECONDS)
+            release.countDown()
+
+        then: 'the call is not interrupted, and ends when the subscriber returns'
+            busy
+            subscription.cancelled
+            atOnce == null
+            ended.poll(30, TimeUnit.SECONDS) == 'finished'
+
+        cleanup:
+            release.countDown()
+            if (bus instanceof Closeable) {
+                ((Closeable) bus).close()
+            }
+            executor.shutdownNow()
+
+        where:
+            type                         | busOn
+            'Reactor bus'                | { ExecutorService pool -> new ReactorEventBus() }
+            'Reactor bus on an executor' | { ExecutorService pool -> new ReactorEventBus(Schedulers.fromExecutorService(pool)) }
+            'default bus on an executor' | { ExecutorService pool -> new ExecutorEventBus(pool) }
+    }
+
+    void 'the scheduler Reactor provides calls the subscribers on platform threads unless Reactor is set to use virtual ones'() {
+        given:
+            def bus = new ReactorEventBus()
+            def virtual = new LinkedBlockingQueue<Boolean>()
+            bus.on('test') { virtual.add(Thread.currentThread().virtual) }
+
+        when:
+            bus.notify('test', 1)
+
+        then:
+            virtual.poll(30, TimeUnit.SECONDS) == Schedulers.DEFAULT_BOUNDED_ELASTIC_ON_VIRTUAL_THREADS
+
+        cleanup:
+            bus.close()
+    }
+
     void 'the #type holds nothing of an event it has delivered, #state'() {
         given: 'a bus with a subscriber to an event and one that replies to a request'
             def executor = Executors.newSingleThreadExecutor()

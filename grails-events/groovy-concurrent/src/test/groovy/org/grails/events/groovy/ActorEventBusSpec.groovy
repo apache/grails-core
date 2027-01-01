@@ -19,6 +19,7 @@
 package org.grails.events.groovy
 
 import java.lang.ref.WeakReference
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.LinkedBlockingQueue
@@ -213,6 +214,130 @@ class ActorEventBusSpec extends Specification {
 
         then:
         thrown(IllegalStateException)
+    }
+
+    void 'cancelling a subscription of the #type lets a call that is running finish'() {
+        given: 'a subscriber that waits, and records how its wait ended'
+        ExecutorService executor = Executors.newSingleThreadExecutor()
+        ActorEventBus eventBus = busOn(executor)
+        def entered = new CountDownLatch(1)
+        def release = new CountDownLatch(1)
+        def ended = new LinkedBlockingQueue<String>()
+        Subscription subscription = eventBus.on('test') {
+            entered.countDown()
+            try {
+                release.await(60, TimeUnit.SECONDS)
+                ended.add('finished')
+            }
+            catch (InterruptedException ignored) {
+                ended.add('interrupted')
+            }
+        }
+
+        when: 'the subscription is cancelled while the subscriber handles an event'
+        eventBus.notify('test', 1)
+        boolean busy = entered.await(30, TimeUnit.SECONDS)
+        subscription.cancel()
+        String atOnce = ended.poll(1, TimeUnit.SECONDS)
+        release.countDown()
+
+        then: 'the call is not interrupted, and ends when the subscriber returns'
+        busy
+        subscription.cancelled
+        atOnce == null
+        ended.poll(30, TimeUnit.SECONDS) == 'finished'
+
+        cleanup:
+        release.countDown()
+        eventBus.close()
+        executor.shutdownNow()
+
+        where:
+        type                               | busOn
+        'actor bus'                        | { ExecutorService pool -> new ActorEventBus() }
+        'actor bus on a supplied executor' | { ExecutorService pool -> new ActorEventBus(pool) }
+    }
+
+    void 'an event that waits on the #type goes to the subscribers the event has when it is delivered'() {
+        given: 'a subscriber that is busy with a first event'
+        ExecutorService executor = Executors.newSingleThreadExecutor()
+        ActorEventBus eventBus = busOn(executor)
+        def entered = new CountDownLatch(1)
+        def release = new CountDownLatch(1)
+        def received = new LinkedBlockingQueue<String>()
+        Subscription busySubscription = eventBus.on('test') { String data ->
+            if (data == 'first') {
+                entered.countDown()
+                release.await(60, TimeUnit.SECONDS)
+            }
+            received.add("busy subscriber: $data".toString())
+        }
+
+        when: 'a second event is published, then the subscription is cancelled and another subscriber is added'
+        eventBus.notify('test', 'first')
+        boolean busy = entered.await(30, TimeUnit.SECONDS)
+        eventBus.notify('test', 'second')
+        busySubscription.cancel()
+        eventBus.on('test') { String data -> received.add("added subscriber: $data".toString()) }
+        release.countDown()
+
+        then: 'the second event reaches the subscriber that was added, not the one that was cancelled'
+        busy
+        received.poll(30, TimeUnit.SECONDS) == 'busy subscriber: first'
+        received.poll(30, TimeUnit.SECONDS) == 'added subscriber: second'
+        received.poll(1, TimeUnit.SECONDS) == null
+
+        cleanup:
+        release.countDown()
+        eventBus.close()
+        executor.shutdownNow()
+
+        where:
+        type                               | busOn
+        'actor bus'                        | { ExecutorService pool -> new ActorEventBus() }
+        'actor bus on a supplied executor' | { ExecutorService pool -> new ActorEventBus(pool) }
+    }
+
+    /**
+     * The actor bus delivers the events of all ids one at a time, where the RxJava 3 and Reactor buses deliver
+     * the events of each id one at a time, and those of another id meanwhile.
+     */
+    void 'a subscriber of the #type that has not returned holds back the events of every id'() {
+        given: 'a subscriber to one id that is busy, and a subscriber to another id'
+        ExecutorService executor = Executors.newSingleThreadExecutor()
+        ActorEventBus eventBus = busOn(executor)
+        def entered = new CountDownLatch(1)
+        def release = new CountDownLatch(1)
+        def received = new LinkedBlockingQueue<String>()
+        eventBus.on('slow') {
+            entered.countDown()
+            release.await(60, TimeUnit.SECONDS)
+            received.add('slow')
+        }
+        eventBus.on('other') { received.add('other') }
+
+        when: 'an event of the other id is published while the subscriber is busy'
+        eventBus.notify('slow', 1)
+        boolean busy = entered.await(30, TimeUnit.SECONDS)
+        eventBus.notify('other', 1)
+        String meanwhile = received.poll(1, TimeUnit.SECONDS)
+        release.countDown()
+
+        then: 'it is delivered once the subscriber has returned'
+        busy
+        meanwhile == null
+        received.poll(30, TimeUnit.SECONDS) == 'slow'
+        received.poll(30, TimeUnit.SECONDS) == 'other'
+
+        cleanup:
+        release.countDown()
+        eventBus.close()
+        executor.shutdownNow()
+
+        where:
+        type                               | busOn
+        'actor bus'                        | { ExecutorService pool -> new ActorEventBus() }
+        'actor bus on a supplied executor' | { ExecutorService pool -> new ActorEventBus(pool) }
     }
 
     void 'the #type holds nothing of an event it has delivered, #state'() {

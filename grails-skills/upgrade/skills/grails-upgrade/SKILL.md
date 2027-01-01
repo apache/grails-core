@@ -692,6 +692,8 @@ Why they change: a promise factory and an event bus are implementations of one A
 - The subscribers of an event are called one after another, in the order they subscribed; they were called independently, so two could run at once. Where two subscribers of one event must not wait for each other, move the slow work out of the subscriber, for example into a task.
 - A subscriber that throws stays subscribed; its subscription ended. A subscriber that must receive nothing more after it failed cancels the `Subscription` that `on` or `subscribe` returned.
 - `sendAndReceive` also reaches subscribers that are not closures, which do not reply; it did not reach them and ended their subscriptions.
+- An event goes to the subscribers its id has when the event is delivered, so a subscriber added while the event waits for a busy subscriber receives it; it went to the subscribers the id had when it was published.
+- Cancelling a subscription does not interrupt its subscriber, so a call that is running finishes; it interrupted the thread of that call. A subscriber that relied on being interrupted ends its work itself, for example by checking `isCancelled()` on that subscription.
 - An interpolated id names the same event as the plain string, and `RxEventBus` is `Closeable` and closed with the application context. A class that extends `RxEventBus` can no longer read its `subjects` map.
 
 ## Subqueries in MongoDB where queries
