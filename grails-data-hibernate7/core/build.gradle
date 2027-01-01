@@ -136,6 +136,15 @@ sourceSets {
     }
 }
 
+tasks.named('compileTestGroovy', GroovyCompile).configure {
+    // 500+ test sources / 1,390+ @Entity classes hold ~2.03 GB of live AST and bytecode
+    // in a single CompilationUnit, exceeding CompilePlugin's -Xmx2G cap. Set via jvmArgs
+    // (not memoryMaximumSize) because CompilePlugin puts -Xmx2G in options.forkOptions.jvmArgs,
+    // which Gradle's BaseForkOptionsConverter applies after memoryMaximumSize;
+    // groovyOptions.forkOptions.jvmArgs is appended after it and wins.
+    groovyOptions.forkOptions.jvmArgs = ['-Xmx3G']
+}
+
 apply {
     from rootProject.layout.projectDirectory.file('gradle/hibernate7-test-config.gradle')
     from rootProject.layout.projectDirectory.file('gradle/grails-data-tck-config.gradle')

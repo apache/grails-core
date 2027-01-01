@@ -20,16 +20,24 @@ package org.grails.orm.hibernate.support;
 
 import java.io.Serial;
 import java.io.Serializable;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import jakarta.annotation.Nullable;
 
 import org.hibernate.Hibernate;
 import org.hibernate.HibernateException;
+import org.hibernate.engine.spi.EntityEntry;
+import org.hibernate.engine.spi.PersistenceContext;
+import org.hibernate.engine.spi.Status;
 import org.hibernate.event.internal.DefaultMergeEventListener;
 import org.hibernate.event.internal.DefaultPersistEventListener;
 import org.hibernate.event.internal.DefaultPersistOnFlushEventListener;
+import org.hibernate.event.spi.EventSource;
 import org.hibernate.event.spi.MergeContext;
 import org.hibernate.event.spi.MergeEvent;
 import org.hibernate.event.spi.MergeEventListener;
@@ -240,11 +248,26 @@ public class ClosureEventTriggeringInterceptor
     private void publishPersistEvent(PersistEvent hibernateEvent) {
         Object entity = getPersistEntity(hibernateEvent);
         if (entity != null && proxyHandler.isInitialized(entity)) {
-            activateDirtyChecking(entity);
+            if (!isManagedInSession(hibernateEvent, entity)) {
+                activateDirtyChecking(entity);
+            }
             org.grails.datastore.mapping.engine.event.PersistEvent grailsEvent =
                     new org.grails.datastore.mapping.engine.event.PersistEvent(this.datastore, entity);
             publishEvent(hibernateEvent, grailsEvent);
         }
+    }
+
+    private boolean isManagedInSession(PersistEvent hibernateEvent, Object entity) {
+        EventSource session = hibernateEvent.getSession();
+        if (session == null) {
+            return false;
+        }
+        PersistenceContext persistenceContext = session.getPersistenceContextInternal();
+        if (persistenceContext == null) {
+            return false;
+        }
+        Object target = proxyHandler != null ? proxyHandler.unwrap(entity) : entity;
+        return persistenceContext.getEntry(target) != null;
     }
 
     /**
@@ -338,9 +361,24 @@ public class ClosureEventTriggeringInterceptor
     @Override
     public void onPostLoad(PostLoadEvent hibernateEvent) {
         Object entity = hibernateEvent.getEntity();
-        activateDirtyChecking(entity);
+        if (!isReadOnly(hibernateEvent, entity)) {
+            activateDirtyChecking(entity);
+        }
         publishEvent(
                 hibernateEvent, new org.grails.datastore.mapping.engine.event.PostLoadEvent(this.datastore, entity));
+    }
+
+    private static boolean isReadOnly(PostLoadEvent hibernateEvent, Object entity) {
+        EventSource session = hibernateEvent.getSession();
+        if (session == null || entity == null) {
+            return false;
+        }
+        PersistenceContext persistenceContext = session.getPersistenceContextInternal();
+        if (persistenceContext == null) {
+            return false;
+        }
+        EntityEntry entry = persistenceContext.getEntry(entity);
+        return entry != null && entry.getStatus() == Status.READ_ONLY;
     }
 
     /**
@@ -522,16 +560,37 @@ public class ClosureEventTriggeringInterceptor
                     persistentEntity.getReflector().getDirtyCheckingState(unwrapped);
             if (dirtyCheckingState == null) {
                 dirtyCheckable.trackChanges();
-                for (Embedded<?> association : persistentEntity.getEmbedded()) {
-                    if (DirtyCheckable.class.isAssignableFrom(association.getType())) {
-                        Object embedded = association.getReader().read(unwrapped);
-                        if (embedded != null) {
-                            DirtyCheckable embeddedCheck = (DirtyCheckable) embedded;
-                            if (embeddedCheck.listDirtyPropertyNames().isEmpty()) {
-                                embeddedCheck.trackChanges();
-                            }
-                        }
-                    }
+                activateEmbeddedDirtyChecking(persistentEntity, unwrapped, null);
+            }
+        }
+    }
+
+    private static void activateEmbeddedDirtyChecking(
+            PersistentEntity persistentEntity, Object instance, Set<Object> visited) {
+        List<Embedded> associations = persistentEntity.getEmbedded();
+        if (associations.isEmpty()) {
+            return;
+        }
+        for (Embedded<?> association : associations) {
+            PersistentEntity embeddedEntity = association.getAssociatedEntity();
+            boolean hasNestedEmbedded = embeddedEntity != null && !embeddedEntity.getEmbedded().isEmpty();
+            if (!DirtyCheckable.class.isAssignableFrom(association.getType()) && !hasNestedEmbedded) {
+                continue;
+            }
+            Object embedded = association.getReader().read(instance);
+            if (embedded == null) {
+                continue;
+            }
+            if (embedded instanceof DirtyCheckable embeddedCheck &&
+                    embeddedCheck.listDirtyPropertyNames().isEmpty()) {
+                embeddedCheck.trackChanges();
+            }
+            if (hasNestedEmbedded) {
+                if (visited == null) {
+                    visited = Collections.newSetFromMap(new IdentityHashMap<>());
+                }
+                if (visited.add(embedded)) {
+                    activateEmbeddedDirtyChecking(embeddedEntity, embedded, visited);
                 }
             }
         }

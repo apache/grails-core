@@ -468,6 +468,8 @@ public class HibernateTransactionManager extends AbstractPlatformTransactionMana
         }
 
         SessionImplementor session = null;
+        boolean hibTxStarted = false;
+        boolean connectionHolderBound = false;
 
         try {
             if (!txObject.hasSessionHolder() || txObject.getSessionHolder().isSynchronizedWithTransaction()) {
@@ -529,15 +531,28 @@ public class HibernateTransactionManager extends AbstractPlatformTransactionMana
                 // As of 5.1, we're also setting Hibernate's read-only entity mode by default.
                 session.setDefaultReadOnly(true);
             }
-
-            if (!definition.isReadOnly() && !txObject.isNewSession()) {
+            else if (definition.isReadOnly() && !txObject.isNewSession()) {
+                // Apply Hibernate's read-only entity mode for the duration of a read-only
+                // transaction on a pre-bound (e.g. OSIV) session, restoring it on completion.
+                if (!session.isDefaultReadOnly()) {
+                    txObject.getSessionHolder().setPreviousDefaultReadOnly(Boolean.FALSE);
+                    session.setDefaultReadOnly(true);
+                }
+            }
+            else if (!definition.isReadOnly() && !txObject.isNewSession()) {
                 // We need AUTO or COMMIT for a non-read-only transaction.
                 FlushMode flushMode = session.getHibernateFlushMode();
                 if (FlushMode.MANUAL.equals(flushMode)) {
                     session.setHibernateFlushMode(FlushMode.AUTO);
                     txObject.getSessionHolder().setPreviousFlushMode(flushMode);
                 }
+                if (session.isDefaultReadOnly()) {
+                    txObject.getSessionHolder().setPreviousDefaultReadOnly(Boolean.TRUE);
+                    session.setDefaultReadOnly(false);
+                }
             }
+
+            prepareSessionForTransaction(session, txObject.getSessionHolder(), definition);
 
             Transaction hibTx;
 
@@ -554,6 +569,7 @@ public class HibernateTransactionManager extends AbstractPlatformTransactionMana
                 // Open a plain Hibernate transaction without specified timeout.
                 hibTx = session.beginTransaction();
             }
+            hibTxStarted = true;
 
             // Add the Hibernate transaction to the session holder.
             txObject.getSessionHolder().setTransaction(hibTx);
@@ -571,6 +587,7 @@ public class HibernateTransactionManager extends AbstractPlatformTransactionMana
                 }
                 TransactionSynchronizationManager.bindResource(getDataSource(), conHolder);
                 txObject.setConnectionHolder(conHolder);
+                connectionHolderBound = true;
             }
 
             // Bind the session holder to the thread.
@@ -595,8 +612,52 @@ public class HibernateTransactionManager extends AbstractPlatformTransactionMana
                     txObject.setSessionHolder(null);
                 }
             }
+            else if (session != null && txObject.hasSessionHolder()) {
+                SessionHolder holder = txObject.getSessionHolder();
+                try {
+                    if (hibTxStarted && session.getTransaction().getStatus() == TransactionStatus.ACTIVE) {
+                        session.getTransaction().rollback();
+                    }
+                }
+                catch (Throwable ex2) {
+                    logger.debug("Could not rollback Session after failed transaction begin", ex2);
+                }
+                finally {
+                    if (connectionHolderBound && getDataSource() != null &&
+                            TransactionSynchronizationManager.getResource(getDataSource()) == txObject.getConnectionHolder()) {
+                        TransactionSynchronizationManager.unbindResource(getDataSource());
+                        txObject.setConnectionHolder(null);
+                    }
+                    if (hibTxStarted) {
+                        holder.setTransaction(null);
+                    }
+                    if (holder.getPreviousFlushMode() != null) {
+                        session.setHibernateFlushMode(holder.getPreviousFlushMode());
+                        holder.setPreviousFlushMode(null);
+                    }
+                    if (holder.getPreviousDefaultReadOnly() != null) {
+                        session.setDefaultReadOnly(holder.getPreviousDefaultReadOnly());
+                        holder.setPreviousDefaultReadOnly(null);
+                    }
+                    resetConnectionAfterTransaction(txObject, session);
+                }
+            }
             throw new CannotCreateTransactionException("Could not open Hibernate Session for transaction", ex);
         }
+    }
+
+    /**
+     * Prepare the Hibernate {@link Session} for the transaction being started,
+     * after default flush mode and read-only settings have been applied and
+     * before the underlying Hibernate transaction is begun.
+     * <p>Invoked inside {@link #doBegin}'s {@code try} block so that any exception
+     * thrown here triggers full session and resource restoration.
+     * @param session the Hibernate Session for the transaction
+     * @param sessionHolder the corresponding SessionHolder
+     * @param definition the TransactionDefinition instance
+     */
+    protected void prepareSessionForTransaction(
+            Session session, SessionHolder sessionHolder, TransactionDefinition definition) {
     }
 
     @Override
@@ -719,6 +780,32 @@ public class HibernateTransactionManager extends AbstractPlatformTransactionMana
         }
 
         SessionImplementor session = txObject.getSessionHolder().getSession().unwrap(SessionImplementor.class);
+        resetConnectionAfterTransaction(txObject, session);
+
+        if (txObject.isNewSession()) {
+            if (logger.isDebugEnabled()) {
+                logger.debug("Closing Hibernate Session [" + session + "] after transaction");
+            }
+            SessionFactoryUtils.closeSession(session);
+        }
+        else {
+            if (logger.isDebugEnabled()) {
+                logger.debug("Not closing pre-bound Hibernate Session [" + session + "] after transaction");
+            }
+            if (txObject.getSessionHolder().getPreviousFlushMode() != null) {
+                session.setHibernateFlushMode(txObject.getSessionHolder().getPreviousFlushMode());
+            }
+            if (txObject.getSessionHolder().getPreviousDefaultReadOnly() != null) {
+                session.setDefaultReadOnly(txObject.getSessionHolder().getPreviousDefaultReadOnly());
+            }
+            if (!this.allowResultAccessAfterCompletion && !this.hibernateManagedSession) {
+                disconnectOnCompletion(session);
+            }
+        }
+        txObject.getSessionHolder().clear();
+    }
+
+    private void resetConnectionAfterTransaction(HibernateTransactionObject txObject, SessionImplementor session) {
         if (txObject.needsConnectionReset() &&
                 session.getJdbcCoordinator().getLogicalConnection().isPhysicallyConnected()) {
             // We're running with connection release mode ON_CLOSE: We're able to reset
@@ -740,25 +827,6 @@ public class HibernateTransactionManager extends AbstractPlatformTransactionMana
                 logger.debug("Could not reset JDBC Connection after transaction", ex);
             }
         }
-
-        if (txObject.isNewSession()) {
-            if (logger.isDebugEnabled()) {
-                logger.debug("Closing Hibernate Session [" + session + "] after transaction");
-            }
-            SessionFactoryUtils.closeSession(session);
-        }
-        else {
-            if (logger.isDebugEnabled()) {
-                logger.debug("Not closing pre-bound Hibernate Session [" + session + "] after transaction");
-            }
-            if (txObject.getSessionHolder().getPreviousFlushMode() != null) {
-                session.setHibernateFlushMode(txObject.getSessionHolder().getPreviousFlushMode());
-            }
-            if (!this.allowResultAccessAfterCompletion && !this.hibernateManagedSession) {
-                disconnectOnCompletion(session);
-            }
-        }
-        txObject.getSessionHolder().clear();
     }
 
     /**

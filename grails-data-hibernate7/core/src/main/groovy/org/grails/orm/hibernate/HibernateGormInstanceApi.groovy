@@ -49,9 +49,14 @@ import org.hibernate.SessionFactory
 import org.hibernate.collection.spi.PersistentCollection
 import org.hibernate.engine.spi.EntityEntry
 import org.hibernate.engine.spi.SessionImplementor
+import org.hibernate.metamodel.mapping.Association as HibernateAssociation
+import org.hibernate.metamodel.mapping.AttributeMapping
+import org.hibernate.metamodel.mapping.ForeignKeyDescriptor
 import org.hibernate.persister.entity.EntityPersister
 import org.hibernate.persister.entity.UnionSubclassEntityPersister
 import org.hibernate.query.QueryFlushMode
+import org.hibernate.type.ManyToOneType
+import org.hibernate.type.Type
 
 import org.springframework.beans.BeanWrapperImpl
 import org.springframework.beans.InvalidPropertyException
@@ -64,6 +69,7 @@ import org.grails.datastore.gorm.GormInstanceApi
 import org.grails.datastore.gorm.GormValidateable
 import org.grails.datastore.gorm.internal.RefreshLockArguments
 import org.grails.datastore.mapping.core.Datastore
+import org.grails.datastore.mapping.dirty.checking.DirtyCheckable
 import org.grails.datastore.mapping.engine.event.ValidationEvent
 import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.PersistentProperty
@@ -156,9 +162,10 @@ class HibernateGormInstanceApi<D> extends GormInstanceApi<D> {
                     }
                     return null
                 }
-                setObjectToReadWrite(target)
             }
         }
+
+        setObjectToReadWrite(target)
 
         autoRetrieveAssociations datastore, domainClass, target
 
@@ -373,6 +380,7 @@ class HibernateGormInstanceApi<D> extends GormInstanceApi<D> {
                 // a second PersistentCollection for the same role+key ("two representations").
                 // Just use the entity as-is; dirty-checking + cascade will handle children.
                 merged = target
+                initializeDirtyCheckingFromLoadedState(session, target)
             } else {
                 reconcileCollections(session, target)
                 merged = (D) session.merge(target)
@@ -631,6 +639,105 @@ class HibernateGormInstanceApi<D> extends GormInstanceApi<D> {
 
     void setObjectToReadWrite(Object target) {
         GrailsHibernateUtil.setObjectToReadWrite(target, sessionFactory)
+    }
+
+    private void initializeDirtyCheckingFromLoadedState(Session session, Object target) {
+        if (!Hibernate.isInitialized(target)) {
+            return
+        }
+        Object unwrapped = Hibernate.unproxy(target)
+        if (!(unwrapped instanceof DirtyCheckable)) {
+            return
+        }
+        PersistentEntity entity = datastore.mappingContext.getPersistentEntity(unwrapped.getClass().name) ?: persistentEntity
+        if (entity.reflector.getDirtyCheckingState(unwrapped) != null) {
+            return
+        }
+
+        DirtyCheckable dirtyCheckable = (DirtyCheckable) unwrapped
+        SessionImplementor sessionImpl = (SessionImplementor) session
+        EntityEntry entry = sessionImpl.persistenceContextInternal.getEntry(unwrapped)
+        Object[] loadedState = entry?.loadedState
+        if (entry != null && loadedState != null) {
+            EntityPersister persister = entry.persister
+            Object[] currentValues = persister.getValues(unwrapped)
+            int[] dirtyIndices = persister.findDirty(currentValues, loadedState, unwrapped, sessionImpl)
+            Map<String, Object> changedProperties = new LinkedHashMap<>()
+            String[] propertyNames = persister.getPropertyNames()
+            if (dirtyIndices != null) {
+                for (int index : dirtyIndices) {
+                    changedProperties.put(propertyNames[index], loadedState[index])
+                }
+            }
+            // ManyToOneType.isDirty compares identifiers, so a newly assigned transient entity (id == null)
+            // replacing a null FK association is omitted by findDirty; seed it explicitly here.
+            // Restrict to updatable FK-owning associations so inverse hasOne/OneToOne associations are not
+            // marked dirty when unchanged.
+            Type[] propertyTypes = persister.getPropertyTypes()
+            boolean[] updateability = persister.getPropertyUpdateability()
+            for (int i = 0; i < propertyTypes.length; i++) {
+                if (isUpdatableForeignKeyAssociation(persister, propertyTypes[i], propertyNames[i], updateability, i)
+                        && (loadedState[i] == null) != (currentValues[i] == null)) {
+                    changedProperties.putIfAbsent(propertyNames[i], loadedState[i])
+                }
+            }
+            dirtyCheckable.trackChanges(changedProperties)
+        } else {
+            dirtyCheckable.trackChanges()
+            dirtyCheckable.markDirty()
+        }
+        activateEmbeddedDirtyChecking(entity, unwrapped, null)
+    }
+
+    private static boolean isUpdatableForeignKeyAssociation(
+            EntityPersister persister,
+            Type type,
+            String propertyName,
+            boolean[] updateability,
+            int index) {
+        if (!(type instanceof ManyToOneType)) {
+            return false
+        }
+        if (updateability != null && index < updateability.length && !updateability[index]) {
+            return false
+        }
+        AttributeMapping attributeMapping = persister.findAttributeMapping(propertyName)
+        if (attributeMapping instanceof HibernateAssociation) {
+            return ((HibernateAssociation) attributeMapping).sideNature == ForeignKeyDescriptor.Nature.KEY
+        }
+        return true
+    }
+
+    private static void activateEmbeddedDirtyChecking(PersistentEntity entity, Object instance, Set<Object> visited) {
+        List<Embedded> associations = entity.embedded
+        if (associations.isEmpty()) {
+            return
+        }
+        for (Embedded<?> association : associations) {
+            PersistentEntity embeddedEntity = association.associatedEntity
+            boolean hasNestedEmbedded = embeddedEntity != null && !embeddedEntity.embedded.isEmpty()
+            if (!DirtyCheckable.isAssignableFrom(association.type) && !hasNestedEmbedded) {
+                continue
+            }
+            Object embedded = association.reader.read(instance)
+            if (embedded == null) {
+                continue
+            }
+            if (embedded instanceof DirtyCheckable) {
+                DirtyCheckable embeddedCheck = (DirtyCheckable) embedded
+                if (embeddedCheck.listDirtyPropertyNames().isEmpty()) {
+                    embeddedCheck.trackChanges()
+                }
+            }
+            if (hasNestedEmbedded) {
+                if (visited == null) {
+                    visited = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>())
+                }
+                if (visited.add(embedded)) {
+                    activateEmbeddedDirtyChecking(embeddedEntity, embedded, visited)
+                }
+            }
+        }
     }
 
     void setObjectToReadOnly(Object target) {

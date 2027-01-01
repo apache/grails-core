@@ -60,6 +60,7 @@ name,description,default value
 `hibernate.cache.use_query_cache`, Enables the query cache, `false`
 `hibernate.configLocations`, Location of additional Hibernate XML configuration files, `null`
 `hibernate.packagesToScan`, Specify packages to search for autodetection of your entity classes in the classpath, `null`
+`hibernate.query.in_clause_parameter_padding`, Whether Hibernate pads `IN`-clause parameter lists to powers of two for query plan reuse, `true`
 `hibernate.grails.proxy.lazy_to_string`, Whether `toString()` on an uninitialized proxy avoids initializing it (see Proxies and toString()), `false`
 |===
 

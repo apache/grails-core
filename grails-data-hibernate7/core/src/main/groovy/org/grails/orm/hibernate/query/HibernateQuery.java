@@ -78,6 +78,7 @@ import org.springframework.dao.InvalidDataAccessApiUsageException;
 import grails.gorm.DetachedCriteria;
 import org.grails.datastore.gorm.query.criteria.DetachedAssociationCriteria;
 import org.grails.datastore.mapping.core.Datastore;
+import org.grails.datastore.mapping.dirty.checking.DirtyCheckable;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.types.Association;
@@ -975,6 +976,52 @@ public class HibernateQuery extends Query {
             for (Object instance : loaded) {
                 if (!reached.contains(instance) && isMutable(context, instance)) {
                     session.setReadOnly(instance, defaultReadOnly);
+                    if (!defaultReadOnly) {
+                        activateDirtyChecking(instance);
+                    }
+                }
+            }
+        }
+    }
+
+    private void activateDirtyChecking(Object instance) {
+        if (!(instance instanceof DirtyCheckable dirtyCheckable)) {
+            return;
+        }
+        dirtyCheckable.trackChanges();
+        PersistentEntity persistentEntity = getSession().getMappingContext()
+                .getPersistentEntity(Hibernate.getClass(instance).getName());
+        if (persistentEntity != null) {
+            activateEmbeddedDirtyChecking(persistentEntity, instance, null);
+        }
+    }
+
+    private static void activateEmbeddedDirtyChecking(
+            PersistentEntity persistentEntity, Object instance, Set<Object> visited) {
+        List<Embedded> associations = persistentEntity.getEmbedded();
+        if (associations.isEmpty()) {
+            return;
+        }
+        for (Embedded<?> association : associations) {
+            PersistentEntity embeddedEntity = association.getAssociatedEntity();
+            boolean hasNestedEmbedded = embeddedEntity != null && !embeddedEntity.getEmbedded().isEmpty();
+            if (!DirtyCheckable.class.isAssignableFrom(association.getType()) && !hasNestedEmbedded) {
+                continue;
+            }
+            Object embedded = association.getReader().read(instance);
+            if (embedded == null) {
+                continue;
+            }
+            if (embedded instanceof DirtyCheckable embeddedCheck &&
+                    embeddedCheck.listDirtyPropertyNames().isEmpty()) {
+                embeddedCheck.trackChanges();
+            }
+            if (hasNestedEmbedded) {
+                if (visited == null) {
+                    visited = Collections.newSetFromMap(new IdentityHashMap<>());
+                }
+                if (visited.add(embedded)) {
+                    activateEmbeddedDirtyChecking(embeddedEntity, embedded, visited);
                 }
             }
         }

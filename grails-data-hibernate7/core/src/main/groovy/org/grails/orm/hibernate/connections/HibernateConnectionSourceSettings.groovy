@@ -26,6 +26,7 @@ import groovy.transform.builder.SimpleStrategy
 import org.hibernate.CustomEntityDirtinessStrategy
 import org.hibernate.boot.model.naming.PhysicalNamingStrategy
 import org.hibernate.boot.model.naming.PhysicalNamingStrategySnakeCaseImpl
+import org.hibernate.cfg.AvailableSettings
 import org.hibernate.cfg.Configuration
 
 import org.springframework.core.io.Resource
@@ -260,6 +261,7 @@ class HibernateConnectionSourceSettings extends ConnectionSourceSettings {
             }
 
             props.put('hibernate.connection.handling_mode', 'DELAYED_ACQUISITION_AND_HOLD')
+            props.put(AvailableSettings.IN_CLAUSE_PARAMETER_PADDING, 'true')
 
             String prefix = 'hibernate'
             props.putAll(additionalProperties)

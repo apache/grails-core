@@ -19,18 +19,17 @@
 package org.grails.orm.hibernate.dirty
 
 import grails.gorm.annotation.Entity
+import grails.gorm.dirty.checking.DirtyCheck
 import grails.gorm.hibernate.HibernateEntity
 import grails.gorm.tests.HibernateGormDatastoreSpec
-import org.grails.datastore.mapping.dirty.checking.DirtyCheckable
 import org.hibernate.CustomEntityDirtinessStrategy
-import org.hibernate.Session
 import org.hibernate.engine.spi.SessionImplementor
 import org.hibernate.persister.entity.EntityPersister
 
 class GrailsEntityDirtinessStrategySpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
-        manager.registerDomainClasses(DSBook, DSEmbeddedEntity)
+        manager.registerDomainClasses(DSBook, DSEmbeddedEntity, DSNestedOwner)
     }
 
     def "canDirtyCheck returns true for DirtyCheckable"() {
@@ -142,6 +141,153 @@ class GrailsEntityDirtinessStrategySpec extends HibernateGormDatastoreSpec {
 
         then:
         !book.hasChanged()
+    }
+
+    def "flushing a session does not activate dirty tracking on Status.READ_ONLY entities"() {
+        given:
+        def nativeSession = sessionFactory.getCurrentSession()
+        def saved = new DSBook(title: "RO1").save(flush: true)
+        nativeSession.clear()
+
+        when:
+        DSBook readOnlyBook = DSBook.read(saved.id)
+        nativeSession.flush()
+        boolean hasChangedAfterFlush = readOnlyBook.hasChanged()
+        readOnlyBook.title = "RO2"
+
+        then:
+        nativeSession.isReadOnly(readOnlyBook)
+        hasChangedAfterFlush
+        readOnlyBook.listDirtyPropertyNames().isEmpty()
+    }
+
+    def "promoting an unchanged read-only entity to read-write and flushing does not execute a spurious UPDATE"() {
+        given:
+        def nativeSession = sessionFactory.getCurrentSession()
+        def saved = new DSBook(title: "Unchanged").save(flush: true)
+        Long bookId = saved.id
+        nativeSession.clear()
+        def stats = sessionFactory.statistics
+        stats.statisticsEnabled = true
+        stats.clear()
+
+        when:
+        DSBook readOnlyBook = DSBook.read(bookId)
+        long initialVersion = readOnlyBook.version
+        nativeSession.setReadOnly(readOnlyBook, false)
+        nativeSession.flush()
+        long updates = stats.entityUpdateCount
+        long versionAfterFlush = readOnlyBook.version
+        nativeSession.clear()
+        DSBook reloaded = DSBook.get(bookId)
+
+        then:
+        updates == 0L
+        versionAfterFlush == initialVersion
+        reloaded.version == initialVersion
+        reloaded.title == "Unchanged"
+
+        cleanup:
+        stats.statisticsEnabled = false
+    }
+
+    def "promoting a read-only entity to read-write before mutating persists the update on flush"() {
+        given:
+        def nativeSession = sessionFactory.getCurrentSession()
+        def saved = new DSBook(title: "Before").save(flush: true)
+        Long bookId = saved.id
+        nativeSession.clear()
+        def stats = sessionFactory.statistics
+        stats.statisticsEnabled = true
+        stats.clear()
+
+        when:
+        DSBook readOnlyBook = DSBook.read(bookId)
+        long initialVersion = readOnlyBook.version
+        nativeSession.setReadOnly(readOnlyBook, false)
+        readOnlyBook.title = "After"
+        nativeSession.flush()
+        long updates = stats.entityUpdateCount
+        nativeSession.clear()
+        DSBook reloaded = DSBook.get(bookId)
+
+        then:
+        updates == 1L
+        reloaded.title == "After"
+        reloaded.version == initialVersion + 1L
+
+        cleanup:
+        stats.statisticsEnabled = false
+    }
+
+    def "nested embedded mutation after deferred save(flush: false) is detected, persisted, and reset on flush"() {
+        given:
+        def nativeSession = sessionFactory.getCurrentSession()
+        def saved = new DSNestedOwner(
+                title: "NestedOwner",
+                detail: new DSNestedDetail(
+                        summary: "NestedSummary",
+                        address: new DSNestedAddress(city: "BeforeCity")
+                )
+        ).save(flush: true, failOnError: true)
+        Long ownerId = saved.id
+        nativeSession.clear()
+        def stats = sessionFactory.statistics
+        stats.statisticsEnabled = true
+        stats.clear()
+
+        when: "loading read-only, promoting via save(flush: false), mutating only the nested embedded city, and flushing twice"
+        DSNestedOwner owner = DSNestedOwner.read(ownerId)
+        owner.save(flush: false, failOnError: true)
+        owner.detail.address.city = "AfterCity"
+        boolean dirtyBeforeFlush = new GrailsEntityDirtinessStrategy().isDirty(owner, null, nativeSession)
+        nativeSession.flush()
+        long firstFlushUpdates = stats.entityUpdateCount
+        stats.clear()
+        nativeSession.flush()
+        long secondFlushUpdates = stats.entityUpdateCount
+        nativeSession.clear()
+        DSNestedOwner reloaded = DSNestedOwner.get(ownerId)
+
+        then:
+        dirtyBeforeFlush
+        firstFlushUpdates == 1L
+        secondFlushUpdates == 0L
+        reloaded.detail.address.city == "AfterCity"
+
+        cleanup:
+        stats.statisticsEnabled = false
+    }
+}
+
+@Entity
+class DSNestedOwner implements HibernateEntity<DSNestedOwner> {
+    Long id
+    String title
+    DSNestedDetail detail
+    static embedded = ['detail']
+    static constraints = {
+        title nullable: true
+        detail nullable: true
+    }
+}
+
+@DirtyCheck
+class DSNestedDetail {
+    String summary
+    DSNestedAddress address
+    static embedded = ['address']
+    static constraints = {
+        summary nullable: true
+        address nullable: true
+    }
+}
+
+@DirtyCheck
+class DSNestedAddress {
+    String city
+    static constraints = {
+        city nullable: true
     }
 }
 
