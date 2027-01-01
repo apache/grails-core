@@ -59,7 +59,7 @@ import grails.plugins.quartz.listeners.SessionBinderJobListener
  * <p>Runs as a {@link PriorityOrdered} post-processor with the highest precedence, so the
  * definitions exist before the auto-configurations are read.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @Slf4j
 @CompileStatic

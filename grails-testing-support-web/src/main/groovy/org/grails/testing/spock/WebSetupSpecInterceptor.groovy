@@ -246,8 +246,8 @@ class WebSetupSpecInterceptor implements IMethodInterceptor {
         // included plugin, such as the locale resolver grails.i18n.localeResolver configures. The URL mappings holder,
         // the link generator and the GSP beans of the framework or of an included plugin, such as the URL mappings
         // plugin's, which a test including the controllers or urlMappings plugin loads, are replaced: links follow the
-        // application's UrlMappings and absolute links start with grails.serverURL or http://localhost:8080, as in
-        // Grails 8, and views come from the test's views.
+        // application's UrlMappings and absolute links start with grails.serverURL or http://localhost:8080, as
+        // before, and views come from the test's views.
         Closure<Boolean> registersOwn = { String name, boolean replacing = false ->
             UnitTestBeans.registersOwn(beanFactory, name, replacing)
         }

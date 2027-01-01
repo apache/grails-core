@@ -54,7 +54,7 @@ import org.springframework.core.PriorityOrdered
  * before Spring parses the configuration classes, so the conditions of the auto-configurations see the
  * plugin beans.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @Slf4j
 @CompileStatic
