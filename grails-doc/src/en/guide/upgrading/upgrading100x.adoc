@@ -397,3 +397,12 @@ spring:
 +
 `setAllowCircularReferences(true)` on the `GrailsApp`, or `allowCircularReferences(true)` on a `GrailsAppBuilder`, does the same in code; the property, when it is set, wins. The property, set in `application.yml`, applies to the application's unit tests as well.
 * An application that already sets `spring.main.allow-circular-references` keeps its setting. One that sets it to `false` can remove the setting.
+
+==== 18. Spring Boot Finds the Auto-Configuration of GORM for Neo4j
+
+The auto-configuration of `grails-data-neo4j-spring-boot`, which sets up GORM for Neo4j in a Spring Boot application without Grails, was registered only in `META-INF/spring.factories`, which Spring Boot no longer reads for auto-configurations. A Spring Boot application with the module on its classpath therefore got no `Neo4jDatastore`, no `neo4jDatastoreTransactionManager` and no beans for its GORM data services, unless it imported `Neo4jAutoConfiguration` itself. The module now registers it in `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`, as the modules of GORM for Hibernate and GORM for MongoDB do, so such an application gets them from its `grails.neo4j` configuration. A Grails application, whose datastore the GORM for Neo4j plugin registers, does not depend on the module and is not affected.
+
+===== Required Actions
+
+* An application that imports `Neo4jAutoConfiguration` itself, with `@Import` or `@ImportAutoConfiguration`, can remove the import; keeping it changes nothing.
+* An application that has `grails-data-neo4j-spring-boot` on its classpath but builds its datastore itself keeps its own as long as it declares it as a `Neo4jDatastore` bean, because the auto-configuration backs off when the context has one. One that builds the datastore without declaring it as a bean, or that does not use GORM for Neo4j at all, removes the module, since the auto-configuration now creates a datastore for the server its `grails.neo4j` configuration names, `bolt://localhost:7687` by default, when the application starts.
