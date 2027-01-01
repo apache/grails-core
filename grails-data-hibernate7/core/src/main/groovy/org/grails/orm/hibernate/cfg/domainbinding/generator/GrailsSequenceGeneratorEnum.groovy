@@ -65,7 +65,7 @@ enum GrailsSequenceGeneratorEnum {
     }
 
     static Optional<GrailsSequenceGeneratorEnum> fromName(String name) {
-        return Optional.ofNullable(values().find { it.name == name })
+        return Optional.ofNullable(values().find { it.name.equalsIgnoreCase(name) })
     }
 
     protected static Generator getGenerator(

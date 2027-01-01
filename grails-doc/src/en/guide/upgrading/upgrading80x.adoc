@@ -5593,6 +5593,51 @@ As of Grails 8.0.2, when the async plugin is active, `GrailsWebRequest.lookup()`
 
 === Grails 8.0.3
 
+==== Hibernate 7 identifier generators and their ID sources
+
+With Hibernate 7, an `id` mapping whose `generator` is the fully qualified name of a custom Hibernate `Generator`
+class now constructs, configures and uses that class. Grails 8.0.0, 8.0.1 and 8.0.2 accepted the mapping but used the
+database's native generator instead. Recognized GORM strategy names such as `auto`, `seqhilo`, `guid`, `foreign` and
+`select` continue to use the native fallback; they are not treated as class names. A name that is neither a recognized
+strategy nor a loadable generator class now fails at startup instead of silently selecting native generation.
+
+Generator strategy names that differ only in case now select the named built-in strategy too. For example, `Assigned`
+now requires an assigned identifier, and `Sequence` uses its mapped sequence parameters. In Grails 8.0.0 through 8.0.2
+those spellings used native generation instead, which could change the generated ids and database objects.
+`Sequence`, `Hilo` and `Table` allocate ids using Hibernate's default schema and catalog unless the generator mapping
+specifies its own qualifier. For example, with `hibernate.default_schema=fleet`, `sequence_name: 'vehicle_seq'` uses
+`fleet.vehicle_seq`, even when the JDBC connection opens in another schema.
+
+Check lowercase `sequence`, `hilo`, `table` and `increment` mappings too. If the JDBC connection opens in a different
+schema from the Hibernate default, verify which existing sequence or table supplies the next ID before upgrading.
+For `increment` on a `tablePerConcreteClass` hierarchy, check the maximum ID across all concrete tables, not just the
+root table: a root maximum of 30 and a subclass maximum of 400 now give the next root instance ID 401, not 31.
+
+Also search domain mappings for class names and mixed-case built-in names in `id generator:`. A custom class must
+implement Hibernate's `Generator` contract and have a no-argument constructor. Mapping `params` are supplied when the
+generator is configured, and generators that produce database objects receive their export and initialization lifecycle
+callbacks. A custom class that extends Hibernate's `IdentityGenerator` also creates an identity column, so an entity can
+be saved without assigning its id.
+
+If a custom subclass of Hibernate's `IncrementGenerator` reads the maximum ID from a table outside the default schema,
+pass the table's schema to the generator explicitly. For example, with `hibernate.default_schema=fleet` and a table
+mapped to `archive.incbook`, set `params: [schema: 'archive']` on the `id` mapping so the generator reads `archive.incbook`.
+
+For an ordinary root entity, replacing an affected custom class name with explicit `native` keeps the database dialect's
+native generator; remove parameters that belonged only to the custom class. A `tablePerConcreteClass` root is different:
+explicit `native` is rewritten to `sequence-identity`, whereas the affected custom class name previously fell back directly
+to the dialect's native generator. Parameters understood by the sequence generator, such as `sequence_name`, can therefore
+name the sequence used after the replacement. Before changing such a hierarchy, compare the effective generator and its
+parameters and check whether the required sequence or other database objects already exist. No setting is needed to enable
+the corrected behavior, and no setting restores the native fallback while retaining the affected generator name.
+
+[source,groovy]
+----
+static mapping = {
+    id generator: 'native'
+}
+----
+
 ==== Log4j 2.25.6 serializes log events and messages in a new form
 
 Grails 8.0.3 manages Log4j 2.25.6 through Spring Boot 4.1.4 (up from 2.25.5 in Grails 8.0.1 and 8.0.2), which changes the `serialVersionUID` of `ParameterizedMessage`, `ObjectArrayMessage` and `SortedArrayStringMap`, the map that holds the data of a `MapMessage` such as `StringMapMessage` and the context data of a `Log4jLogEvent`. An object serialized by Log4j 2.25.5 or earlier that contains any of these classes cannot be deserialized by 2.25.6, and one serialized by 2.25.6 cannot be deserialized by 2.25.5 or earlier (failing with an `InvalidClassException`). This includes every `Log4jLogEvent`, whatever its message. A `SimpleMessage` or an `ObjectMessage` serialized on its own is read by both versions.

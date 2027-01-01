@@ -64,19 +64,14 @@ public class GrailsTableGenerator extends TableGenerator {
         var database = context.getDatabase();
 
         this.registerExportables(database);
-        // Get the Name record from the physical name
-        var physicalName = database.getDefaultNamespace().getPhysicalName();
 
-        // Use the record component accessors (catalog() and schema())
-        // instead of the deprecated getCatalog()/getSchema()
-        String catalog =
-                (physicalName.catalog() != null) ? physicalName.catalog().getCanonicalName() : null;
-
-        String schema = (physicalName.schema() != null) ? physicalName.schema().getCanonicalName() : null;
-
-        // Build the context and initialize templates
-        SqlStringGenerationContext context1 =
-                SqlStringGenerationContextImpl.fromExplicit(jdbcEnvironment, database, catalog, schema);
-        this.initialize(context1);
+        SqlStringGenerationContext sqlContext = context.getSqlStringGenerationContext();
+        if (sqlContext == null) {
+            var physicalName = database.getDefaultNamespace().getPhysicalName();
+            String catalog = physicalName.catalog() != null ? physicalName.catalog().getCanonicalName() : null;
+            String schema = physicalName.schema() != null ? physicalName.schema().getCanonicalName() : null;
+            sqlContext = SqlStringGenerationContextImpl.fromExplicit(jdbcEnvironment, database, catalog, schema);
+        }
+        this.initialize(sqlContext);
     }
 }
