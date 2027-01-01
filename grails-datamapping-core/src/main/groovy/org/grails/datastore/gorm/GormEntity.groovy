@@ -23,6 +23,8 @@ import groovy.transform.CompileStatic
 import groovy.transform.Generated
 import groovy.transform.NamedParam
 import groovy.transform.NamedParams
+import groovy.transform.stc.ClosureParams
+import groovy.transform.stc.SimpleType
 
 import jakarta.persistence.Transient
 
@@ -1171,7 +1173,7 @@ trait GormEntity<D> implements GormValidateable, DirtyCheckable, GormEntityApi<D
      * @return The result of the closure
      */
     @Generated
-    static <T> T withDatastoreSession(Closure<T> callable) {
+    static <T> T withDatastoreSession(@ClosureParams(value = SimpleType, options = 'org.grails.datastore.mapping.core.Session') Closure<T> callable) {
         currentGormStaticApi().withDatastoreSession(callable)
     }
 
@@ -1186,7 +1188,7 @@ trait GormEntity<D> implements GormValidateable, DirtyCheckable, GormEntityApi<D
      * @see #withNewTransaction(Map, Closure)
      */
     @Generated
-    static <T> T withTransaction(Closure<T> callable) {
+    static <T> T withTransaction(@ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T> callable) {
         currentGormStaticApi().withTransaction(callable)
     }
 
@@ -1200,7 +1202,7 @@ trait GormEntity<D> implements GormValidateable, DirtyCheckable, GormEntityApi<D
      * @see #withNewTransaction(Map, Closure)
      */
     @Generated
-    static <T> T withNewTransaction(Closure<T> callable) {
+    static <T> T withNewTransaction(@ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T> callable) {
         currentGormStaticApi().withNewTransaction(callable)
     }
 
@@ -1228,7 +1230,7 @@ trait GormEntity<D> implements GormValidateable, DirtyCheckable, GormEntityApi<D
      * @see #withTransaction(Closure)
      */
     @Generated
-    static <T> T withTransaction(Map transactionProperties, Closure<T> callable) {
+    static <T> T withTransaction(Map transactionProperties, @ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T> callable) {
         currentGormStaticApi().withTransaction(transactionProperties, callable)
     }
 
@@ -1258,7 +1260,7 @@ trait GormEntity<D> implements GormValidateable, DirtyCheckable, GormEntityApi<D
      * @see #withTransaction(Map, Closure)
      */
     @Generated
-    static <T> T withNewTransaction(Map transactionProperties, Closure<T> callable) {
+    static <T> T withNewTransaction(Map transactionProperties, @ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T> callable) {
         currentGormStaticApi().withNewTransaction(transactionProperties, callable)
     }
 
@@ -1269,7 +1271,7 @@ trait GormEntity<D> implements GormValidateable, DirtyCheckable, GormEntityApi<D
      * @return The result of the closure execution
      */
     @Generated
-    static <T> T withTransaction(TransactionDefinition definition, Closure<T> callable) {
+    static <T> T withTransaction(TransactionDefinition definition, @ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T> callable) {
         currentGormStaticApi().withTransaction(definition, callable)
     }
 

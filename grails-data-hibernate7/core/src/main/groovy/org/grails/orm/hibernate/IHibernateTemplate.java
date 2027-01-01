@@ -22,6 +22,8 @@ import java.io.Serializable;
 import java.util.Collection;
 
 import groovy.lang.Closure;
+import groovy.transform.stc.ClosureParams;
+import groovy.transform.stc.SimpleType;
 
 import org.hibernate.LockMode;
 import org.hibernate.SessionFactory;
@@ -73,9 +75,11 @@ public interface IHibernateTemplate {
 
     SessionFactory getSessionFactory();
 
-    <T> T execute(Closure<T> callable);
+    <T> T execute(@ClosureParams(value = SimpleType.class, options = "org.hibernate.Session") Closure<T> callable);
 
-    <T> T executeWithNewSession(Closure<T> callable);
+    <T> T executeWithNewSession(@ClosureParams(value = SimpleType.class, options = "org.hibernate.Session") Closure<T> callable);
 
-    <T1> T1 executeWithExistingOrCreateNewSession(SessionFactory sessionFactory, Closure<T1> callable);
+    <T1> T1 executeWithExistingOrCreateNewSession(
+            SessionFactory sessionFactory,
+            @ClosureParams(value = SimpleType.class, options = "org.hibernate.Session") Closure<T1> callable);
 }

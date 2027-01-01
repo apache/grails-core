@@ -20,6 +20,8 @@
 package org.grails.datastore.gorm.multitenancy
 
 import groovy.transform.CompileStatic
+import groovy.transform.stc.ClosureParams
+import groovy.transform.stc.SimpleType
 
 import org.springframework.transaction.TransactionDefinition
 
@@ -602,42 +604,42 @@ class TenantDelegatingGormOperations<D> implements GormAllOperations<D> {
     }
 
     @Override
-    def <T> T withDatastoreSession(Closure<T> callable) {
+    def <T> T withDatastoreSession(@ClosureParams(value = SimpleType, options = 'org.grails.datastore.mapping.core.Session') Closure<T> callable) {
         Tenants.withId(requireMultiTenantCapableDatastore(), tenantId) {
             allOperations.withDatastoreSession(callable)
         }
     }
 
     @Override
-    def <T> T withTransaction(Closure<T> callable) {
+    def <T> T withTransaction(@ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T> callable) {
         Tenants.withId(requireMultiTenantCapableDatastore(), tenantId) {
             allOperations.withTransaction(callable)
         }
     }
 
     @Override
-    def <T> T withNewTransaction(Closure<T> callable) {
+    def <T> T withNewTransaction(@ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T> callable) {
         Tenants.withId(requireMultiTenantCapableDatastore(), tenantId) {
             allOperations.withNewTransaction(callable)
         }
     }
 
     @Override
-    def <T> T withTransaction(Map transactionProperties, Closure<T> callable) {
+    def <T> T withTransaction(Map transactionProperties, @ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T> callable) {
         Tenants.withId(requireMultiTenantCapableDatastore(), tenantId) {
             allOperations.withTransaction(transactionProperties, callable)
         }
     }
 
     @Override
-    def <T> T withNewTransaction(Map transactionProperties, Closure<T> callable) {
+    def <T> T withNewTransaction(Map transactionProperties, @ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T> callable) {
         Tenants.withId(requireMultiTenantCapableDatastore(), tenantId) {
             allOperations.withNewTransaction(transactionProperties, callable)
         }
     }
 
     @Override
-    def <T> T withTransaction(TransactionDefinition definition, Closure<T> callable) {
+    def <T> T withTransaction(TransactionDefinition definition, @ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T> callable) {
         Tenants.withId(requireMultiTenantCapableDatastore(), tenantId) {
             allOperations.withTransaction(definition, callable)
         }

@@ -42,6 +42,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import javax.sql.DataSource;
 
 import groovy.lang.Closure;
+import groovy.transform.stc.ClosureParams;
+import groovy.transform.stc.SimpleType;
 
 import jakarta.annotation.Nullable;
 import jakarta.annotation.PreDestroy;
@@ -1039,30 +1041,38 @@ public class HibernateDatastore extends AbstractDatastore
     }
 
     @Override
-    public <T> T withSession(final Closure<T> callable) {
+    public <T> T withSession(
+            @ClosureParams(value = SimpleType.class, options = "org.hibernate.Session") final Closure<T> callable) {
         Closure<T> multiTenantCallable = prepareMultiTenantClosure(callable);
         return getHibernateTemplate().execute(multiTenantCallable);
     }
 
-    public <T> T withSession(String connectionName, final Closure<T> callable) {
+    public <T> T withSession(
+            String connectionName,
+            @ClosureParams(value = SimpleType.class, options = "org.hibernate.Session") final Closure<T> callable) {
         HibernateDatastore datastore = getDatastoreForConnection(connectionName);
         Closure<T> multiTenantCallable = datastore.prepareMultiTenantClosure(callable);
         return datastore.getHibernateTemplate().execute(multiTenantCallable);
     }
 
-    public <T> T withNewSession(String connectionName, final Closure<T> callable) {
+    public <T> T withNewSession(
+            String connectionName,
+            @ClosureParams(value = SimpleType.class, options = "org.hibernate.Session") final Closure<T> callable) {
         HibernateDatastore datastore = getDatastoreForConnection(connectionName);
         Closure<T> multiTenantCallable = datastore.prepareMultiTenantClosure(callable);
         return datastore.getHibernateTemplate().executeWithNewSession(multiTenantCallable);
     }
 
-    public <T> T withNewSession(final Closure<T> callable) {
+    public <T> T withNewSession(
+            @ClosureParams(value = SimpleType.class, options = "org.hibernate.Session") final Closure<T> callable) {
         Closure<T> multiTenantCallable = prepareMultiTenantClosure(callable);
         return getHibernateTemplate().executeWithNewSession(multiTenantCallable);
     }
 
     @Override
-    public <T1> T1 withNewSession(Serializable tenantId, Closure<T1> callable) {
+    public <T1> T1 withNewSession(
+            Serializable tenantId,
+            @ClosureParams(value = SimpleType.class, options = "org.hibernate.Session") Closure<T1> callable) {
         if (getMultiTenancyMode() == MultiTenancySettings.MultiTenancyMode.DATABASE) {
             HibernateDatastore datastore = getDatastoreForConnection(tenantId.toString());
             SessionFactory sf = datastore.getSessionFactory();

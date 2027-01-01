@@ -19,6 +19,8 @@
 package org.grails.datastore.gorm
 
 import groovy.transform.CompileDynamic
+import groovy.transform.stc.ClosureParams
+import groovy.transform.stc.SimpleType
 import groovy.util.logging.Slf4j
 
 import jakarta.persistence.FlushModeType
@@ -1025,7 +1027,7 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
     }
 
     @Override
-    def <T1> T1 withDatastoreSession(Closure<T1> callable) {
+    def <T1> T1 withDatastoreSession(@ClosureParams(value = SimpleType, options = 'org.grails.datastore.mapping.core.Session') Closure<T1> callable) {
         // Always execute the callback with the GORM datastore Session. This must NOT delegate to
         // withSession(): persistence adapters (e.g. Hibernate) override withSession() to expose the
         // native session (a raw org.hibernate.Session), whereas withDatastoreSession() must hand
@@ -1036,21 +1038,21 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
     }
 
     @Override
-    def <T1> T1 withTransaction(Closure<T1> callable) {
+    def <T1> T1 withTransaction(@ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T1> callable) {
         inConnectionScope {
             createTransactionTemplate().execute(callable)
         }
     }
 
     @Override
-    def <T1> T1 withNewTransaction(Closure<T1> callable) {
+    def <T1> T1 withNewTransaction(@ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T1> callable) {
         DefaultTransactionDefinition definition = new DefaultTransactionDefinition()
         definition.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW)
         withTransaction(definition, callable)
     }
 
     @Override
-    def <T1> T1 withTransaction(Map transactionProperties, Closure<T1> callable) {
+    def <T1> T1 withTransaction(Map transactionProperties, @ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T1> callable) {
         DefaultTransactionDefinition definition = new DefaultTransactionDefinition()
         transactionProperties.each { k, v ->
             if (v instanceof CharSequence && !(v instanceof String)) {
@@ -1066,7 +1068,7 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
     }
 
     @Override
-    def <T1> T1 withNewTransaction(Map transactionProperties, Closure<T1> callable) {
+    def <T1> T1 withNewTransaction(Map transactionProperties, @ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T1> callable) {
         DefaultTransactionDefinition definition = new DefaultTransactionDefinition()
         transactionProperties.each { k, v ->
             if (v instanceof CharSequence && !(v instanceof String)) {
@@ -1083,7 +1085,7 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
     }
 
     @Override
-    def <T1> T1 withTransaction(org.springframework.transaction.TransactionDefinition definition, Closure<T1> callable) {
+    def <T1> T1 withTransaction(org.springframework.transaction.TransactionDefinition definition, @ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T1> callable) {
         inConnectionScope {
             createTransactionTemplate(definition).execute(callable)
         }

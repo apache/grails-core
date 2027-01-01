@@ -90,6 +90,64 @@ class GspCompileStaticSpec extends Specification {
         compileStatic << [true, false]
     }
 
+    def "should support g:each without explicit var in both compilation modes"() {
+        given:
+        def template = """<%@ model="List<Date> dates" compileStatic="$compileStatic"%><g:each in="\${dates}">\${it.time},</g:each>"""
+        def model = [dates: [new Date(123L), new Date(456L), new Date(789L)]]
+        when:
+        def rendered = renderTemplate(template, model, compileStatic)
+        then:
+        rendered == '123,456,789,'
+        where:
+        compileStatic << [true, false]
+    }
+
+    def "should support nested g:each without explicit var in both compilation modes"() {
+        given:
+        def template = """<%@ compileStatic="$compileStatic"%><g:each in="\${groups}">\${it.name}:<g:each in="\${it.items}">\${it},</g:each>;</g:each>"""
+        def model = [groups: [[name: 'a', items: ['x', 'y']], [name: 'b', items: ['z']]]]
+        when:
+        def rendered = renderTemplate(template, model, compileStatic)
+        then:
+        rendered == 'a:x,y,;b:z,;'
+        where:
+        compileStatic << [true, false]
+    }
+
+    def "should support g:each without explicit var alongside closures using it in compileStatic mode"() {
+        given:
+        def template = '''<%@ compileStatic="true"%><g:each in="${groups}">${it.name}:${it.items.collect { it.toString().toUpperCase() }.join('/')}:${it.items.collect { it -> it.toString().toLowerCase() }.join('/')};</g:each>'''
+        def model = [groups: [[name: 'g1', items: ['a', 'B']]]]
+        when:
+        def rendered = renderTemplate(template, model, true)
+        then:
+        rendered == 'g1:A/B:a/b;'
+    }
+
+    def "should support g:each with var and status in compileStatic mode"() {
+        given:
+        def template = '''<%@ compileStatic="true"%><g:each in="${items}" var="item" status="idx">${idx}:${item.name},</g:each>'''
+        def model = [items: [[name: 'first'], [name: 'second']]]
+        when:
+        def rendered = renderTemplate(template, model, true)
+        then:
+        rendered == '0:first,1:second,'
+    }
+
+    def "should support g:collect, g:findAll, and g:grep without explicit var in compileStatic mode"() {
+        given:
+        def model = [items: ['alpha', 'beta', 'apricot']]
+        when:
+        def rendered = renderTemplate(template, model, true)
+        then:
+        rendered == expected
+        where:
+        template                                                                                           || expected
+        '<%@ model="List<String> items"%><g:collect in="${items}" expr="it.toUpperCase()">${it},</g:collect>' || 'ALPHA,BETA,APRICOT,'
+        '<%@ model="List<String> items"%><g:findAll in="${items}" expr="it.startsWith(\'a\')">${it},</g:findAll>' || 'alpha,apricot,'
+        '<%@ model="List<String> items"%><g:grep in="${items}" filter="${~/^a.*/}">${it},</g:grep>'       || 'alpha,apricot,'
+    }
+
     def "should support message tag invocation"() {
         given:
         def template = '<%@ compileStatic="true"%>${' + (gDotPrefix ? 'g.' : '') + '''message(code:'World')}'''

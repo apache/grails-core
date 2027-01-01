@@ -304,11 +304,28 @@ class GspCompileStaticConfigSpec extends Specification {
                 '<g:set var="total" value="${1}"/>${total}',
                 '<g:set var="total" value="${1}"/>${total.intValue()}',
                 '<g:set var="rows" value="${[]}"/><g:each in="${rows}" var="row">${row.name}</g:each>',
+                '<g:set var="rows" value="${[]}"/><g:each in="${rows}">${it.name}</g:each>',
                 '<g:each in="${[]}" var="book" status="i">${i}. ${book.title}</g:each>',
                 '<g:eachError bean="${[:]}" var="error">${error.field}</g:eachError>',
                 '<g:set var="showNav" value="${true}"/><g:if test="${showNav}">x</g:if>',
                 '<g:set var="a" value="${[:]}"/><g:set var="b" value="${a.k}"/>${b.deeper}',
         ]
+    }
+
+    void 'g:each without explicit var compiles and renders under strict mode without leaking it elsewhere'() {
+        given:
+        GroovyPagesTemplateEngine engine = engineFor(
+                'grails.views.gsp.compileStatic': true,
+                'grails.views.gsp.compileStaticConfig.strict': true)
+
+        when:
+        GroovyPageTemplate withEach = compile(engine, '<%@ page model="List<Date> dates" %><g:each in="${dates}">${it.getTime()},</g:each>')
+        GroovyPageTemplate withoutEach = compile(engine, '<%@ page model="List<Date> dates" %>${it}')
+
+        then:
+        withEach.metaInfo.compilationException == null
+        render(withEach, [dates: [new Date(10L), new Date(20L)]]) == '10,20,'
+        withoutEach.metaInfo.compilationException.message.contains('The variable [it] is undeclared.')
     }
 
     void 'a quote inside an expression in a meta tag does not run the compile out of stack'() {
