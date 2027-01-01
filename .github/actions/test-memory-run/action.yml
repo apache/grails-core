@@ -1,0 +1,84 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: "Test memory report of a run"
+description: >-
+  Merges the memory reports that the test jobs of this run uploaded, compares them with the baseline, the latest run of
+  the same workflow on the target branch that has a memory report, writes the comparison to the step summary, and
+  uploads the report of the run: on a branch as test-memory-report-<branch>, the baseline of later runs, and on a pull
+  request as test-memory-report, which the Test Memory Comment workflow reads. It never fails the job: what goes wrong
+  leaves a warning. See the "Test memory report" section of AGENTS.md.
+runs:
+  using: composite
+  steps:
+    - name: "📥 Download the memory reports of the test jobs"
+      uses: actions/download-artifact@v8.0.1
+      with:
+        pattern: test-memory-job-*
+        merge-multiple: true
+        path: ${{ runner.temp }}/test-memory-jobs
+    - name: "🧠 Compare the memory of the test JVMs with the baseline"
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        BRANCH: ${{ github.base_ref || github.ref_name }}
+        WORKFLOW_REF: ${{ github.workflow_ref }}
+      run: |
+        scripts="$GITHUB_WORKSPACE/.github/scripts"
+        out="$RUNNER_TEMP/test-memory-report"
+        mkdir -p "$out"
+        shopt -s nullglob
+        jobs=("$RUNNER_TEMP"/test-memory-jobs/*.json)
+        if (( ${#jobs[@]} == 0 )); then
+          echo "::warning title=Test memory report::No test job of this run uploaded a memory report"
+          exit 0
+        fi
+        if ! "$scripts/test-memory-report.sh" merge "$out/test-memory-report.json" "${jobs[@]}"; then
+          echo "::warning title=Test memory report::Could not merge the memory reports of the test jobs"
+          exit 0
+        fi
+        # The workflow file, from <owner>/<repository>/<path>@<ref>.
+        workflow=${WORKFLOW_REF#"$GITHUB_REPOSITORY/"}
+        workflow=${workflow%%@*}
+        args=(--workflow "$GITHUB_WORKFLOW" --commit "$HEAD_SHA" --branch "$BRANCH"
+          --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
+        # A re-run of this job finds the report this run already uploaded, which is no baseline.
+        if EXCLUDE_RUN="$GITHUB_RUN_ID" "$scripts/test-memory-github.sh" baseline "$workflow" "$BRANCH" "$RUNNER_TEMP/test-memory-baseline"; then
+          env="$RUNNER_TEMP/test-memory-baseline/baseline.env"
+          args+=(--baseline "$RUNNER_TEMP/test-memory-baseline/baseline.json"
+            --baseline-commit "$(sed -n 's/^commit=//p' "$env")"
+            --baseline-url "$(sed -n 's/^url=//p' "$env")"
+            --baseline-date "$(sed -n 's/^date=//p' "$env")")
+        else
+          args+=(--baseline-missing)
+        fi
+        {
+          "$scripts/test-memory-report.sh" render "${args[@]}" "$out/test-memory-report.json" \
+            || echo "::warning title=Test memory report::Could not render the memory report of this run" >&2
+          echo
+          "$scripts/test-memory-report.sh" legend
+        } >> "$GITHUB_STEP_SUMMARY"
+    - name: "📤 Upload the memory report of the run"
+      uses: actions/upload-artifact@v7.0.1
+      with:
+        name: ${{ github.event_name == 'pull_request' && 'test-memory-report' || format('test-memory-report-{0}', github.ref_name) }}
+        path: ${{ runner.temp }}/test-memory-report/test-memory-report.json
+        # The report of a branch is the baseline of the pull requests into it, and on a release branch below the
+        # default the tests run only on request, so a baseline can be weeks old: it is kept as long as GitHub keeps
+        # an artifact. The report of a pull request is read when its run finishes.
+        retention-days: ${{ github.event_name == 'pull_request' && 14 || 90 }}
+        if-no-files-found: ignore
+        overwrite: true

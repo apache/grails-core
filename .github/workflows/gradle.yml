@@ -43,6 +43,11 @@ on:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+# Every test JVM logs its garbage collections, which each test job reads into its memory report with the
+# test-memory-job action, and the testMemoryReport job compares with the baseline; see the "Test memory report"
+# section of AGENTS.md.
+env:
+  GRAILS_TEST_MEMORY_REPORT: 'true'
 jobs:
   policy:
     name: "CI policy"
@@ -132,6 +137,13 @@ jobs:
           --stacktrace
           --rerun-tasks
           -PskipCodeStyle
+      - name: "🧠 Test memory report"
+        if: ${{ always() && needs.policy.outputs.run-tests == 'true' }}
+        continue-on-error: true
+        uses: ./.github/actions/test-memory-job
+        with:
+          job: "Build Gradle Plugins (Java ${{ matrix.java }})"
+          artifact: test-memory-job-${{ github.job }}-${{ strategy.job-index }}
   build:
     needs: [ policy ]
     if: ${{ needs.policy.outputs.run-tests == 'true' }}
@@ -187,6 +199,13 @@ jobs:
           --stacktrace
           -PonlyCoreTests
           -PskipCodeStyle
+      - name: "🧠 Test memory report"
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: ./.github/actions/test-memory-job
+        with:
+          job: "Build Grails-Core (${{ matrix.os }}, Java ${{ matrix.java }})"
+          artifact: test-memory-job-${{ github.job }}-${{ strategy.job-index }}
   buildRerunTasks:
     needs: [ policy ]
     if: ${{ needs.policy.outputs.run-tests == 'true' }}
@@ -228,6 +247,13 @@ jobs:
           --stacktrace
           -PonlyCoreTests
           -PskipCodeStyle
+      - name: "🧠 Test memory report"
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: ./.github/actions/test-memory-job
+        with:
+          job: "Build Grails-Core Rerunning all Tasks (${{ matrix.os }}, Java ${{ matrix.java }})"
+          artifact: test-memory-job-${{ github.job }}-${{ strategy.job-index }}
   buildForge:
     name: "Build Grails Forge"
     needs: [ policy ]
@@ -277,6 +303,13 @@ jobs:
           --rerun-tasks
           --stacktrace
           -PskipCodeStyle
+      - name: "🧠 Test memory report"
+        if: ${{ always() && needs.policy.outputs.run-tests == 'true' }}
+        continue-on-error: true
+        uses: ./.github/actions/test-memory-job
+        with:
+          job: "Build Grails Forge (Java ${{ matrix.java }})"
+          artifact: test-memory-job-${{ github.job }}-${{ strategy.job-index }}
       - name: "✅ Verify combined CLI"
         run: |
           cd grails-forge
@@ -335,6 +368,13 @@ jobs:
           -PskipMongodbTests
           -PskipSpringSecurityTests
           -PskipRedisTests
+      - name: "🧠 Test memory report"
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: ./.github/actions/test-memory-job
+        with:
+          job: "Functional Tests (Java ${{ matrix.java }})"
+          artifact: test-memory-job-${{ github.job }}-${{ strategy.job-index }}
       - name: "📤 Upload Geb Reports"
         if: failure()
         uses: actions/upload-artifact@v7.0.1
@@ -380,6 +420,13 @@ jobs:
           --stacktrace
           -PonlySpringSecurityTests
           -PskipCodeStyle
+      - name: "🧠 Test memory report"
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: ./.github/actions/test-memory-job
+        with:
+          job: "Spring Security Tests (Java ${{ matrix.java }})"
+          artifact: test-memory-job-${{ github.job }}-${{ strategy.job-index }}
   securityConfig:
     name: "Spring Security Config Functional Tests"
     needs: [ policy ]
@@ -424,6 +471,13 @@ jobs:
           --stacktrace
           -DTESTCONFIG=${{ matrix.test-config }}
           -PskipCodeStyle
+      - name: "🧠 Test memory report"
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: ./.github/actions/test-memory-job
+        with:
+          job: "Spring Security Config Functional Tests (${{ matrix.test-config }})"
+          artifact: test-memory-job-${{ github.job }}-${{ strategy.job-index }}
   redis:
     name: "Redis Tests"
     needs: [ policy ]
@@ -464,6 +518,13 @@ jobs:
           -PonlyRedisTests
           -PredisContainerVersion=${{ matrix.redis-version }}
           -PskipCodeStyle
+      - name: "🧠 Test memory report"
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: ./.github/actions/test-memory-job
+        with:
+          job: "Redis Tests (Java ${{ matrix.java }}, Redis ${{ matrix.redis-version }})"
+          artifact: test-memory-job-${{ github.job }}-${{ strategy.job-index }}
   mongodbFunctional:
     needs: [ policy ]
     if: ${{ needs.policy.outputs.run-tests == 'true' }}
@@ -508,6 +569,13 @@ jobs:
           -PonlyMongodbTests
           -PmongodbContainerVersion=${{ matrix.mongodb-version }}
           -PskipCodeStyle
+      - name: "🧠 Test memory report"
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: ./.github/actions/test-memory-job
+        with:
+          job: "Mongodb Functional Tests (Java ${{ matrix.java }}, MongoDB ${{ matrix.mongodb-version }})"
+          artifact: test-memory-job-${{ github.job }}-${{ strategy.job-index }}
   hibernate5Functional:
     needs: [ policy ]
     if: ${{ needs.policy.outputs.run-tests == 'true' }}
@@ -546,6 +614,35 @@ jobs:
           --stacktrace
           -PonlyHibernate5Tests
           -PskipCodeStyle
+      - name: "🧠 Test memory report"
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: ./.github/actions/test-memory-job
+        with:
+          job: "Hibernate5 Functional Tests (Java ${{ matrix.java }})"
+          artifact: test-memory-job-${{ github.job }}-${{ strategy.job-index }}
+  testMemoryReport:
+    name: "Test Memory Report"
+    # Compares the memory of the test JVMs of every test job with the baseline, and keeps the report of the run as the
+    # baseline of later runs; see the "Test memory report" section of AGENTS.md. It runs once the test jobs have
+    # finished, also when they failed, since a run that ran out of memory is the one worth reading. Nothing needs it,
+    # so it can neither hold back nor skip a publish, and its step only warns when something goes wrong.
+    needs: [ policy, buildGradle, build, buildRerunTasks, buildForge, functional, security, securityConfig, redis, mongodbFunctional, hibernate5Functional ]
+    if: ${{ !cancelled() && needs.policy.outputs.run-tests == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: "📥 Checkout repository"
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - name: "🧠 Test memory report"
+        continue-on-error: true
+        uses: ./.github/actions/test-memory-run
   publishGradle:
     # always() with explicit result checks, see the concurrency comment at the top. It waits for every build job,
     # not only buildGradle, so that a run cancelled before its builds have finished publishes nothing, and a
