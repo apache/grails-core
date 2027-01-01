@@ -120,11 +120,13 @@ class HibernateDatastoreSpringInitializer extends AbstractDatastoreInitializer {
      * Registers the beans of GORM for Hibernate with the registry, as {@link AbstractDatastoreInitializer} does: the
      * post-processor that reads the configuration the Hibernate plugin reads in a Grails application, built from the
      * configuration, the persistent classes and the data sources of this initializer, and the post-processor that
-     * registers the {@code dataSource} bean of the default data source.
+     * registers the data source beans: {@code dataSource} of the default data source and {@code dataSource_<name>} of
+     * each additional one.
      *
      * <p>The configuration registers each bean only when the registry has no bean of its name, so a bean the
      * registry already has is the one it keeps. A context that has already been started runs no post-processor
-     * registered with it, so the configuration is read into such a context here.</p>
+     * registered with it, so the configuration is read into such a context here; the data source beans are not
+     * registered in such a context, as before.</p>
      *
      * @param beanDefinitionRegistry the registry, usually an application context
      */
@@ -142,8 +144,8 @@ class HibernateDatastoreSpringInitializer extends AbstractDatastoreInitializer {
      * The bean definitions of GORM for Hibernate, in the bean builder DSL: the post-processor that reads, when the
      * context is started, the configuration the Hibernate plugin reads in a Grails application, built from the
      * configuration, the persistent classes and the data sources of this initializer, and the post-processor that then
-     * registers the {@code dataSource} bean of the default data source. Each bean of the configuration is registered
-     * only when the context has no bean of its name.
+     * registers the {@code dataSource} bean of the default data source and the {@code dataSource_<name>} bean of each
+     * additional data source. Each bean is registered only when the context has no bean of its name.
      *
      * @param beanDefinitionRegistry the registry the definitions are registered with
      * @return the bean definitions
@@ -156,7 +158,7 @@ class HibernateDatastoreSpringInitializer extends AbstractDatastoreInitializer {
             common.call()
 
             "${HibernateDatastoreConfigurationPostProcessor.BEAN_NAME}"(HibernateDatastoreConfigurationPostProcessor, setup)
-            hibernateDatastoreConnectionSourcesRegistrar(HibernateDatastoreConnectionSourcesRegistrar, [ConnectionSource.DEFAULT])
+            hibernateDatastoreConnectionSourcesRegistrar(HibernateDatastoreConnectionSourcesRegistrar, new ArrayList<String>(dataSources))
         }
     }
 

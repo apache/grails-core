@@ -58,6 +58,12 @@ dependencies {
 
     integrationTestImplementation 'org.apache.grails:grails-testing-support-http-client'
     integrationTestImplementation 'org.spockframework:spock-core'
+
+    // Spring Boot's JDBC auto-configurations, with the health and metrics ones they bring, decide beside the data
+    // sources of GORM as they would in an application that depends on them
+    integrationTestRuntimeOnly 'org.springframework.boot:spring-boot-health'
+    integrationTestRuntimeOnly 'org.springframework.boot:spring-boot-jdbc'
+    integrationTestRuntimeOnly 'org.springframework.boot:spring-boot-micrometer-metrics'
 }
 
 sourceSets {

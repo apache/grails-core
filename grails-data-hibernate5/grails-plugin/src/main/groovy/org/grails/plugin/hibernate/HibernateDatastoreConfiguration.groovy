@@ -69,9 +69,10 @@ import org.grails.plugin.hibernate.support.GrailsOpenSessionInViewInterceptor
  *
  * <p>A Grails application reads it through {@link HibernateDatastoreAutoConfiguration}, while the Hibernate plugin is
  * loaded; any other context through {@link HibernateDatastoreConfigurationPostProcessor}, which
- * {@code HibernateDatastoreSpringInitializer} registers. The {@code dataSource} bean of the default data source is not
- * one of its beans: the plugin and the initializer each register a {@code HibernateDatastoreConnectionSourcesRegistrar}
- * post-processor, which registers it after the configuration classes are read.</p>
+ * {@code HibernateDatastoreSpringInitializer} registers. The data source beans, {@code dataSource} of the default data
+ * source and {@code dataSource_<name>} of each additional one, are not among its beans: the plugin and the initializer
+ * each register a {@code HibernateDatastoreConnectionSourcesRegistrar} post-processor, which registers them after the
+ * configuration classes are read.</p>
  */
 @CompileStatic
 @GrailsBeans

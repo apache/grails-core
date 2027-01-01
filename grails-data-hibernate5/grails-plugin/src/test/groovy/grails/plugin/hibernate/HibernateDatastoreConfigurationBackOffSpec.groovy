@@ -49,12 +49,12 @@ import spock.lang.Unroll
 class HibernateDatastoreConfigurationBackOffSpec extends Specification {
 
     /**
-     * The names of the inventory that the configuration and its registrar register: all but the {@code dataSource} of
-     * the default data source and the post-processor that registers it, which the plugin's {@code beanRegistrar()}
-     * registers.
+     * The names of the inventory that the configuration and its registrar register: all but the data source beans,
+     * {@code dataSource} of the default data source and {@code dataSource_books} of the additional one, and the
+     * post-processor that registers them, which the plugin's {@code beanRegistrar()} registers.
      */
     static final Set<String> NAMES = (HibernateBeanInventory.expected(true, true).keySet() -
-            [HibernateGrailsPlugin.CONNECTION_SOURCES_REGISTRAR_BEAN_NAME, 'dataSource']).asImmutable()
+            [HibernateGrailsPlugin.CONNECTION_SOURCES_REGISTRAR_BEAN_NAME, 'dataSource', "dataSource_${HibernatePluginContexts.BOOKS}".toString()]).asImmutable()
 
     @AutoCleanup
     GenericApplicationContext context = new GenericApplicationContext()

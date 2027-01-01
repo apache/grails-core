@@ -63,9 +63,10 @@ import spock.lang.Unroll
  * {@code doWithSpring} and {@code beanRegistrar()}, and a {@code PriorityOrdered} post-processor, which runs before
  * the configuration classes are read, do not.</p>
  *
- * <p>The {@code dataSource} of the default data source is registered by a post-processor after the configuration
- * classes are read, so no configuration class sees a {@code DataSource} in an application with a single data source;
- * with an additional data source, its {@code dataSource_books} is registered with the other beans.</p>
+ * <p>The data source beans, {@code dataSource} of the default data source and {@code dataSource_books} of an
+ * additional one, are registered by a post-processor after the configuration classes are read, as in Grails 9, so no
+ * configuration class, auto-configurations included, sees a {@code DataSource}, with or without an additional data
+ * source.</p>
  */
 class HibernateBeanVisibilitySpec extends Specification {
 
@@ -109,9 +110,9 @@ class HibernateBeanVisibilitySpec extends Specification {
         where:
         observer                  | withBooks || seen
         EARLY_AUTO_CONFIGURATION  | false     || DATASTORE
-        EARLY_AUTO_CONFIGURATION  | true      || DATASTORE + DATA_SOURCE
+        EARLY_AUTO_CONFIGURATION  | true      || DATASTORE
         LATE_AUTO_CONFIGURATION   | false     || DATASTORE
-        LATE_AUTO_CONFIGURATION   | true      || DATASTORE + DATA_SOURCE
+        LATE_AUTO_CONFIGURATION   | true      || DATASTORE
         APPLICATION_CONFIGURATION | false     || NOTHING
         APPLICATION_CONFIGURATION | true      || NOTHING
         DO_WITH_SPRING_BEFORE     | false     || NOTHING
@@ -125,7 +126,7 @@ class HibernateBeanVisibilitySpec extends Specification {
         PRIORITY_ORDERED          | false     || NOTHING
         PRIORITY_ORDERED          | true      || NOTHING
         ORDERED                   | false     || DATASTORE
-        ORDERED                   | true      || DATASTORE + DATA_SOURCE
+        ORDERED                   | true      || DATASTORE
         UNORDERED                 | false     || DATASTORE + DATA_SOURCE
         UNORDERED                 | true      || DATASTORE + DATA_SOURCE
         FACTORY_POST_PROCESSOR    | false     || DATASTORE + DATA_SOURCE

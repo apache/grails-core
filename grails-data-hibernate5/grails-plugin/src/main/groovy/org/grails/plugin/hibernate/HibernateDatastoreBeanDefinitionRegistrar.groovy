@@ -18,8 +18,6 @@
  */
 package org.grails.plugin.hibernate
 
-import javax.sql.DataSource
-
 import groovy.transform.CompileStatic
 
 import org.hibernate.SessionFactory
@@ -43,14 +41,11 @@ import org.grails.datastore.mapping.config.Settings
 import org.grails.datastore.mapping.core.connections.ConnectionSource
 
 /**
- * Registers the beans of {@link HibernateDatastoreConfiguration} whose names are computed: the data source bean of
- * each additional data source, its session factory and its transaction manager, and one bean per data service. It
- * also has {@code autoTimestampEventListener}, the name the listener of the default data source had before, name the
- * {@code hibernateAutoTimestampEventListener} bean.
- *
- * <p>The data source bean of an additional data source is the data source the {@code dataSourceConnectionSourceFactory}
- * bean creates for it, as the {@code HibernateDatastoreConnectionSourcesRegistrar} post-processor defines it. A data
- * source configured under {@code dataSources} as {@code dataSource} is the default one, and has no bean of its own.</p>
+ * Registers the beans of {@link HibernateDatastoreConfiguration} whose names are computed: the session factory and the
+ * transaction manager of each additional data source, and one bean per data service. It also has
+ * {@code autoTimestampEventListener}, the name the listener of the default data source had before, name the
+ * {@code hibernateAutoTimestampEventListener} bean. A data source configured under {@code dataSources} as
+ * {@code dataSource} is the default one, and has none of its own.
  *
  * <p>Each is registered only when the registry has no bean definition, singleton or alias under its name, the same
  * test a {@code @ConditionalOnMissingBean(name = ...)} of the local bean factory makes, so a bean another plugin or
@@ -58,10 +53,10 @@ import org.grails.datastore.mapping.core.connections.ConnectionSource
  * context keeps. The alias is registered under the same rule, once the configuration has registered the bean it
  * names; a bean method cannot give its bean an alias only where the name is free.</p>
  *
- * <p>The {@code dataSource} bean of the default data source is not registered here: the
- * {@code HibernateDatastoreConnectionSourcesRegistrar} post-processor registers it after the configuration classes
- * are read, so Spring Boot's JDBC auto-configurations do not see it while they decide on a data source of their
- * own.</p>
+ * <p>The data source beans, {@code dataSource} of the default data source and {@code dataSource_<name>} of each
+ * additional one, are not registered here: the {@code HibernateDatastoreConnectionSourcesRegistrar} post-processor
+ * registers them, the default one first, after the configuration classes are read, as in Grails 9, so Spring Boot's
+ * JDBC auto-configurations see none of them while they decide on a data source of their own.</p>
  *
  * <p>The names of the data sources are read from the {@link HibernateDatastoreSetup} singleton, when one is
  * registered; otherwise from the configuration of the {@code grailsApplication} singleton; otherwise from the
@@ -97,13 +92,6 @@ class HibernateDatastoreBeanDefinitionRegistrar implements ImportBeanDefinitionR
     @Override
     void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
         Collection<String> dataSourceNames = dataSourceNames(registry)
-        for (String dataSourceName in dataSourceNames) {
-            if (dataSourceName == ConnectionSource.DEFAULT || dataSourceName == Settings.SETTING_DATASOURCE) {
-                continue
-            }
-            DatastoreBeanDefinitions.registerIfMissing(registry, "${Settings.SETTING_DATASOURCE}_${dataSourceName}".toString(), DatastoreBeanDefinitions.instanceOf(DataSource,
-                    "#{dataSourceConnectionSourceFactory.create('${dataSourceName}', environment).source}".toString()))
-        }
         for (String dataSourceName in dataSourceNames) {
             if (dataSourceName == ConnectionSource.DEFAULT || dataSourceName == Settings.SETTING_DATASOURCE) {
                 continue
