@@ -39,7 +39,8 @@ import spock.lang.Specification
 @Issue('https://github.com/apache/grails-core/issues/16811')
 class WhereQueryBulkStatementSpec extends Specification {
 
-    @Shared @AutoCleanup HibernateDatastore datastore = new HibernateDatastore(BulkStatementItem, BulkStatementTaggedItem)
+    @Shared @AutoCleanup HibernateDatastore datastore = new HibernateDatastore(BulkStatementItem, BulkStatementTaggedItem,
+            BulkStatementPlace, BulkStatementRoute)
     @Shared PlatformTransactionManager transactionManager = datastore.getTransactionManager()
 
     private void seed() {
@@ -63,14 +64,72 @@ class WhereQueryBulkStatementSpec extends Specification {
 
     @Rollback
     @spock.lang.Unroll
-    void "#write with a function compared by #shape writes the rows that the read returns, or is refused as the read is"() {
+    void "#write with a function compared by #shape writes #expected"() {
         given:
         seed()
-        DetachedCriteria<BulkStatementItem> criteria = criteriaOf(criterion)
+
+        and:
+        def listed = expected == 'refused' ? null : criteriaOf(criterion()).list()*.name.sort()
+
+        expect:
+        writtenBy(write, criterion) == expected
+        expected == 'refused' || expected == listed
+
+        where:
+        [write, row] << [['updateAll', 'deleteAll'], functionShapes()].combinations()
+        shape = row[0]
+        criterion = row[1]
+        expected = row[2]
+    }
+
+    @Rollback
+    @spock.lang.Unroll
+    void "#write with a function in a subquery (#shape) writes #expected"() {
+        given:
+        seed()
+
+        expect:
+        writtenBy(write, criterion) == expected
+
+        where:
+        [write, row] << [['updateAll', 'deleteAll'], subqueryShapes()].combinations()
+        shape = row[0]
+        criterion = row[1]
+        expected = row[2]
+    }
+
+    @Rollback
+    @spock.lang.Unroll
+    void "#write with a function in #shape writes #expected"() {
+        given:
+        def first = new BulkStatementPlace(name: 'first', address: new BulkStatementAddress(city: 'a'),
+                item: new BulkStatementItem(name: 'a', amount: 1).save()).save()
+        def second = new BulkStatementPlace(name: 'second', address: new BulkStatementAddress(city: 'b'),
+                item: new BulkStatementItem(name: 'b', amount: 2).save()).save()
+        new BulkStatementRoute(name: 'one', place: first).save()
+        new BulkStatementRoute(name: 'two', place: second).save(flush: true)
 
         when:
-        def read = attempt { criteria.list()*.name.sort() }
         def written = attempt {
+            def criteria = criterion()
+            write == 'updateAll' ? criteria.updateAll(name: 'x') : criteria.deleteAll()
+        }
+
+        then:
+        written == expected
+        BulkStatementPlace.list()*.name.sort() == ['first', 'second']
+        BulkStatementRoute.list()*.name.sort() == ['one', 'two']
+
+        where:
+        [write, row] << [['updateAll', 'deleteAll'], blockShapes()].combinations()
+        shape = row[0]
+        criterion = row[1]
+        expected = row[2]
+    }
+
+    private Object writtenBy(String write, Closure<Query.Criterion> criterion) {
+        attempt {
+            DetachedCriteria<BulkStatementItem> criteria = criteriaOf(criterion())
             if (write == 'updateAll') {
                 criteria.updateAll(label: 'x')
                 return BulkStatementItem.findAllByLabel('x')*.name.sort()
@@ -78,59 +137,96 @@ class WhereQueryBulkStatementSpec extends Specification {
             criteria.deleteAll()
             return ['a', 'b', 'c'] - BulkStatementItem.list()*.name
         }
-
-        then:
-        written == (read instanceof List ? read : 'refused')
-
-        where:
-        [write, row] << [['updateAll', 'deleteAll'], functionShapes()].combinations()
-        shape = row[0]
-        criterion = row[1]
     }
 
     private static attempt(Closure work) {
         try {
             work()
         }
-        catch (Exception e) {
+        catch (org.springframework.dao.DataAccessException | org.hibernate.HibernateException | IllegalArgumentException | ClassCastException e) {
             'refused'
         }
     }
 
-    private static List functionShapes() {
-        def named = new DetachedCriteria<>(BulkStatementItem).build { eq('name', 'a') }
-        def fn = { Query.Criterion wrapped -> new FunctionCallingCriterion('lower', wrapped) }
-        [['==', fn(new Query.Equals('name', 'a'))],
-         ['== null', fn(new Query.Equals('name', null))],
-         ['!=', fn(new Query.NotEquals('name', 'a'))],
-         ['!= null', fn(new Query.NotEquals('name', null))],
-         ['not == null', new Query.Negation().add(fn(new Query.Equals('name', null)))],
-         ['== null or', new Query.Disjunction().add(fn(new Query.Equals('name', null))).add(new Query.Equals('name', 'b'))],
-         ['>', fn(new Query.GreaterThan('name', 'a'))],
-         ['>=', fn(new Query.GreaterThanEquals('name', 'b'))],
-         ['<', fn(new Query.LessThan('name', 'b'))],
-         ['<=', fn(new Query.LessThanEquals('name', 'b'))],
-         ['like', fn(new Query.Like('name', 'a%'))],
-         ['ilike', fn(new Query.ILike('name', 'A%'))],
-         ['rlike', fn(new Query.RLike('name', '^a$'))],
-         ['in', fn(new Query.In('name', ['a', 'b']))],
-         ['in empty', fn(new Query.In('name', []))],
-         ['in subquery', fn(new Query.In('name', new DetachedCriteria<>(BulkStatementItem).build { projections { property('name') }; le('amount', 2) }))],
-         ['== subquery', fn(new Query.Equals('name', named))],
-         ['length ==', new FunctionCallingCriterion('length', new Query.Equals('name', 1))],
-         ['length >', new FunctionCallingCriterion('length', new Query.GreaterThan('name', 0))],
-         ['year ==', new FunctionCallingCriterion('year', new Query.Equals('name', 2000))],
-         ['in a subquery that compares ==', new Query.In('name', namesOf(fn(new Query.Equals('name', 'a'))))],
-         ['in a subquery that compares == null', new Query.In('name', namesOf(fn(new Query.Equals('name', null))))],
-         ['in a subquery that compares != null', new Query.In('name', namesOf(fn(new Query.NotEquals('name', null))))]]
+    private static Query.Criterion fn(Query.Criterion wrapped) {
+        new FunctionCallingCriterion('lower', wrapped)
     }
 
-    private static DetachedCriteria<BulkStatementItem> namesOf(Query.Criterion criterion) {
+    private static Query.Criterion upperA() {
+        new FunctionCallingCriterion('upper', new Query.Equals('name', 'A'))
+    }
+
+    private static DetachedCriteria<BulkStatementItem> namesOf(Query.Criterion... criteria) {
         DetachedCriteria<BulkStatementItem> names = new DetachedCriteria<>(BulkStatementItem).build {
             projections { property('name') }
         }
-        names.add(criterion)
+        criteria.each { names.add(it) }
         names
+    }
+
+    private static List functionShapes() {
+        [
+                ['==', { fn(new Query.Equals('name', 'a')) }, ['a']],
+                ['== null', { fn(new Query.Equals('name', null)) }, []],
+                ['!=', { fn(new Query.NotEquals('name', 'a')) }, ['b', 'c']],
+                ['!= null', { fn(new Query.NotEquals('name', null)) }, []],
+                ['not == null', { new Query.Negation().add(fn(new Query.Equals('name', null))) }, []],
+                ['== null or', { new Query.Disjunction().add(fn(new Query.Equals('name', null))).add(new Query.Equals('name', 'b')) }, ['b']],
+                ['>', { fn(new Query.GreaterThan('name', 'a')) }, ['b', 'c']],
+                ['>=', { fn(new Query.GreaterThanEquals('name', 'b')) }, ['b', 'c']],
+                ['<', { fn(new Query.LessThan('name', 'b')) }, ['a']],
+                ['<=', { fn(new Query.LessThanEquals('name', 'b')) }, ['a', 'b']],
+                ['like', { fn(new Query.Like('name', 'a%')) }, ['a']],
+                ['ilike', { fn(new Query.ILike('name', 'A%')) }, 'refused'],
+                ['rlike', { fn(new Query.RLike('name', '^a$')) }, 'refused'],
+                ['in', { fn(new Query.In('name', ['a', 'b'])) }, 'refused'],
+                ['in empty', { fn(new Query.In('name', [])) }, 'refused'],
+                ['in subquery', { fn(new Query.In('name', namesOf(new Query.LessThanEquals('amount', 2)))) }, 'refused'],
+                ['== subquery', { fn(new Query.Equals('name', namesOf(new Query.Equals('name', 'a')))) }, 'refused'],
+                ['length ==', { new FunctionCallingCriterion('length', new Query.Equals('name', 1)) }, ['a', 'b', 'c']],
+                ['length >', { new FunctionCallingCriterion('length', new Query.GreaterThan('name', 0)) }, ['a', 'b', 'c']],
+                ['year ==', { new FunctionCallingCriterion('year', new Query.Equals('name', 2000)) }, 'refused']
+        ]
+    }
+
+    private static List subqueryShapes() {
+        [
+                ['in, direct', { new Query.In('name', namesOf(upperA())) }, 'refused'],
+                ['not in, direct', { new Query.NotIn('name', namesOf(upperA())) }, 'refused'],
+                ['exists, direct', { new Query.Exists(namesOf(upperA())) }, 'refused'],
+                ['not exists, direct', { new Query.NotExists(namesOf(upperA())) }, 'refused'],
+                ['== a subquery, direct', { new Query.Equals('name', namesOf(upperA())) }, 'refused'],
+                ['!= a subquery, direct', { new Query.NotEquals('name', namesOf(upperA())) }, 'refused'],
+                ['> a subquery, direct', { new Query.GreaterThan('name', namesOf(upperA())) }, 'refused'],
+                ['>= all, direct', { new Query.GreaterThanEqualsAll('name', namesOf(upperA())) }, 'refused'],
+                ['> all, direct', { new Query.GreaterThanAll('name', namesOf(upperA())) }, 'refused'],
+                ['<= some, direct', { new Query.LessThanEqualsSome('name', namesOf(upperA())) }, 'refused'],
+                ['< some, direct', { new Query.LessThanSome('name', namesOf(upperA())) }, 'refused'],
+                ['in a where query', { new Query.In('name', BulkStatementItem.where { upper(name) == 'A' }.property('name')) }, 'refused'],
+                ['in, beside a plain criterion', { new Query.In('name', namesOf(new Query.Equals('amount', 1), upperA())) }, 'refused'],
+                ['in under or', { new Query.Disjunction().add(new Query.In('name', namesOf(upperA()))).add(new Query.Equals('name', 'b')) }, 'refused'],
+                ['in under not', { new Query.Negation().add(new Query.In('name', namesOf(upperA()))) }, 'refused'],
+                ['in, then in', { new Query.In('name', namesOf(new Query.In('name', namesOf(upperA())))) }, 'refused'],
+                ['exists, then in', { new Query.Exists(namesOf(new Query.In('name', namesOf(upperA())))) }, 'refused'],
+                ['in, and under in', { new Query.In('name', namesOf(new Query.Conjunction().add(new Query.In('name', namesOf(upperA()))))) }, 'refused'],
+                ['in, under and', { new Query.In('name', namesOf(new Query.Conjunction().add(upperA()))) }, 'refused'],
+                ['in, under or', { new Query.In('name', namesOf(new Query.Disjunction().add(upperA()).add(new Query.Equals('name', 'b')))) }, 'refused'],
+                ['in, under not', { new Query.In('name', namesOf(new Query.Negation().add(upperA()))) }, 'refused'],
+                ['in, then under and', { new Query.In('name', namesOf(new Query.In('name', namesOf(new Query.Conjunction().add(upperA()))))) }, 'refused'],
+                ['in beside a function, direct', { new Query.Conjunction().add(fn(new Query.Equals('name', 'a'))).add(new Query.In('name', namesOf(upperA()))) }, 'refused']
+        ]
+    }
+
+    private static List blockShapes() {
+        [
+                ['an embedded block', { BulkStatementPlace.where { address { upper(city) == 'A' } } }, 'refused'],
+                ['an embedded block under or', { BulkStatementPlace.where { name == 'none' || address { upper(city) == 'A' } } }, 'refused'],
+                ['an embedded block in a subquery', { BulkStatementPlace.where { name in BulkStatementPlace.where { address { upper(city) == 'A' } }.property('name') } }, 'refused'],
+                ['an association block in a subquery', { BulkStatementPlace.where { name in BulkStatementPlace.where { item { upper(name) == 'A' } }.property('name') } }, 'refused'],
+                ['an association block', { BulkStatementPlace.where { item { upper(name) == 'A' } } }, 'refused'],
+                ['an embedded block in an association block', { BulkStatementRoute.where { place { address { upper(city) == 'A' } } } }, 'refused'],
+                ['an association block in an association block', { BulkStatementRoute.where { place { item { upper(name) == 'A' } } } }, 'refused']
+        ]
     }
 
     @Rollback
@@ -212,4 +308,26 @@ class BulkStatementItem {
         label nullable: true
         amount nullable: true
     }
+}
+
+@Entity
+class BulkStatementRoute {
+
+    String name
+    BulkStatementPlace place
+}
+
+@Entity
+class BulkStatementPlace {
+
+    String name
+    BulkStatementAddress address
+    BulkStatementItem item
+
+    static embedded = ['address']
+}
+
+class BulkStatementAddress {
+
+    String city
 }

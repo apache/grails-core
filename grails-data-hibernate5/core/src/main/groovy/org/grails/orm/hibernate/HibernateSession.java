@@ -293,13 +293,28 @@ public class HibernateSession extends AbstractHibernateSession {
         return false;
     }
 
+    /**
+     * Whether the criteria compare the result of a function, outside a subquery.
+     *
+     * @throws InvalidDataAccessResourceUsageException when a subquery compares the result of a function
+     */
     private static boolean comparesFunction(List<Query.Criterion> criteria) {
+        boolean found = false;
         for (Query.Criterion criterion : criteria) {
             if (criterion instanceof FunctionCallingCriterion) {
-                return true;
+                Query.PropertyCriterion wrapped = ((FunctionCallingCriterion) criterion).getPropertyCriterion();
+                boolean comparesSubquery = wrapped instanceof Query.In ? ((Query.In) wrapped).getSubquery() != null :
+                        wrapped.getValue() instanceof QueryableCriteria;
+                if (comparesSubquery) {
+                    throw new InvalidDataAccessResourceUsageException("A function compared with a subquery is not supported by " +
+                            "updateAll and deleteAll on Hibernate 5");
+                }
+                // the others may hold a subquery with a function as well
+                found = true;
+                continue;
             }
-            if (criterion instanceof Query.Junction && comparesFunction(((Query.Junction) criterion).getCriteria())) {
-                return true;
+            if (criterion instanceof Query.Junction) {
+                found |= comparesFunction(((Query.Junction) criterion).getCriteria());
             }
             QueryableCriteria subquery = null;
             if (criterion instanceof Query.In) {
@@ -318,10 +333,13 @@ public class HibernateSession extends AbstractHibernateSession {
                 subquery = (QueryableCriteria) ((Query.PropertyCriterion) criterion).getValue();
             }
             if (subquery != null && comparesFunction(subquery.getCriteria())) {
-                return true;
+                // a query leaves a function out of a subquery, or fails on it, so the instances that it returns are
+                // not the ones that the criteria name, which for an update or a delete can be all of them
+                throw new InvalidDataAccessResourceUsageException("A function in a subquery is not supported by " +
+                        "updateAll and deleteAll on Hibernate 5");
             }
         }
-        return false;
+        return found;
     }
 
     /**
@@ -342,7 +360,9 @@ public class HibernateSession extends AbstractHibernateSession {
      * </ul>
      */
     private boolean modifiesByIdentifiers(QueryableCriteria criteria, List<RequestedJoinRestriction> restrictions, boolean delete) {
-        if (hasRequestedSubqueryJoin(criteria.getCriteria()) || comparesFunction(criteria.getCriteria())) {
+        // first, as it refuses the function that a query would leave out of a subquery
+        boolean comparesFunction = comparesFunction(criteria.getCriteria());
+        if (comparesFunction || hasRequestedSubqueryJoin(criteria.getCriteria())) {
             return true;
         }
         for (RequestedJoinRestriction restriction : restrictions) {
