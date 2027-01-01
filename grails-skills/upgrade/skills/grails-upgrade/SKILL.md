@@ -1289,21 +1289,20 @@ grails:
 
 ## Data services and the data source of the domain class
 
-A GORM data service that doesn't name a connection uses the first data source in the `mapping` of its domain class. Previously it used the default data source.
+A GORM data service that doesn't name a connection uses the data source that its domain class names with `datasource`, such as `datasource 'lookup'`. No change is required. Previously the service failed with `No Session found for current thread` unless it had `@Transactional(connection = 'lookup')`. You can keep the annotation.
 
-- Search the domain classes for `datasource` and `datasources` in `static mapping`, and find the `@Service` classes for them that have no `@Transactional(connection = '...')`.
-- One data source, such as `datasource 'lookup'`: no change is required. The service now works without the annotation. Previously it failed with `No Session found for current thread`.
-- Several data sources where `DEFAULT` is not the first, such as `datasources(['lookup', 'DEFAULT'])`: name the connection on the service. Without it, the methods that worked on the default data source now fail with `No Session found for current thread`. To keep the default data source:
+This doesn't apply to a domain class that lists its data sources with `datasources([...])`:
+
+- The list contains `DEFAULT`: the service uses the default data source, as before. No change is required.
+- The list doesn't contain `DEFAULT`, such as `datasources(['lookup', 'auditing'])`: the service still needs the annotation, as before:
 
 ```groovy
 @Service(ZipCode)
-@Transactional(connection = 'DEFAULT')
+@Transactional(connection = 'lookup')
 abstract class ZipCodeService {
     abstract ZipCode save(ZipCode zipCode)
 }
 ```
-
-- Nothing changes for a domain class without a data source in its `mapping`, or with `DEFAULT` as the first one.
 
 ## Audit annotations
 
