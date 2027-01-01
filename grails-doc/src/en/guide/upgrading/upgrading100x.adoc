@@ -144,3 +144,13 @@ Starting a transaction can open a session even if the transaction executes no SQ
 With lazy opening, session setup and any errors it raises occur on first access.
 Keep `hibernate.osiv.lazy` at its default of `false` if the application relies on setup running before the action.
 The setting has no effect when `hibernate.osiv.enabled` is `false`.
+
+==== 5. Buffered JSON Converter Responses Emit Content-Length Instead of Chunked Encoding
+
+When rendering `grails.converters.JSON` to an `HttpServletResponse` (including `render(value as JSON)` in controllers), Grails no longer flushes the response writer before closing it.
+
+Buffered responses that fit in the servlet container's response buffer (for example, Tomcat's default 8 KB buffer) now emit a `Content-Length` header instead of `Transfer-Encoding: chunked` and write the HTTP headers and body in a single socket write.
+Larger responses that exceed the container buffer continue to stream with `Transfer-Encoding: chunked`.
+
+Standard HTTP/1.1 clients need no changes; only tests or proxies that explicitly assert `Transfer-Encoding: chunked` on small JSON converter responses need adjustment.
+Direct calls to `JSON.render(Writer)` and `JSON` subclasses overriding `render(Writer)` preserve the previous flush behavior.

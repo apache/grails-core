@@ -24,6 +24,7 @@ import java.net.http.HttpResponse
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.LongAdder
 
 import jakarta.servlet.http.HttpServlet
@@ -63,6 +64,9 @@ class JsonResponseRenderingSpec extends Specification {
 
     @Shared
     CountingNioEndpoint countingEndpoint
+
+    @Shared
+    CustomJsonServlet customJsonServlet
 
     @Shared
     int port
@@ -111,6 +115,9 @@ class JsonResponseRenderingSpec extends Specification {
         context.addServletMappingDecoded('/large', 'large')
         Tomcat.addServlet(context, 'failing', new FailingJsonServlet())
         context.addServletMappingDecoded('/failing', 'failing')
+        customJsonServlet = new CustomJsonServlet(smallPayload)
+        Tomcat.addServlet(context, 'subclass', customJsonServlet)
+        context.addServletMappingDecoded('/subclass', 'subclass')
 
         tomcat.start()
         port = tomcat.connector.localPort
@@ -402,6 +409,47 @@ class JsonResponseRenderingSpec extends Specification {
         response.contentAsString == '{"title":"Grails","version":10}'
     }
 
+    @Unroll
+    void 'JSON subclass overriding render(Writer) is dispatched by render(HttpServletResponse) on MockHttpServletResponse (legacy=#legacy)'() {
+        given:
+        initializeConverters(legacy)
+        String expectedPayload = new JSON(smallPayload).toString()
+        CustomJson converter = new CustomJson(smallPayload)
+        MockHttpServletResponse response = new MockHttpServletResponse()
+
+        when:
+        converter.render(response)
+
+        then:
+        converter.renderWriterInvoked
+        response.contentType == 'application/json;charset=UTF-8'
+        response.isCommitted()
+        response.contentAsString == "{\"wrapped\":${expectedPayload}}"
+
+        where:
+        legacy << [true, false]
+    }
+
+    @Unroll
+    void 'JSON subclass overriding render(Writer) is dispatched by render(HttpServletResponse) on Tomcat (legacy=#legacy)'() {
+        given:
+        initializeConverters(legacy)
+        String expectedPayload = new JSON(smallPayload).toString()
+        customJsonServlet.reset()
+
+        when:
+        HttpResponse<byte[]> response = get('/subclass')
+
+        then:
+        response.statusCode() == 200
+        customJsonServlet.renderWriterInvocations.get() == 1
+        response.headers().firstValue('content-type').orElse('') == 'application/json;charset=UTF-8'
+        new String(response.body(), StandardCharsets.UTF_8) == "{\"wrapped\":${expectedPayload}}"
+
+        where:
+        legacy << [true, false]
+    }
+
     void 'render(Writer) does not close the writer when marshalling throws ConverterException'() {
         given:
         JSON.registerObjectMarshaller(FailingValue) { FailingValue v ->
@@ -431,6 +479,55 @@ class JsonResponseRenderingSpec extends Specification {
     }
 
     private static final class FailingValue {
+    }
+
+    private static final class CustomJson extends JSON {
+
+        boolean renderWriterInvoked = false
+
+        CustomJson(Object target) {
+            super(target)
+        }
+
+        @Override
+        void render(Writer out) throws ConverterException {
+            renderWriterInvoked = true
+            try {
+                StringWriter buffer = new StringWriter()
+                super.render(buffer)
+                out.write('{"wrapped":')
+                out.write(buffer.toString())
+                out.write('}')
+                out.flush()
+                out.close()
+            }
+            catch (IOException e) {
+                throw new ConverterException(e)
+            }
+        }
+    }
+
+    private static final class CustomJsonServlet extends HttpServlet {
+
+        private final Object payload
+        final AtomicInteger renderWriterInvocations = new AtomicInteger()
+
+        CustomJsonServlet(Object payload) {
+            this.payload = payload
+        }
+
+        void reset() {
+            renderWriterInvocations.set(0)
+        }
+
+        @Override
+        protected void doGet(HttpServletRequest request, HttpServletResponse response) {
+            CustomJson converter = new CustomJson(payload)
+            converter.render(response)
+            if (converter.renderWriterInvoked) {
+                renderWriterInvocations.incrementAndGet()
+            }
+        }
     }
 
     private static final class JsonServlet extends HttpServlet {

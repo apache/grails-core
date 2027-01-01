@@ -243,9 +243,14 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
     private void renderInternal(HttpServletResponse response) throws ConverterException {
         response.setContentType(GrailsWebUtil.getContentType(contentType, encoding));
         try {
-            // Do not flush the servlet response writer before closing: close() flushes buffered
-            // output and lets servlet containers compute Content-Length and commit in a single write.
-            render(response.getWriter(), false);
+            if (getClass() == JSON.class) {
+                // Do not flush the servlet response writer before closing: close() flushes buffered
+                // output and lets servlet containers compute Content-Length and commit in a single write.
+                render(response.getWriter(), false);
+            }
+            else {
+                render(response.getWriter());
+            }
         }
         catch (IOException e) {
             throw new ConverterException(e);
