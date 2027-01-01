@@ -656,7 +656,7 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
     }
 
     private static boolean isClosureCallable(@Nullable ClassNode type, @Nullable Expression initialExpression) {
-        isClosureType(type) || initialExpression instanceof ClosureExpression
+        isClosureType(type) || ((type == null || ClassHelper.isObjectType(type)) && initialExpression instanceof ClosureExpression)
     }
 
     private static boolean isClosureType(@Nullable ClassNode type) {

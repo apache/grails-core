@@ -1190,7 +1190,8 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
         where:
             fieldDecl << [
                     "String greeting = 'hello'",
-                    "Object greeting = 'hello'"
+                    "Object greeting = 'hello'",
+                    "static java.util.function.Supplier<String> greeting = { 'hello' }"
             ]
     }
 
