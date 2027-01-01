@@ -28,10 +28,17 @@ import grails.gorm.annotation.CreatedBy
 import grails.gorm.annotation.Entity
 import grails.gorm.annotation.LastModifiedBy
 import org.apache.grails.testing.mongo.AutoStartedMongoSpec
+import org.grails.datastore.gorm.events.AutoTimestampEventListener
 import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher
+import org.grails.datastore.gorm.events.DefaultApplicationEventPublisher
+import org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory
 import org.grails.datastore.gorm.timestamp.AuditorAware
+import org.grails.datastore.gorm.timestamp.TimestampProvider
 import org.grails.datastore.mapping.config.Settings
+import org.grails.datastore.mapping.core.Datastore
+import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.datastore.mapping.mongo.MongoDatastore
+import org.grails.datastore.mapping.mongo.connections.MongoConnectionSourceFactory
 
 /**
  * The listener of every connection, not only that of the default one, sets the auditor properties from the
@@ -41,6 +48,7 @@ import org.grails.datastore.mapping.mongo.MongoDatastore
 class AutoTimestampEventListenerConnectionsSpec extends AutoStartedMongoSpec {
 
     private static final Date PAST = new Date(110_000_000_000L)
+    private static final Date FIXED = new Date(120_000_000_000L)
 
     @AutoCleanup
     GenericApplicationContext context
@@ -96,6 +104,28 @@ class AutoTimestampEventListenerConnectionsSpec extends AutoStartedMongoSpec {
         onOther.lastUpdated != null
     }
 
+    void 'the factory the datastore is given creates the listener of each connection, with its timestamp provider'() {
+        given:
+        RecordingMongoListenerFactory factory = new RecordingMongoListenerFactory(timestampProvider: new FixedMongoTimestampProvider())
+        datastore = new MongoDatastore(DatastoreUtils.createPropertyResolver(configuration()), new MongoConnectionSourceFactory(),
+                new DefaultApplicationEventPublisher(), factory, AuditedMongoNote)
+        MongoDatastore other = (MongoDatastore) datastore.getDatastoreForConnection('other')
+        AuditedMongoNote onOther = new AuditedMongoNote(text: 'other')
+
+        when:
+        AuditedMongoNote.other.withSession {
+            AuditedMongoNote.other.save(onOther, [flush: true])
+        }
+
+        then:
+        factory.datastores == [other, datastore]
+        AuditedMongoNote.autoTimestampEventListener.is(datastore.autoTimestampEventListener)
+        AuditedMongoNote.other.autoTimestampEventListener.is(other.autoTimestampEventListener)
+        !other.autoTimestampEventListener.is(datastore.autoTimestampEventListener)
+        onOther.dateCreated == FIXED
+        onOther.lastUpdated == FIXED
+    }
+
     private Map<String, Object> configuration() {
         [
                 'grails.mongodb.url'        : "mongodb://${mongoHost}:${mongoPort}/timestampConnectionsDefault".toString(),
@@ -103,6 +133,30 @@ class AutoTimestampEventListenerConnectionsSpec extends AutoStartedMongoSpec {
                         other: [url: "mongodb://${mongoHost}:${mongoPort}/timestampConnectionsOther".toString()]
                 ]
         ] as Map<String, Object>
+    }
+}
+
+class RecordingMongoListenerFactory extends DefaultAutoTimestampEventListenerFactory {
+
+    final List<Datastore> datastores = []
+
+    @Override
+    AutoTimestampEventListener createAutoTimestampEventListener(Datastore datastore) {
+        datastores << datastore
+        super.createAutoTimestampEventListener(datastore)
+    }
+}
+
+class FixedMongoTimestampProvider implements TimestampProvider {
+
+    @Override
+    boolean supportsCreating(Class<?> dateTimeClass) {
+        Date.isAssignableFrom(dateTimeClass)
+    }
+
+    @Override
+    <T> T createTimestamp(Class<T> dateTimeClass) {
+        (T) new Date(120_000_000_000L)
     }
 }
 
