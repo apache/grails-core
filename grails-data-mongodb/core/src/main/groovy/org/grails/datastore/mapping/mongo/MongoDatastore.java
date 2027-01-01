@@ -657,6 +657,29 @@ public class MongoDatastore extends AbstractDatastore implements MappingContext.
     }
 
     /**
+     * Creates a {@link MongoDatastore} around the clients a factory builds from settings, whose auto timestamp event
+     * listener, and that of the datastore of each other connection, the given factory creates; see
+     * {@link #fromClientFactory(Function, PropertyResolver, ConfigurableApplicationEventPublisher, Package...)}.
+     *
+     * @param clientFactory Builds a {@link MongoClient}, whenever the datastore needs one, applying what it is handed
+     * to the settings it builds the client from
+     * @param configuration The configuration
+     * @param eventPublisher The Spring ApplicationContext
+     * @param autoTimestampEventListenerFactory The factory of the auto timestamp event listeners, or {@code null} for
+     * a {@link DefaultAutoTimestampEventListenerFactory}
+     * @param classes The persistent classes
+     * @return The datastore
+     * @since 10.0
+     */
+    public static MongoDatastore fromClientFactory(Function<Consumer<MongoClientSettings.Builder>, MongoClient> clientFactory,
+            PropertyResolver configuration, ConfigurableApplicationEventPublisher eventPublisher,
+            AutoTimestampEventListenerFactory autoTimestampEventListenerFactory, Class... classes) {
+        MongoMappingContext mappingContext = createMappingContext(configuration, classes);
+        return new MongoDatastore(createOwnedConnectionSources(clientFactory, configuration, mappingContext), mappingContext, eventPublisher,
+                autoTimestampEventListenerFactory);
+    }
+
+    /**
      * Configures a new {@link MongoDatastore} for the given arguments
      *
      * @param mongoClient The {@link MongoClient} instance

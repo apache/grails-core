@@ -18,8 +18,14 @@
  */
 package org.grails.datastore.gorm.mongo.connections
 
+import java.util.function.Consumer
+import java.util.function.Function
 import java.util.function.Supplier
 
+import com.mongodb.ConnectionString
+import com.mongodb.MongoClientSettings
+import com.mongodb.client.MongoClient
+import com.mongodb.client.MongoClients
 import spock.lang.AutoCleanup
 
 import org.springframework.context.support.GenericApplicationContext
@@ -124,6 +130,30 @@ class AutoTimestampEventListenerConnectionsSpec extends AutoStartedMongoSpec {
         !other.autoTimestampEventListener.is(datastore.autoTimestampEventListener)
         onOther.dateCreated == FIXED
         onOther.lastUpdated == FIXED
+    }
+
+    void 'the datastore around the clients a factory builds creates the listener of each connection with the factory it is given'() {
+        given:
+        RecordingMongoListenerFactory factory = new RecordingMongoListenerFactory(timestampProvider: new FixedMongoTimestampProvider())
+        datastore = MongoDatastore.fromClientFactory({ Consumer<MongoClientSettings.Builder> gormSettings ->
+            MongoClientSettings.Builder builder = MongoClientSettings.builder()
+                    .applyConnectionString(new ConnectionString("mongodb://${mongoHost}:${mongoPort}".toString()))
+            gormSettings.accept(builder)
+            MongoClients.create(builder.build())
+        } as Function<Consumer<MongoClientSettings.Builder>, MongoClient>, DatastoreUtils.createPropertyResolver(configuration()),
+                new DefaultApplicationEventPublisher(), factory, AuditedMongoNote)
+        MongoDatastore other = (MongoDatastore) datastore.getDatastoreForConnection('other')
+        AuditedMongoNote onDefault = new AuditedMongoNote(text: 'default')
+
+        when:
+        onDefault.save(flush: true)
+
+        then:
+        factory.datastores == [other, datastore]
+        AuditedMongoNote.autoTimestampEventListener.is(datastore.autoTimestampEventListener)
+        AuditedMongoNote.other.autoTimestampEventListener.is(other.autoTimestampEventListener)
+        onDefault.dateCreated == FIXED
+        onDefault.lastUpdated == FIXED
     }
 
     private Map<String, Object> configuration() {
