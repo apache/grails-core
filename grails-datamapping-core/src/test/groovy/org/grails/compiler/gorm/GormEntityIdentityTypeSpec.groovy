@@ -20,6 +20,8 @@ package org.grails.compiler.gorm
 
 import spock.lang.Specification
 
+import org.grails.datastore.mapping.model.annotation.InjectedIdentity
+
 /**
  * Verifies the type of the {@code id} {@link GormEntityTransformation} adds to an entity that declares
  * none of its own, for a compilation classpath that carries no {@link GormEntityTraitProvider} at all.
@@ -56,6 +58,7 @@ class GormEntityIdentityTypeSpec extends Specification {
 
         then:
         bookClass.getDeclaredField('id').type == Long
+        bookClass.getDeclaredField('id').isAnnotationPresent(InjectedIdentity)
     }
 
     void 'an entity is given a Long id where no GORM implementation is on the classpath to ask'() {
@@ -91,6 +94,7 @@ class GormEntityIdentityTypeSpec extends Specification {
 
         then:
         bookClass.getDeclaredField('id').type == String
+        !bookClass.getDeclaredField('id').isAnnotationPresent(InjectedIdentity)
     }
 
     void 'the version property stays a Long whatever the id type is'() {

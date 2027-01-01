@@ -2133,6 +2133,11 @@ When `grails.transaction.chainedTransactionManager.enabled` is `true`, Grails 8.
 - Prototype and other non-singleton beans, prototype-scoped `FactoryBean` definitions, `FactoryBean` classes that override `isSingleton()` (including `AbstractFactoryBean` subclasses), `SmartFactoryBean` classes that override `isPrototype()`, factory-method definitions, and non-final supplier-backed definitions remain excluded unless already instantiated as singletons. Datasources configured with `transactional: false` or `readOnly: true` remain excluded as before.
 - Exclude any transaction manager bean that must stay independent of the chain by setting `grails.transaction.chainedTransactionManager.blacklistPattern` (for example, `blacklistPattern: 'transactionManager_custom'`), or restrict participation with `grails.transaction.chainedTransactionManager.whitelistPattern`.
 
+## GORM Data Service finders
+
+- Recompile finder declarations. Use a `Collection` for `InList` and `NotInList`, a `Range` for `InRange`, and two compatible bounds for `Between`. Put the options map after all predicate arguments. For a single range predicate with pagination or `@Join`, use `Between` instead.
+- On Hibernate 5 and 7, `@Join(value = 'author', type = JoinType.INNER)` on a list or single-result dynamic finder now excludes books without an author. Omit the type or request `LEFT` to keep those rows. Dynamic `countBy*` services do not apply the fetch restriction; use an explicitly joined criteria query for a matching count. On Hibernate 5, when a typed fetch alone joins a collection, pagination applies to roots rather than joined rows.
+
 # After the Upgrade
 
 ## Verification Checklist
