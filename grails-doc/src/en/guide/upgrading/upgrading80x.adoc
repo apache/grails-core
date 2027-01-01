@@ -5537,6 +5537,10 @@ When the application runs in an embedded server, the Spring Security plugin now 
 [[grails-8-0-2]]
 === Grails 8.0.2
 
+==== Lazy proxies for database and schema tenants
+
+With Hibernate 7 in `DATABASE` or `SCHEMA` mode, `load(id)` and `proxy(id)` again return a lazy reference. A missing row now yields a proxy and can fail when the proxy is initialized. If you use a null check to detect a missing row, call `get(id)` for an immediate lookup. In `DISCRIMINATOR` mode both methods still query within the current tenant. There is no compatibility setting because this restores the original lazy-loading contract.
+
 ==== Subqueries in MongoDB where queries
 
 MongoDB now runs a subquery used on the right of a comparison or in `inList` / `notIn`, including aggregate subqueries such as `Person.where { age > avg(age) }`. It previously compared the subquery object instead of its result. `deleteAll()` and `updateAll()` now select the same rows as the corresponding read; in particular, `where { age != max(age) }.deleteAll()` previously deleted every row.
@@ -5618,6 +5622,23 @@ With `@JsonInclude(JsonInclude.Include.NON_DEFAULT)` on a class, Jackson leaves 
 
 Grails 8.0.3 manages the MongoDB Java driver 5.16.0. Since driver 5.15.0, `ConnectionString.toString()` replaces the user name, the password and the value of each option with `<hidden>`, and writes the names of the options in lower case: for `mongodb://user:secret@db.example.com/app?authSource=admin` it returns `mongodb://<hidden>:<hidden>@db.example.com/app?authsource=<hidden>`. Driver 5.12.0, which Grails 8.0.1 and 8.0.2 manage, returned the string as it was given. GORM passes the `ConnectionString` itself to the driver, so its connections are not affected. An application that turns a `ConnectionString` into a string to connect with, or to pass to another client, gets the string as it was given from `getConnectionString()`.
 
+==== Saving a detached MongoDB instance with an assigned identifier
+
+With `id generator: 'assigned'`, GORM for MongoDB inserted an instance that the session did not hold, so saving an instance that was loaded in another session failed with a duplicate key error (issue https://github.com/apache/grails-core/issues/14511[#14511]). As of Grails 8.0.3, `save()` and `merge()` update such an instance when it has a `version` and its row is stored:
+
+* An instance whose row was changed since it was read throws an `OptimisticLockingException`. GORM manages the `version`: setting it in application code is not supported.
+* A multi-tenant entity with `DISCRIMINATOR` multi-tenancy is inserted, as before, because its tenants share a collection.
+* Saving a detached instance inside `withDatabase` or `withCollection`, or after `useDatabase` or `useCollection`, inserts it, as before. Under another tenant with a database per tenant, it updates the row with its identifier and version there, and inserts it where there is none.
+* An entity with `version false` or an unacknowledged write concern is inserted, as before.
+
+An insert that is rejected or vetoed now leaves the `version` as it was, instead of `0`.
+
+With a `version` and `id generator: 'assigned'`, an instance that the session holds also behaves differently after a failed write:
+
+* An instance whose insert was rejected as a duplicate, saved again in the same session, updated the stored row with the same identifier. It is now inserted again, and rejected again.
+* An instance whose update failed with an `OptimisticLockingException`, saved again, wrote over the other change. It now fails again.
+* When a flush fails, an instance whose update was not confirmed gets its old `version` back, also one whose row was written, as when another instance of its class was stale. Saving that instance again throws an `OptimisticLockingException` until it is read again. It used to save.
+
 ==== In-memory datastore: a block on an association that is mapped under another key
 
 With the in-memory datastore of GORM, the one that unit tests use, an association block in a criteria query, such as `Owner.createCriteria().list { holder { eq('name', 'h1') } }`, read the association under its property name, so it found no owner when the mapping stored the association under another key, as in `static mapping = { holder key: 'stored_holder' }` (issue https://github.com/apache/grails-core/issues/17112[#17112]). As of Grails 8.0.3 it reads the association under the key of its mapping, as any other property is read.
@@ -5640,6 +5661,17 @@ Owner.createCriteria().list { holder { eq('name', 'h1') } }*.label
 * A block that holds another association block behaves as before. Do not rely on its result through an association with a `key` in its mapping.
 * There is no setting to restore the earlier results.
 
+==== GORM for Hibernate 5: setting for an association block inside `or`
+
+An association block written inside `or { }`, such as `or { child { eq('name', 'kid') }; eq('name', 'orphan') }`, joins the association with an inner join, so it leaves out an entity without the association before the other branch can match it (issue https://github.com/apache/grails-core/issues/16924[#16924]). A where query with `||` over an association, such as `Parent.where { child.name == 'kid' || name == 'orphan' }`, does the same. That is unchanged by default. Grails 8.0.3 adds the `grails.gorm.leftJoinAssociationInOr` setting for GORM for Hibernate 5, default `false`. Grails 8.2.0 is planned to turn it on by default, and Grails 9 removes it; see link:upgrading.html#compatibilitySettings[Compatibility Settings]. GORM for Hibernate 7 does not read the setting, and its association blocks inside `or` are unchanged.
+
+With `grails.gorm.leftJoinAssociationInOr: true`:
+
+* A block on an association to one entity is a left join, as the criteria guide describes the `or`, and the entities without the association are found by the other branches. A block on a collection stays an inner join, with or without the setting. A criteria query, a detached criteria, a where query, `count` and the `totalCount` of a paged list can return more rows. Search for association blocks inside `or`, and for where queries with `||` over an association.
+* A block still requires an associated entity that matches it: a null test in the block does not match an entity without the association. A block outside an `or` requires the association as before, also when it follows a block inside one, and so does a block without criteria. In a criteria query, a block on an association of the entity's own class, which is left-joined by default, keeps its results.
+* A block in a `not` requires the association too, also when the `not` is a branch of an `or`: the entities without the association are found by the other branches, not by the negation. An `or` inside a `not`, as in `not { or { ... } }`, keeps the entities without the association.
+* The setting changes only the joins that the query leaves to GORM. An association that the query gives an alias, with `createAlias` or as in `def c = child` in a where query, is joined as before, and so is one that the query requests a join type for. A block that names its alias, as in `club('c') { }` of a detached criteria, requires the association of the whole query, also when an unnamed block in an `or` made the join first.
+
 ==== `length` on the id in `MappingBuilder.orm` sizes the id column with Hibernate 5
 
 As of Grails 8.0.3, with GORM for Hibernate 5, a `length` given to the identifier in `MappingBuilder.orm`, as in `id generator: 'assigned', length: 20`, sizes the id column, as it does in a `mapping` closure. Previously it was ignored, and an otherwise unconfigured string identifier column was created with the default length of 255. A column that Grails creates now has the length given, which is shorter than 255 in a case such as `length: 20` and refuses a longer identifier, and so does a foreign key column that refers to the entity. A length above 255 widens the column, a length that the declaration of the column sets itself (`column { length 40 }`) keeps the column as it is, and a string constraint or an explicit SQL type can also decide the width. Compare the generated length of each identifier and of each foreign key column with the longest identifier that the application stores before you decide to adjust or remove the mapping. To keep the previous column, remove `length` from the identifier in `MappingBuilder.orm`. No setting does it: a `mapping` closure sized the id column already, and this brings `MappingBuilder.orm` in line. The same holds for `MappingBuilder.define`, also when `orm` or `define` is imported statically.
@@ -5652,19 +5684,29 @@ The exception is still Hibernate's `MappingException`, at startup and from `addT
 
 ==== A cascadeValidate that names no mode is refused when the mapping is read
 
-`cascadeValidate` is one of `default`, `none`, `owned` or `dirty`, in any letter case. As of Grails 8.0.3, a value that names none of them, such as `true`, `false`, an empty string or a misspelling, is refused when the mapping is read, and the application fails to start with `cascadeValidate must be one of default, none, owned or dirty, but was 'true'`. With GORM for Hibernate 5 and the other GORM datastores, such as MongoDB, this holds in a `mapping` block, in `MappingBuilder.define` and in the global default, `grails.gorm.default.mapping`. With GORM for Hibernate 7, it holds in `MappingBuilder.define`, and for `true` and `false` in a `mapping` block and in the global default, where Hibernate 7 reads `cascadeValidate` only as a Boolean and ignores a String, as before.
+`cascadeValidate` is one of `default`, `none`, `owned` or `dirty`, in any letter case. As of Grails 8.0.3, a value that names none of them, such as `true`, `false`, an empty string or a misspelling, is refused when the mapping is read, and the application fails to start with `cascadeValidate must be one of default, none, owned or dirty, but was 'true'`. With GORM for Hibernate 5, GORM for Hibernate 7 and the other GORM datastores, such as MongoDB, this holds in a `mapping` block, in `MappingBuilder.define` and in the global default, `grails.gorm.default.mapping`.
 
 Before, such a value was not checked when the mapping was read:
 
 * On an association, `validate()` failed with `No enum constant ...CascadeValidateType.TRUE` when validation reached it: at every validation of the owner of a `hasMany`, and whenever a to-one was set. Such an application now fails at startup instead.
 * Where validation never reached the value, the application ran, and now fails to start: on a to-one that was null at every validation, on an entity that was never validated or was validated with `deepValidate: false`, and on the `id` or a property that is not an association in a `mapping` block. `MappingBuilder.define` still reads the `id` entry without checking it.
-* A GString that names no mode was ignored in `MappingBuilder.define` and in the `mapping` block of the other GORM datastores, such as MongoDB, and is refused now. In a Hibernate 5 `mapping` block it was stored like a String.
+* A GString that names no mode was ignored in `MappingBuilder.define` and in the `mapping` block of the other GORM datastores, such as MongoDB, and is refused now. In a Hibernate 5 `mapping` block it was stored like a String. In a Hibernate 7 `mapping` block it was ignored, and is refused now.
 
 Name one of the four modes, or remove the option to get the default. A value that names a mode is read as before, however it is written.
 
 ==== The total of a paged criteria with groupProperty counts the groups with Hibernate 5
 
 As of Grails 8.0.3, with Hibernate 5, the `totalCount` of a paged criteria result that uses a `groupProperty` projection, for example `Item.createCriteria().list(max: 10) { projections { groupProperty('city') } }`, is the number of groups, as the page it belongs to is. Previously it was the number of rows before grouping, so a page of 3 groups from 6 rows reported a total of 6. Code that paged through such a result by `totalCount` now stops after the last group, and code that worked around the larger number needs no workaround for a criteria. A page of a `where` query or a `DetachedCriteria` still counts the rows, so keep a workaround there. Criteria without a grouping projection count rows as before, and so does a grouping that is set on the criteria of an association (a nested `createCriteria`) or a criteria whose root is an interface that one mapped class implements. A criteria whose root is an interface that several unrelated mapped classes implement keeps the count that earlier releases gave: Hibernate runs one count for each implementing class, so reading `totalCount` can return the count of one of them, or fail with an exception, as it did before.
+
+==== Hibernate 5: composite id sorts, a sorted hasMany and a criteria builder of its own
+
+These calls on GORM for Hibernate 5 failed. As of Grails 8.0.3 each does what it asks:
+
+* Sorting a domain class with a composite id by one of the properties of the id threw a `NullPointerException`; it sorts now (issue https://github.com/apache/grails-core/issues/14451[#14451]).
+* A default `sort` of a `hasMany` that names a property the associated entity does not have failed with a `NullPointerException` at startup; the error now names the association and the sort.
+* A sort by a property of an association, in a string or a map, on a criteria builder constructed with a session factory, `new HibernateCriteriaBuilder(Book, sessionFactory).list(sort: 'author.name') { }`, threw `IllegalArgumentException: Unexpected: class is not a domain class`. It now looks up the datastore of the class when a sort needs the mapping, and gives what the criteria builder of the class gives for the same call: the `grails.gorm.leftJoinAssociationSort` setting and the join type of the `fetch` argument apply, and a fetched collection comes back with its elements once. A class that GORM does not know, and the session factory of a tenant with `SCHEMA` multi-tenancy, still throw.
+
+To keep the earlier result of these calls there is nothing to keep: they threw or failed.
 
 ==== Bulk deleteAll and updateAll reject max and offset with Hibernate 5
 
@@ -5689,6 +5731,37 @@ Grails reads the body of a JSON request with `JsonSlurper` when it binds it to a
 * A value in a `Map` property is a `BigInteger`. It was a `Long` with the different value.
 
 Code that casts a number `JsonSlurper` returned to `Long`, or tests it with `instanceof Long`, has to expect a `BigInteger` for such an integer.
+
+==== A where query that can see a variable named like a criterion runs
+
+In a class, a `where` query that could see a local variable or a parameter with the name of a call that the query is rewritten into, such as `eq`, `like`, `or` or `delegate`, threw a `MissingMethodException`, whether or not the query used the variable (issue https://github.com/apache/grails-core/issues/17710[#17710]): `def eq = 'a'; Book.where { title == eq }` threw, and so did `def eq = 'a'; Book.where { title == 'b' }`. As of Grails 8.0.3 such a query returns its rows. A query that can see such a variable together with a variable named `getDelegate` is a compile error that names the line; rename one of them.
+
+==== A remember-me login is redirected only for a GET page request
+
+Before, every request that logged in through the remember-me cookie was handed to the authentication success handler, which redirected it and stopped the filter chain. A POST, PUT, PATCH, DELETE, HEAD or Ajax request was turned into a GET, or into the Ajax success URL, and its action never ran. The request for the login form was redirected as well, which sent a remembered user from the login form back to the page that had asked for a full login, and back again.
+
+As of Grails 8.0.3, only a GET that is not an Ajax call and not the request for the login form is redirected:
+
+* a remember-me login on a POST, PUT, PATCH, DELETE or HEAD request, or on an Ajax request, goes on down the filter chain as the remembered user, so it reaches the controller if the access rules allow that user, and the filter saves nothing in the request cache for it;
+* a remember-me login on the request for the login form (`auth.loginFormUrl`, compared by its path) reaches the login controller;
+* the success handler is still called after `onSuccessfulAuthentication`, once, for the requests that are redirected, so a subclass of `GrailsRememberMeAuthenticationFilter` that overrides `onSuccessfulAuthentication`, with or without calling `super`, behaves as it did.
+
+The filter skips the request cache for a request with another method, an Ajax call and a request for the login form. A GET page request is still saved, also when a subclass or a bean of the application's own sets no success handler and the request goes on down the chain. A request that changes data and carries only the remember-me cookie now can run its action on that first request, as it already did on every later request of the session, so it needs the same protection against cross-site requests (the token of a form, `SameSite` on the cookie) as the requests that follow it.
+
+A custom `authenticationSuccessHandler` that handled the remember-me login of a POST, a PUT, a PATCH, a DELETE, a HEAD or an Ajax request is not called for it now: that request reaches its action, which a redirect would have replaced. An application that needs its own logic for such a login overrides `onSuccessfulAuthentication` in a subclass of the filter, calling `super`, as that method runs once, at the login, for every request.
+
+==== A Named `cascadeValidate` Mode Is Kept With Hibernate 7
+
+With Hibernate 7, a `cascadeValidate` that was given as a name, `none`, `default`, `dirty` or `owned`, in the default mapping (`'*'(cascadeValidate: 'dirty')` in `grails.gorm.default.mapping`) or on an association, was dropped by the mapping builder, so every association was validated in the `default` way. Only a `Boolean` was kept. The setting is documented, and Hibernate 5 honours it.
+
+As of Grails 8.0.3, Hibernate 7 keeps the named mode, as Hibernate 5 does, so `validate()` of an owner follows it:
+
+* With `dirty`, a referenced instance whose changes are tracked and that has none is not validated, so an owner whose referenced instance breaks a constraint now passes `validate()`. A new referenced instance is validated.
+* With `none`, the constraints of the referenced instance are not evaluated through the owner.
+* With `owned`, they are evaluated for the referenced instances that the owner owns, as `belongsTo` makes them.
+* A `Boolean`, and a name that is none of the four modes, are refused when the mapping is read, so the application does not start. Hibernate 7 ignored such a name before. See "A cascadeValidate that names no mode is refused when the mapping is read".
+
+No compatibility setting is needed: this restores the Hibernate 5 result for an option that is documented and that Hibernate 7 ignored. To keep the result of Grails 8.0.0 to 8.0.2 with Hibernate 7, leave the named mode out of the default mapping and the association, or set it to `default`.
 
 ==== `withNewSession` with Hibernate 7 throws Spring's data access exceptions
 
@@ -5785,3 +5858,24 @@ As of Grails 8.0.3 the `totalCount` is the number of groups. The database counts
 * Code that builds a page navigation from the `totalCount` needs no change: it now matches the pages of the grouped list.
 
 No compatibility setting is needed: the earlier total did not match the list that it came with, so no application could use it to page through the groups.
+
+==== Chained transaction manager discovers uninstantiated singleton `FactoryBean` transaction managers
+
+As of Grails 8.0.3, when `grails.transaction.chainedTransactionManager.enabled` is `true`, Grails also discovers uninstantiated singleton-scoped `FactoryBean` definitions that declare a `PlatformTransactionManager` product type (through `FactoryBean.OBJECT_TYPE_ATTRIBUTE` or generic type parameters) and are known to produce singletons without eager instantiation. Previously, uninstantiated `FactoryBean` definitions were skipped during chained transaction manager discovery, so a custom `FactoryBean` that inherits the default `FactoryBean.isSingleton()` (`true`) — and a secondary Hibernate 7 datasource transaction manager — could be left out of `ChainedTransactionManager`.
+
+This change applies to every application with `grails.transaction.chainedTransactionManager.enabled: true`, even when not using Spring AOT:
+
+* An uninstantiated singleton-scoped `FactoryBean` whose bean name matches the chained transaction manager pattern (by default `(?i).*transactionManager(_.+)?`) and whose concrete class inherits `FactoryBean.isSingleton()` now joins `ChainedTransactionManager` and participates in commit and rollback without being eagerly instantiated during bean-definition post-processing.
+* Prototype and other non-singleton beans, prototype-scoped `FactoryBean` definitions, `FactoryBean` classes that override `isSingleton()` (such as `AbstractFactoryBean` subclasses or prototype factories), `SmartFactoryBean` classes that override `isPrototype()`, factory-method definitions, and non-final supplier-backed definitions are still left out unless already instantiated as singletons.
+* Additional datasources with `transactional: false` or `readOnly: true`, as well as `JtaTransactionManager` and existing `ChainedTransactionManager` primary beans, continue to be excluded.
+
+Review which transaction managers participate in `ChainedTransactionManager` commit and rollback in applications that enable chaining. To keep a custom transaction manager independent of the chain, exclude its bean name with `grails.transaction.chainedTransactionManager.blacklistPattern`:
+
+[source,yaml]
+----
+grails:
+  transaction:
+    chainedTransactionManager:
+      enabled: true
+      blacklistPattern: 'transactionManager_custom'
+----

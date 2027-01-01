@@ -105,7 +105,9 @@ public interface HibernateAssociation extends HibernatePersistentProperty {
      */
     @Override
     default String getTypeName(Class<?> propertyType, PropertyConfig config, Mapping mapping) {
-        if (propertyType == getType() && getHibernateAssociatedEntity() != null) {
+        // a user type the mapping gives the property stores it in a column, so it keeps its type name
+        if (propertyType == getType() && getHibernateAssociatedEntity() != null &&
+                !isUserButNotCollectionType()) {
             return null;
         }
         return HibernatePersistentProperty.super.getTypeName(propertyType, config, mapping);

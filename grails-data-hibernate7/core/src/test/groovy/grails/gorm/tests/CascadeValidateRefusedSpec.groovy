@@ -33,10 +33,10 @@ import spock.lang.Unroll
 /**
  * With Hibernate 7, a cascadeValidate that names no mode is refused when the mapping is read: through
  * MappingBuilder.define and PropertyConfig, which bind it with a DataBinder that would otherwise keep the refusal in its
- * result and leave the option unset, and as a Boolean in a mapping block or in the global default, which before
- * started and failed at the first validate() with "No enum constant".
+ * result and leave the option unset, and in a mapping block or in the global default, where a Boolean failed at the
+ * first validate() with "No enum constant" and a String was ignored.
  */
-@Issue('https://github.com/apache/grails-core/issues/17012')
+@Issue(['https://github.com/apache/grails-core/issues/17012', 'https://github.com/apache/grails-core/issues/17517'])
 class CascadeValidateRefusedSpec extends Specification {
 
     private static String refusalOf(Throwable failure) {
@@ -68,6 +68,14 @@ class CascadeValidateRefusedSpec extends Specification {
         'PropertyConfig.configureExisting'        | 'false'                | 'false'     | { -> PropertyConfig.configureExisting(new PropertyConfig(), [cascadeValidate: false]) }
         'a mapping block'                         | 'true'                 | 'true'      | { -> new HibernateMappingBuilder(new Mapping(), 'Foo').evaluate { parts cascadeValidate: true } }
         'a mapping block'                         | 'false for every property' | 'false' | { -> new HibernateMappingBuilder(new Mapping(), 'Foo').evaluate { '*'(cascadeValidate: false) } }
+        'MappingBuilder.define'                   | false                  | 'false'     | { -> MappingBuilder.define { parts cascadeValidate: false }.build() }
+        'a mapping block'                         | "'sometimes'"          | 'sometimes' | { -> new HibernateMappingBuilder(new Mapping(), 'Foo').evaluate { parts cascadeValidate: 'sometimes' } }
+        'a mapping block'                         | 'a GString'            | 'sometimes' | { -> new HibernateMappingBuilder(new Mapping(), 'Foo').evaluate { parts cascadeValidate: "${'some'}times" } }
+        'a mapping block'                         | "''"                   | ''          | { -> new HibernateMappingBuilder(new Mapping(), 'Foo').evaluate { parts cascadeValidate: '' } }
+        'a mapping block'                         | 'false'                | 'false'     | { -> new HibernateMappingBuilder(new Mapping(), 'Foo').evaluate { parts cascadeValidate: false } }
+        'a mapping block'                         | "'sometimes' for every property" | 'sometimes' | { -> new HibernateMappingBuilder(new Mapping(), 'Foo').evaluate { '*'(cascadeValidate: 'sometimes') } }
+        'a mapping block'                         | "'' for every property" | ''          | { -> new HibernateMappingBuilder(new Mapping(), 'Foo').evaluate { '*'(cascadeValidate: '') } }
+        'a mapping block'                         | 'true for every property' | 'true'      | { -> new HibernateMappingBuilder(new Mapping(), 'Foo').evaluate { '*'(cascadeValidate: true) } }
     }
 
     @Unroll
