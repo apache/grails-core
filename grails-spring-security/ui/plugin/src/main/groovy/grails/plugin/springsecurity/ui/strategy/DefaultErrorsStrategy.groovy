@@ -18,52 +18,119 @@
  */
 package grails.plugin.springsecurity.ui.strategy
 
+import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 
-import org.springframework.beans.factory.ObjectProvider
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Qualifier
+import org.springframework.context.MessageSource
+import org.springframework.context.i18n.LocaleContextHolder
 import org.springframework.transaction.TransactionStatus
 
+import grails.plugin.springsecurity.ui.CommandObject
 import grails.plugin.springsecurity.ui.SpringSecurityUiService
 
 /**
+ * The plugin's default error handling: logs the problem, discards the bean and marks the transaction
+ * rollback-only. Registered as the {@code uiErrorsStrategy} bean.
+ *
  * @author <a href='mailto:burt@burtbeckwith.com'>Burt Beckwith</a>
  */
 @CompileStatic
 class DefaultErrorsStrategy implements ErrorsStrategy {
 
-    private volatile SpringSecurityUiService springSecurityUiService
-
-    // The service is looked up when it is first needed rather than injected: the service is given this strategy as
-    // it is created, so a strategy given the service as it is created depends on a bean that depends on it.
-    @Autowired(required = false)
-    @Qualifier('springSecurityUiService')
-    private ObjectProvider<SpringSecurityUiService> springSecurityUiServiceProvider
+    // The messages keep the logger they had when the service handled errors itself, so the logging
+    // configuration the plugin documents for them still applies
+    private static final Logger log = LoggerFactory.getLogger(SpringSecurityUiService)
 
     /**
-     * @return The service this strategy was given, or else the {@code springSecurityUiService} bean, looked up the
-     * first time it is asked for
+     * Resolves the messages of validation errors. A bean of this class, or of a subclass, is given the
+     * {@code messageSource} bean unless its definition sets this property.
      */
-    SpringSecurityUiService getSpringSecurityUiService() {
-        SpringSecurityUiService service = springSecurityUiService
-        if (service == null && springSecurityUiServiceProvider != null) {
-            service = springSecurityUiServiceProvider.getObject()
-            springSecurityUiService = service
-        }
-        return service
-    }
+    @Autowired(required = false)
+    @Qualifier('messageSource')
+    MessageSource messageSource
 
-    void setSpringSecurityUiService(SpringSecurityUiService springSecurityUiService) {
-        this.springSecurityUiService = springSecurityUiService
-    }
+    /**
+     * Not used: this strategy does not call the service.
+     *
+     * @deprecated the default error handling is done by this class, so it needs no service
+     */
+    @Deprecated
+    SpringSecurityUiService springSecurityUiService
 
+    @CompileDynamic
     void handleValidationErrors(bean, source, String operation, TransactionStatus transactionStatus) {
-        getSpringSecurityUiService().handleValidationErrors bean, source, operation, transactionStatus
+        log.warn('Problem in {} at "{}" {} {} : {} {}',
+                source as String,
+                operation as String,
+                isAttached(bean) ? 'updating' : 'creating',
+                bean.getClass().simpleName,
+                bean as String,
+                beanErrors(bean))
+        rollbackAndDiscard bean, transactionStatus
     }
 
+    /**
+     * @param bean a domain class or @Validateable instance
+     * @return the messages of the bean's errors, each on a line of its own
+     */
+    @CompileDynamic
+    String beanErrors(bean) {
+        StringBuilder message = new StringBuilder()
+        def locale = LocaleContextHolder.getLocale()
+        for (fieldErrors in bean.errors) {
+            for (error in fieldErrors.allErrors) {
+                message << '\n\t' << messageSource.getMessage(error, locale)
+            }
+        }
+        message.toString()
+    }
+
+    @CompileDynamic
     void handleException(Throwable t, bean, Map properties, source, String operation,
                          TransactionStatus transactionStatus) {
-        getSpringSecurityUiService().handleException t, bean, properties, source, operation, transactionStatus
+
+        boolean attached = bean && !(bean instanceof CommandObject) && bean.attached
+
+        def message = new StringBuilder()
+        message << 'Problem in ' << source << ' at "' << operation
+
+        if (bean) {
+            message << '" with bean ' << bean.getClass().simpleName << ': ' << bean
+        }
+
+        log.error message.toString(), t
+
+        if (transactionStatus) {
+            rollbackAndDiscard bean, transactionStatus
+        }
+    }
+
+    /**
+     * @param bean a domain class or @Validateable instance, or null
+     * @return whether the bean is a domain class instance attached to the current session
+     */
+    @CompileDynamic
+    boolean isAttached(bean) {
+        bean && !(bean instanceof CommandObject) && bean.attached
+    }
+
+    /**
+     * Discards the bean, unless it is a command object, and marks the transaction rollback-only.
+     *
+     * @param bean a domain class or @Validateable instance, or null
+     * @param transactionStatus the current transaction
+     */
+    @CompileDynamic
+    void rollbackAndDiscard(bean, TransactionStatus transactionStatus) {
+
+        if (bean && !(bean instanceof CommandObject)) {
+            bean.discard()
+        }
+
+        transactionStatus.setRollbackOnly()
     }
 }
