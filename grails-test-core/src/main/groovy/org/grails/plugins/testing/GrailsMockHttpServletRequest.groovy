@@ -56,6 +56,10 @@ import org.grails.web.util.WebUtils
  */
 class GrailsMockHttpServletRequest extends MockHttpServletRequest implements MultipartHttpServletRequest {
 
+    /** Where {@code JSON.parse(request)} and {@code XML.parse(request)} keep the body they parsed. */
+    private static final String CACHED_JSON = 'org.codehaus.groovy.grails.CACHED_JSON_REQUEST_CONTENT'
+    private static final String CACHED_XML = 'org.codehaus.groovy.grails.CACHED_XML_REQUEST_CONTENT'
+
     boolean invalidToken
     MultiValueMap multipartFiles = new LinkedMultiValueMap<String, MultipartFile>()
 
@@ -103,6 +107,21 @@ class GrailsMockHttpServletRequest extends MockHttpServletRequest implements Mul
         if (!formatSet) {
             removeAttribute(GrailsApplicationAttributes.CONTENT_FORMAT)
         }
+    }
+
+    /**
+     * Sets the body of the request. What was read from the previous body is dropped: the JSON and XML parsed from it,
+     * here and in the request attributes the converters keep them in, and the input stream already read. So a test
+     * that sends a second body on the same request, as a feature making two calls does, is read the second body.
+     */
+    @Override
+    void setContent(byte[] content) {
+        super.setContent(content)
+        cachedJson = null
+        cachedXml = null
+        cachedInputStream = null
+        removeAttribute(CACHED_JSON)
+        removeAttribute(CACHED_XML)
     }
 
     /**

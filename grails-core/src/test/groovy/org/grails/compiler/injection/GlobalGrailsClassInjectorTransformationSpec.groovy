@@ -33,6 +33,7 @@ import org.codehaus.groovy.control.MultipleCompilationErrorsException
 import org.codehaus.groovy.control.Phases
 import org.codehaus.groovy.control.SourceUnit
 import org.codehaus.groovy.control.customizers.CompilationCustomizer
+import org.codehaus.groovy.transform.stc.StaticTypeCheckingSupport
 
 import ch.qos.logback.classic.Level
 import spock.lang.Specification
@@ -521,12 +522,1074 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             cu.AST.getClass('UnrelatedClosureSpec$BeansConfiguration') == null
     }
 
+    void "a unit test's beans closure compiles outside the project-source directories (#sourceDirectory)"() {
+        given: "an abstract base spec shared through a source set other than src/test"
+            def spec = new File(tempDir, "${sourceDirectory}/BaseBeansSpec.groovy")
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                abstract class BaseBeansSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        bean('greeting', String) { 'hello' }
+                    }
+                }
+            '''
+
+        when:
+            def cu = unitTestCompilation(spec)
+            cu.compile(Phases.CANONICALIZATION)
+            ClassNode configuration = cu.AST.getClass('BaseBeansSpec$BeansConfiguration')
+
+        then: "the property is consumed with no @GrailsBeans written"
+            cu.AST.getClass('BaseBeansSpec').getProperty('beans') == null
+
+        and: "the beans are on the nested class the testing support registers"
+            configuration != null
+            configuration.getMethod('greeting', [] as Parameter[]) != null
+
+        where:
+            sourceDirectory << ['src/testFixtures/groovy', 'src/integration-test/groovy', 'src/acceptanceTest/groovy']
+    }
+
+    @RestoreSystemProperties
+    void "a unit test compiled from a source with no file behind it compiles its beans closure"() {
+        given: "a source added as text, as an in-memory compilation does, in an isolated build"
+            System.setProperty(GlobalGrailsClassInjectorTransformation.ISOLATED_BUILD_PROPERTY, 'true')
+            def cu = new CompilationUnit(new CompilerConfiguration())
+            cu.addSource('GrailsUnitTest.groovy', 'package org.grails.testing\ninterface GrailsUnitTest { }\n')
+            cu.addSource('InMemoryBeansSpec.groovy', '''
+                class InMemoryBeansSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        bean('greeting', String) { 'hello' }
+                    }
+                }
+            ''')
+
+        when: "it compiles with no output directory"
+            cu.compile(Phases.CANONICALIZATION)
+            ClassNode configuration = cu.AST.getClass('InMemoryBeansSpec$BeansConfiguration')
+
+        then: "the beans are compiled, and no output directory was asked for"
+            noExceptionThrown()
+            configuration != null
+            configuration.getMethod('greeting', [] as Parameter[]) != null
+    }
+
+    void "outside the project-source directories only a unit test's beans closure is compiled"() {
+        given: "an application class and an artefact handler in a test-fixtures source set"
+            def sources = new File(tempDir, 'src/testFixtures/groovy')
+            def application = new File(sources, 'FixtureApplication.groovy')
+            application.parentFile.mkdirs()
+            application.text = '''
+                class FixtureApplication extends grails.boot.config.GrailsAutoConfiguration {
+                    def beans = {
+                        bean('greeting', String) { 'hello' }
+                    }
+                }
+            '''
+            def handler = new File(sources, 'FixtureArtefactHandler.groovy')
+            handler.text = artefactHandlerSource('FixtureArtefactHandler')
+            def targetDir = new File(tempDir, 'build/classes/groovy/testFixtures')
+
+        when:
+            def cu = new CompilationUnit(new CompilerConfiguration(targetDirectory: targetDir))
+            cu.addSource(application)
+            cu.addSource(handler)
+            cu.compile(Phases.CANONICALIZATION)
+
+        then: "the application class's beans property is left as it is, as before"
+            cu.AST.getClass('FixtureApplication').getProperty('beans') != null
+
+        and: "the artefact handler is not registered"
+            !new File(targetDir, 'META-INF/grails.factories').exists()
+    }
+
+    void "a unit test's beans block written in doWithSpring's bean builder syntax fails, showing the beans DSL form"() {
+        given: "the definitions of a doWithSpring closure, pasted into a beans block"
+            def spec = new File(tempDir, 'src/test/groovy/PastedSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                class NamespaceCache {
+                    NamespaceCache(String prefix, int ttl) { }
+                }
+                class PlaceService { }
+                class ReportService { }
+                class PatientService {
+                    def patientPermissionService
+                }
+                class PastedSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        namespaceCache(NamespaceCache, 'TEST-MONGO-', 3600)
+                        placeService(PlaceService)
+                        reports(ReportService)
+                        patientService(PatientService) {
+                            patientPermissionService = ref('patientPermissionService')
+                        }
+                    }
+                }
+            '''
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then: "each definition is reported, rather than the block registering nothing"
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.errorCollector.errorCount == 4
+
+        and: "with the beans DSL declaration to write in its place, the type left out where the DSL infers it"
+            e.message.contains("bean('namespaceCache') { new NamespaceCache('TEST-MONGO-', 3600) }")
+            e.message.contains('Declare it with the beans DSL instead: bean(PlaceService).')
+            e.message.contains("bean('reports', ReportService).")
+            e.message.contains("bean('patientService', PatientService) { ... }")
+            e.message.contains('in place of ref(...)')
+            e.message.contains('.autowireByName() fills its properties by name')
+    }
+
+    void "a bean builder definition with named properties or escaped string constants renders a safe migration hint"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/NamedAndEscapedSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                class Office {
+                    String code
+                    Office() { }
+                    Office(String region) { }
+                }
+                class Cache {
+                    Cache(String path) { }
+                }
+                class NamedAndEscapedSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        office(Office, code: 'HQ')
+                        regionalOffice(Office, 'west', code: 'W1')
+                        cache(Cache, 'C:\\\\temp')
+                        multiline(Cache, "line1\\nline2")
+                    }
+                }
+            '''
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then: "named properties keep a factory-body placeholder instead of dropping them, and escaped strings round-trip safely"
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.errorCollector.errorCount == 4
+            e.message.contains("Declare it with the beans DSL instead: bean('office', Office) { ... }.")
+            e.message.contains("Declare it with the beans DSL instead: bean('regionalOffice', Office) { ... }.")
+            e.message.contains("bean('cache') { new Cache('C:\\\\temp') }")
+            e.message.contains("bean('multiline') { new Cache('line1\\nline2') }")
+    }
+
+    void "a bean builder definition with typed numeric constants preserves literal suffixes so constructor overload selection is unchanged"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/NumericConstantsSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                class Counter {
+                    Counter(int value) { }
+                    Counter(long value) { }
+                    Counter(float value) { }
+                    Counter(double value) { }
+                    Counter(BigInteger value) { }
+                    Counter(BigDecimal value) { }
+                }
+                class NumericConstantsSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        intCounter(Counter, 1)
+                        longCounter(Counter, 1L)
+                        negLongCounter(Counter, -5L)
+                        floatCounter(Counter, 1.5F)
+                        doubleCounter(Counter, 1.5D)
+                        bigIntCounter(Counter, 42G)
+                        bigDecCounter(Counter, 1.5)
+                        expZeroCounter(Counter, 1e0)
+                        boolAndNull(Counter, true, null)
+                        byteCounter(Counter, (byte) 1)
+                    }
+                }
+            '''
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then:
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.errorCollector.errorCount == 10
+            e.message.contains("bean('intCounter') { new Counter(1) }")
+            e.message.contains("bean('longCounter') { new Counter(1L) }")
+            e.message.contains("bean('negLongCounter') { new Counter(-5L) }")
+            e.message.contains("bean('floatCounter') { new Counter(1.5F) }")
+            e.message.contains("bean('doubleCounter') { new Counter(1.5D) }")
+            e.message.contains("bean('bigIntCounter') { new Counter(42G) }")
+            e.message.contains("bean('bigDecCounter') { new Counter(1.5) }")
+            e.message.contains("bean('expZeroCounter', Counter) { ... }")
+            e.message.contains("bean('boolAndNull') { new Counter(true, null) }")
+            e.message.contains("bean('byteCounter', Counter) { ... }")
+    }
+
+    void "a bean builder definition retains qualified, aliased, nested, and array type references so compiling the suggestions keeps the exact bean types"() {
+        given:
+            def otherDate = new File(tempDir, 'src/test/groovy/otherpkg/Date.groovy')
+            otherDate.parentFile.mkdirs()
+            otherDate.text = '''
+                package otherpkg
+                class Date { }
+            '''
+            def spec = new File(tempDir, 'src/test/groovy/QualifiedTypesSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                import java.sql.Time as SqlTime
+                import otherpkg.Date as CustomDate
+
+                class OuterHolder {
+                    static class NestedTarget {
+                        final String label
+                        NestedTarget(String label) { this.label = label }
+                    }
+                }
+
+                class QualifiedTypesSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        cutoff(java.sql.Date, 1L)
+                        customDate(otherpkg.Date)
+                        date(otherpkg.Date)
+                        scheduled(SqlTime, 2L)
+                        aliasedDate(CustomDate)
+                        nested(OuterHolder.NestedTarget, 'ok')
+                        multilineCutoff(
+                            java.sql.
+                                Date,
+                            3L
+                        )
+                        names(String[])
+                        sqlDates(java.sql.Date[][])
+                    }
+                }
+            '''
+
+        when:
+            def failingCu = unitTestCompilation(spec)
+            failingCu.addSource(otherDate)
+            failingCu.compile(Phases.CANONICALIZATION)
+
+        then:
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.errorCollector.errorCount == 9
+            e.message.contains("Declare it with the beans DSL instead: bean('cutoff') { new java.sql.Date(1L) }.")
+            e.message.contains("Declare it with the beans DSL instead: bean('customDate', otherpkg.Date).")
+            e.message.contains("Declare it with the beans DSL instead: bean(otherpkg.Date).")
+            e.message.contains("Declare it with the beans DSL instead: bean('scheduled') { new SqlTime(2L) }.")
+            e.message.contains("Declare it with the beans DSL instead: bean('aliasedDate', CustomDate).")
+            e.message.contains("Declare it with the beans DSL instead: bean('nested') { new OuterHolder.NestedTarget('ok') }.")
+            e.message.contains("Declare it with the beans DSL instead: bean('multilineCutoff') { new java.sql.Date(3L) }.")
+            e.message.contains("Declare it with the beans DSL instead: bean('names', String[]) { ... }.")
+            e.message.contains("Declare it with the beans DSL instead: bean('sqlDates', java.sql.Date[][]) { ... }.")
+
+        when: "extracting the exact suggested declarations from the compiler errors and compiling them in the same scope"
+            List<String> extracted = (e.message =~ /Declare it with the beans DSL instead: ([^\n]+?)\. A bean's closure/)
+                    .collect { List<String> groups -> groups[1] }
+                    .findAll { String declaration -> !declaration.endsWith('{ ... }') }
+            def migrated = new File(tempDir, 'src/test/groovy/MigratedQualifiedTypesSpec.groovy')
+            migrated.text = """
+                import java.sql.Time as SqlTime
+                import otherpkg.Date as CustomDate
+
+                class OuterHolder {
+                    static class NestedTarget {
+                        final String label
+                        NestedTarget(String label) { this.label = label }
+                    }
+                }
+
+                class MigratedQualifiedTypesSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        ${extracted.join('\n                        ')}
+                    }
+                }
+            """
+            def cu = unitTestCompilation(migrated)
+            cu.addSource(otherDate)
+            cu.compile(Phases.CANONICALIZATION)
+            ClassNode config = cu.AST.getClass('MigratedQualifiedTypesSpec$BeansConfiguration')
+
+        then: "every compiled bean method keeps the exact declared type rather than falling back to java.util.Date"
+            extracted.size() == 7
+            config != null
+            config.getMethod('cutoff', [] as Parameter[]).returnType.name == 'java.sql.Date'
+            config.getMethod('customDate', [] as Parameter[]).returnType.name == 'otherpkg.Date'
+            config.getMethod('date', [] as Parameter[]).returnType.name == 'otherpkg.Date'
+            config.getMethod('scheduled', [] as Parameter[]).returnType.name == 'java.sql.Time'
+            config.getMethod('aliasedDate', [] as Parameter[]).returnType.name == 'otherpkg.Date'
+            config.getMethod('nested', [] as Parameter[]).returnType.name == 'OuterHolder$NestedTarget'
+            config.getMethod('multilineCutoff', [] as Parameter[]).returnType.name == 'java.sql.Date'
+    }
+
+    void "a bean builder definition with an explicit import of a shadowed name keeps the short type name"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/ExplicitDateImportSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                import java.sql.Date
+
+                class ExplicitDateImportSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        cutoff(Date, 1L)
+                    }
+                }
+            '''
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then:
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.errorCollector.errorCount == 1
+            e.message.contains("Declare it with the beans DSL instead: bean('cutoff') { new Date(1L) }.")
+    }
+
+    void "a bean builder definition referencing precompiled same-package and JDK nested types preserves enclosing qualifiers"() {
+        given: "a nested type compiled beforehand into bytecode so ClassNode.outerClass is null"
+            def precompiledDir = new File(tempDir, 'build/classes/groovy/precompiled')
+            def precompiledSource = new File(tempDir, 'src/precompiled/groovy/samepkg/PrecompiledOuter.groovy')
+            precompiledSource.parentFile.mkdirs()
+            precompiledSource.text = '''
+                package samepkg
+                class PrecompiledOuter {
+                    static class Nested {
+                        final String label
+                        Nested(String label) { this.label = label }
+                    }
+                    static class AliasedTarget {
+                        final String label
+                        AliasedTarget(String label) { this.label = label }
+                    }
+                }
+            '''
+            def precompileCu = new CompilationUnit(new CompilerConfiguration(targetDirectory: precompiledDir))
+            precompileCu.addSource(precompiledSource)
+            precompileCu.compile(Phases.OUTPUT)
+
+            def trait = new File(tempDir, 'src/test/groovy/org/grails/testing/GrailsUnitTest.groovy')
+            trait.parentFile.mkdirs()
+            trait.text = 'package org.grails.testing\ninterface GrailsUnitTest { }\n'
+            def spec = new File(tempDir, 'src/test/groovy/samepkg/PrecompiledNestedSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                package samepkg
+                import static samepkg.PrecompiledOuter.AliasedTarget as AliasedNested
+
+                class PrecompiledNestedSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        entries(java.util.Map.Entry[])
+                        nestedArray(PrecompiledOuter.Nested[])
+                        multilineNested(
+                            PrecompiledOuter.
+                                Nested,
+                            'ok'
+                        )
+                        aliasedNested(AliasedNested, 'hi')
+                        aliasedNestedArray(AliasedNested[])
+                    }
+                }
+            '''
+            def config = new CompilerConfiguration(targetDirectory: new File(tempDir, 'build/classes/groovy/test'))
+            config.classpathList = [precompiledDir.absolutePath]
+
+        when:
+            def failingCu = new CompilationUnit(config)
+            failingCu.addSource(trait)
+            failingCu.addSource(spec)
+            failingCu.compile(Phases.CANONICALIZATION)
+
+        then: "precompiled nested types never collapse to an uncompilable bare Nested name"
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.errorCollector.errorCount == 5
+            e.message.contains("Declare it with the beans DSL instead: bean('entries', Map.Entry[]) { ... }.")
+            e.message.contains("Declare it with the beans DSL instead: bean('nestedArray', PrecompiledOuter.Nested[]) { ... }.")
+            e.message.contains("Declare it with the beans DSL instead: bean('multilineNested') { new PrecompiledOuter.Nested('ok') }.")
+            e.message.contains("Declare it with the beans DSL instead: bean('aliasedNested') { new AliasedNested('hi') }.")
+            e.message.contains("Declare it with the beans DSL instead: bean('aliasedNestedArray', AliasedNested[]) { ... }.")
+
+        when: "compiling the exact extracted suggestions against the same precompiled classpath"
+            List<String> extracted = (e.message =~ /Declare it with the beans DSL instead: ([^\n]+?)\. A bean's closure/)
+                    .collect { List<String> groups -> groups[1] }
+                    .findAll { String declaration -> !declaration.endsWith('{ ... }') }
+            def migrated = new File(tempDir, 'src/test/groovy/samepkg/MigratedPrecompiledNestedSpec.groovy')
+            migrated.text = """
+                package samepkg
+                import static samepkg.PrecompiledOuter.AliasedTarget as AliasedNested
+
+                class MigratedPrecompiledNestedSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        ${extracted.join('\n                        ')}
+                    }
+                }
+            """
+            def migratedCu = new CompilationUnit(config)
+            migratedCu.addSource(trait)
+            migratedCu.addSource(migrated)
+            migratedCu.compile(Phases.CANONICALIZATION)
+            ClassNode generated = migratedCu.AST.getClass('samepkg.MigratedPrecompiledNestedSpec$BeansConfiguration')
+
+        then:
+            extracted.size() == 2
+            generated != null
+            generated.getMethod('multilineNested', [] as Parameter[]).returnType.name == 'samepkg.PrecompiledOuter$Nested'
+            generated.getMethod('aliasedNested', [] as Parameter[]).returnType.name == 'samepkg.PrecompiledOuter$AliasedTarget'
+    }
+
+    void "a bean builder definition detects shadowing classes and interface nested types across other sources in the same compilation unit"() {
+        given: "shadowing Date classes and an interface with a nested type compiled in the same CompilationUnit"
+            def otherDate = new File(tempDir, 'src/test/groovy/otherpkg/Date.groovy')
+            otherDate.parentFile.mkdirs()
+            otherDate.text = '''
+                package otherpkg
+                class Date { }
+            '''
+            def samePkgDate = new File(tempDir, 'src/test/groovy/samepkg/Date.groovy')
+            samePkgDate.parentFile.mkdirs()
+            samePkgDate.text = '''
+                package samepkg
+                class Date { }
+            '''
+            def nestedIface = new File(tempDir, 'src/test/groovy/samepkg/HasNestedTarget.groovy')
+            nestedIface.text = '''
+                package samepkg
+                interface HasNestedTarget {
+                    static class SharedNested { }
+                }
+            '''
+            def starImportSpec = new File(tempDir, 'src/test/groovy/StarShadowSpec.groovy')
+            starImportSpec.text = '''
+                import otherpkg.*
+
+                class StarShadowSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        dates(java.util.Date[])
+                        multilineDate(
+                            java.util.
+                                Date,
+                            1L
+                        )
+                    }
+                }
+            '''
+            def samePkgSpec = new File(tempDir, 'src/test/groovy/samepkg/SamePkgShadowSpec.groovy')
+            samePkgSpec.text = '''
+                package samepkg
+
+                class SamePkgShadowSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest, HasNestedTarget {
+                    def beans = {
+                        dates(java.util.Date[])
+                        multilineDate(
+                            java.util.
+                                Date,
+                            1L
+                        )
+                        inheritedNested(SharedNested[])
+                    }
+                }
+            '''
+
+        when:
+            def starCu = unitTestCompilation(starImportSpec)
+            starCu.addSource(otherDate)
+            starCu.compile(Phases.CANONICALIZATION)
+
+        then: "star-imported sibling source Date prevents shortening java.util.Date"
+            MultipleCompilationErrorsException starError = thrown(MultipleCompilationErrorsException)
+            starError.errorCollector.errorCount == 2
+            starError.message.contains("Declare it with the beans DSL instead: bean('dates', java.util.Date[]) { ... }.")
+            starError.message.contains("Declare it with the beans DSL instead: bean('multilineDate') { new java.util.Date(1L) }.")
+
+        when:
+            def samePkgCu = unitTestCompilation(samePkgSpec)
+            samePkgCu.addSource(samePkgDate)
+            samePkgCu.addSource(nestedIface)
+            samePkgCu.compile(Phases.CANONICALIZATION)
+
+        then: "same-package sibling source Date prevents shortening java.util.Date, while same-unit interface nested type resolves cleanly"
+            MultipleCompilationErrorsException samePkgError = thrown(MultipleCompilationErrorsException)
+            samePkgError.errorCollector.errorCount == 3
+            samePkgError.message.contains("Declare it with the beans DSL instead: bean('dates', java.util.Date[]) { ... }.")
+            samePkgError.message.contains("Declare it with the beans DSL instead: bean('multilineDate') { new java.util.Date(1L) }.")
+            samePkgError.message.contains("Declare it with the beans DSL instead: bean('inheritedNested', SharedNested[]) { ... }.")
+
+        when: "a default-package sibling Date source exists in the same compilation unit"
+            def defaultPkgDate = new File(tempDir, 'src/test/groovy/Date.groovy')
+            defaultPkgDate.text = 'class Date { }\n'
+            def defaultPkgSpec = new File(tempDir, 'src/test/groovy/DefaultPkgShadowSpec.groovy')
+            defaultPkgSpec.text = '''
+                class DefaultPkgShadowSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        dates(java.util.Date[])
+                        multilineDate(
+                            java.util.
+                                Date,
+                            1L
+                        )
+                    }
+                }
+            '''
+            def defaultPkgCu = unitTestCompilation(defaultPkgSpec)
+            defaultPkgCu.addSource(defaultPkgDate)
+            defaultPkgCu.compile(Phases.CANONICALIZATION)
+
+        then: "default-package sibling Date prevents shortening java.util.Date"
+            MultipleCompilationErrorsException defaultPkgError = thrown(MultipleCompilationErrorsException)
+            defaultPkgError.errorCollector.errorCount == 2
+            defaultPkgError.message.contains("Declare it with the beans DSL instead: bean('dates', java.util.Date[]) { ... }.")
+            defaultPkgError.message.contains("Declare it with the beans DSL instead: bean('multilineDate') { new java.util.Date(1L) }.")
+    }
+
+    void "a bean builder definition with no type is recognised by the ref(...) in its body"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/RefOnlySpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                class RefOnlySpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        abstractService {
+                            dataSource = ref('dataSource')
+                        }
+                    }
+                }
+            '''
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then:
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.message.contains('abstractService(...) is a bean builder definition')
+            e.message.contains("bean('abstractService', <type>) { ... }")
+    }
+
+    void "a bean builder definition among beans DSL declarations in a unit test is reported as one"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/HalfConvertedSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                class HalfConvertedSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        bean('greeting', String) { 'hello' }
+                        farewell(String)
+                    }
+                }
+            '''
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then: "the message names the conversion, not only that the statement is not a declaration"
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.message.contains('farewell(...) is a bean builder definition')
+            e.message.contains("bean('farewell', String)")
+    }
+
+    void "a unit test's stray statement that is not a bean builder definition is reported as a stray"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/StraySpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                class StraySpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        bean('greeting', String) { 'hello' }
+                        println 'not a declaration'
+                    }
+                }
+            '''
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then:
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.message.contains('not a bean(...), field(...), method(...) or group(...) declaration')
+            !e.message.contains('bean builder definition')
+    }
+
+    void "a unit test's unrelated beans closure that calls methods is left alone (#body)"() {
+        given: "calls that are not shaped like a bean builder definition, or that target an existing method"
+            def spec = new File(tempDir, 'src/test/groovy/UnrelatedCallsSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = """
+                abstract class BaseHelperSpec extends spock.lang.Specification {
+                    Object inheritedLookup(Class<?> type) { null }
+                    Closure inheritedClosureLookup = { Class type -> type.name }
+                    def inheritedDefClosureLookup = { Class type -> type.name }
+                    Object inheritedObjectClosureLookup = { Class type -> type.name }
+                    @spock.lang.Shared
+                    def inheritedSharedDefClosureLookup = { Class type -> type.name }
+                    @spock.lang.Shared
+                    private def inheritedPrivateSharedDefClosureLookup = { Class type -> type.name }
+                }
+
+                class UnrelatedCallsSpec extends BaseHelperSpec implements org.grails.testing.GrailsUnitTest {
+                    Closure closureLookup = { Class type -> type.name }
+                    Closure<String> typedClosureLookup = { Class type -> type.name }
+                    def defClosureLookup = { Class type -> type.name }
+                    Object objectClosureLookup = { Class type -> type.name }
+                    private def privateDefClosureLookup = { Class type -> type.name }
+                    private Object privateObjectClosureLookup = { Class type -> type.name }
+                    final def finalDefClosureLookup = { Class type -> type.name }
+                    private final def privateFinalDefClosureLookup = { Class type -> type.name }
+                    private final def aLookup = { Class type -> type.name }
+                    @spock.lang.Shared
+                    Closure sharedClosureLookup = { Class type -> type.name }
+                    @spock.lang.Shared
+                    def sharedDefClosureLookup = { Class type -> type.name }
+                    @spock.lang.Shared
+                    Object sharedObjectClosureLookup = { Class type -> type.name }
+                    @spock.lang.Shared
+                    private def privateSharedDefClosureLookup = { Class type -> type.name }
+                    @spock.lang.Shared
+                    private def aSharedLookup = { Class type -> type.name }
+                    private Closure privateClosureLookup = { Class type -> type.name }
+                    static def staticDefClosureLookup = { Class type -> type.name }
+                    static Object staticObjectClosureLookup = { Class type -> type.name }
+                    def methodPointerLookup = this.&lookup
+                    static def staticMethodPointerLookup = String.&valueOf
+                    def methodReferenceLookup = String::valueOf
+                    def beans = { ${body} }
+                    void register(Object... values) { }
+                    void configure(Closure body) { }
+                    Object lookup(Class<?> type) { null }
+                    Object lookupWithDefault(Class<?> type, String label = 'default') { null }
+                    Closure getGetterClosureLookup() { { Class type -> type.name } }
+                    Closure getaGetterLookup() { { Class type -> type.name } }
+                }
+            """
+
+        when:
+            def cu = unitTestCompilation(spec)
+            cu.compile(Phases.CANONICALIZATION)
+
+        then: "nothing is reported or generated"
+            noExceptionThrown()
+            cu.AST.getClass('UnrelatedCallsSpec$BeansConfiguration') == null
+
+        where:
+            body << [
+                    "register('greeting', 3600)",
+                    "register(String)",
+                    "configure { 'no reference to another bean' }",
+                    "lookup(String)",
+                    "lookupWithDefault(String)",
+                    "inheritedLookup(String)",
+                    "closureLookup(String)",
+                    "typedClosureLookup(String)",
+                    "defClosureLookup(String)",
+                    "objectClosureLookup(String)",
+                    "privateDefClosureLookup(String)",
+                    "privateObjectClosureLookup(String)",
+                    "finalDefClosureLookup(String)",
+                    "privateFinalDefClosureLookup(String)",
+                    "aLookup(String)",
+                    "sharedClosureLookup(String)",
+                    "sharedDefClosureLookup(String)",
+                    "sharedObjectClosureLookup(String)",
+                    "privateSharedDefClosureLookup(String)",
+                    "aSharedLookup(String)",
+                    "privateClosureLookup(String)",
+                    "staticDefClosureLookup(String)",
+                    "staticObjectClosureLookup(String)",
+                    "methodPointerLookup(String)",
+                    "staticMethodPointerLookup(String)",
+                    "methodReferenceLookup(String)",
+                    "inheritedClosureLookup(String)",
+                    "inheritedDefClosureLookup(String)",
+                    "inheritedObjectClosureLookup(String)",
+                    "inheritedSharedDefClosureLookup(String)",
+                    "inheritedPrivateSharedDefClosureLookup(String)",
+                    "getterClosureLookup(String)",
+                    "aGetterLookup(String)",
+                    "Mock(Runnable)",
+                    "use(String) { 'category block' }",
+                    "asType(String)",
+                    "String.valueOf(3600)",
+                    "println 'not the DSL'"
+            ]
+    }
+
+    void "a non-Closure field or property does not suppress a bean builder migration error (#fieldDecl)"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/NonClosureFieldSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = """
+                class NonClosureFieldSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    ${fieldDecl}
+                    def beans = {
+                        greeting(String)
+                    }
+                }
+            """
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then:
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.message.contains('greeting(...) is a bean builder definition')
+
+        where:
+            fieldDecl << [
+                    "String greeting = 'hello'",
+                    "Object greeting = 'hello'",
+                    "def greeting = 'hello'",
+                    "final def greeting = 'hello'",
+                    "@spock.lang.Shared def greeting = 'hello'",
+                    "java.util.function.Supplier<String> greeting = { 'hello' }",
+                    "static java.util.function.Supplier<String> greeting = { 'hello' }"
+            ]
+    }
+
+    void "a subclass non-Closure member shadowing an inherited Closure does not suppress a bean builder migration error (#subDecl)"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/ShadowedClosureSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = """
+                abstract class BaseClosureSpec extends spock.lang.Specification {
+                    ${baseDecl}
+                }
+                class ShadowedClosureSpec extends BaseClosureSpec implements org.grails.testing.GrailsUnitTest {
+                    ${subDecl}
+                    def beans = {
+                        greeting(String)
+                    }
+                }
+            """
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then:
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.message.contains('greeting(...) is a bean builder definition')
+
+        where:
+            baseDecl                                                            | subDecl
+            'Object greeting = { Class type -> type.name }'                     | "String greeting = 'hello'"
+            'def greeting = { Class type -> type.name }'                        | "def greeting = 'hello'"
+            'def greeting = { Class type -> type.name }'                        | "@spock.lang.Shared def greeting = 'hello'"
+            'protected Closure greeting = { Class type -> type.name }'          | "private String greeting = 'hello'"
+            'private def greeting = { Class type -> type.name }'                | ''
+            'private final def greeting = { Class type -> type.name }'          | ''
+            'Object greeting = { Class type -> type.name }'                     | "String getGreeting() { 'hello' }"
+    }
+
+    void "an incompatible Groovy extension method does not suppress a bean builder migration error (#callText)"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/IncompatibleExtensionMethodSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = """
+                class IncompatibleExtensionMethodSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        ${callText}
+                    }
+                }
+            """
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then:
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.message.contains("${expectedName}(...) is a bean builder definition")
+
+        where:
+            callText                                     | expectedName
+            'sleep(String)'                              | 'sleep'
+            'with(String)'                               | 'with'
+            'each(String)'                               | 'each'
+            'hasProperty(String)'                        | 'hasProperty'
+            'respondsTo(String)'                         | 'respondsTo'
+            "sleep('invalid') { dependency = ref('a') }" | 'sleep'
+            "sleep(null) { dependency = ref('a') }"      | 'sleep'
+    }
+
+    void "custom Groovy extension method compatibility checks SAM interfaces, String params, spreads, and LinkedHashMap literals"() {
+        given: "an extension module defining SAM, non-SAM, String, and LinkedHashMap extension methods on Object"
+            File extDir = new File(tempDir, 'ext-classes')
+            extDir.mkdirs()
+            CompilerConfiguration extConfig = new CompilerConfiguration()
+            extConfig.targetDirectory = extDir
+            CompilationUnit extUnit = new CompilationUnit(extConfig)
+            extUnit.addSource('CustomTestExtensions.groovy', '''
+                package testing.ext
+                class CustomTestExtensions {
+                    static void extSam(Object self, Class<?> type, Runnable action) { }
+                    static void extNonSam(Object self, Class<?> type, List<?> items) { }
+                    static void extText(Object self, String value) { }
+                    static void extLinkedMap(Object self, LinkedHashMap<?, ?> options, Class<?> type) { }
+                    static void extVarargs(Object self, Class<?> type, String... names) { }
+                }
+            ''')
+            extUnit.compile()
+            File descriptor = new File(extDir, 'META-INF/groovy/org.codehaus.groovy.runtime.ExtensionModule')
+            descriptor.parentFile.mkdirs()
+            descriptor.text = '''moduleName=custom-test-extensions
+moduleVersion=1.0
+extensionClasses=testing.ext.CustomTestExtensions
+'''
+            GroovyClassLoader extLoader = new GroovyClassLoader(getClass().classLoader)
+            extLoader.addURL(extDir.toURI().toURL())
+
+        when: "an unrelated beans closure calls SAM, valid spread, and LinkedHashMap extension methods"
+            File allowedSpec = new File(tempDir, 'src/test/groovy/AllowedExtensionSpec.groovy')
+            allowedSpec.parentFile.mkdirs()
+            allowedSpec.text = '''
+                class AllowedExtensionSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    List args = []
+                    def beans = {
+                        extSam(String) { dependency = ref('other') }
+                        extSam(*args) { dependency = ref('other') }
+                        extLinkedMap(a: 1, String)
+                        extVarargs(String)
+                        extVarargs(String, 'one')
+                        extVarargs(String, 'one', 'two')
+                    }
+                }
+            '''
+            CompilationUnit allowedUnit = unitTestCompilation(allowedSpec, extLoader)
+            allowedUnit.compile(Phases.CANONICALIZATION)
+
+        then: "all calls are recognized as valid extension methods"
+            noExceptionThrown()
+            allowedUnit.AST.getClass('AllowedExtensionSpec$BeansConfiguration') == null
+
+        when: "a beans closure passes a class literal to an extension method expecting String"
+            File textSpec = new File(tempDir, 'src/test/groovy/RejectedTextExtensionSpec.groovy')
+            textSpec.text = '''
+                class RejectedTextExtensionSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        extText(String)
+                    }
+                }
+            '''
+            CompilationUnit textUnit = unitTestCompilation(textSpec, extLoader)
+            textUnit.compile(Phases.CANONICALIZATION)
+
+        then: "String parameter does not accept a class literal under method-dispatch rules"
+            MultipleCompilationErrorsException textErr = thrown(MultipleCompilationErrorsException)
+            textErr.message.contains('extText(...) is a bean builder definition')
+
+        when: "a beans closure passes a closure to an extension method whose parameter is a non-functional interface"
+            File rejectedSpec = new File(tempDir, 'src/test/groovy/RejectedNonSamExtensionSpec.groovy')
+            rejectedSpec.text = '''
+                class RejectedNonSamExtensionSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        extNonSam(String) { dependency = ref('other') }
+                    }
+                }
+            '''
+            CompilationUnit rejectedUnit = unitTestCompilation(rejectedSpec, extLoader)
+            rejectedUnit.compile(Phases.CANONICALIZATION)
+
+        then: "the non-SAM extension method does not suppress the bean builder diagnostic"
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.message.contains('extNonSam(...) is a bean builder definition')
+
+        when: "a beans closure has a spread followed by an incompatible trailing closure"
+            File spreadSpec = new File(tempDir, 'src/test/groovy/RejectedSpreadNonSamExtensionSpec.groovy')
+            spreadSpec.text = '''
+                class RejectedSpreadNonSamExtensionSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    List items = []
+                    def beans = {
+                        extNonSam(String, *items) { dependency = ref('other') }
+                    }
+                }
+            '''
+            CompilationUnit spreadUnit = unitTestCompilation(spreadSpec, extLoader)
+            spreadUnit.compile(Phases.CANONICALIZATION)
+
+        then: "the trailing closure is still validated against possible parameter positions"
+            MultipleCompilationErrorsException spreadErr = thrown(MultipleCompilationErrorsException)
+            spreadErr.message.contains('extNonSam(...) is a bean builder definition')
+
+        when: "a beans closure expands a statically known list-literal spread to incompatible arguments"
+            File literalSpreadSpec = new File(tempDir, 'src/test/groovy/RejectedLiteralSpreadExtensionSpec.groovy')
+            literalSpreadSpec.text = '''
+                class RejectedLiteralSpreadExtensionSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        extSam(String, *[123]) { dependency = ref('other') }
+                    }
+                }
+            '''
+            CompilationUnit literalSpreadUnit = unitTestCompilation(literalSpreadSpec, extLoader)
+            literalSpreadUnit.compile(Phases.CANONICALIZATION)
+
+        then: "the expanded list-literal spread fails arity/type matching and does not suppress the diagnostic"
+            MultipleCompilationErrorsException literalSpreadErr = thrown(MultipleCompilationErrorsException)
+            literalSpreadErr.message.contains('extSam(...) is a bean builder definition')
+
+        when: "a beans closure passes an incompatible varargs element after a fixed Class parameter"
+            File badVarargsSpec = new File(tempDir, 'src/test/groovy/RejectedVarargsExtensionSpec.groovy')
+            badVarargsSpec.text = '''
+                class RejectedVarargsExtensionSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        extVarargs(String, 123)
+                    }
+                }
+            '''
+            CompilationUnit badVarargsUnit = unitTestCompilation(badVarargsSpec, extLoader)
+            badVarargsUnit.compile(Phases.CANONICALIZATION)
+
+        then: "the incompatible varargs argument does not suppress the bean builder diagnostic"
+            MultipleCompilationErrorsException badVarargsErr = thrown(MultipleCompilationErrorsException)
+            badVarargsErr.message.contains('extVarargs(...) is a bean builder definition')
+
+        when: "a beans closure passes incompatible CastExpression arguments in fixed and varargs positions"
+            File castFixedSpec = new File(tempDir, 'src/test/groovy/RejectedCastFixedExtensionSpec.groovy')
+            castFixedSpec.text = '''
+                class RejectedCastFixedExtensionSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        extSam((Integer) 1, { dependency = ref('other') })
+                    }
+                }
+            '''
+            CompilationUnit castFixedUnit = unitTestCompilation(castFixedSpec, extLoader)
+            castFixedUnit.compile(Phases.CANONICALIZATION)
+
+        then: "the incompatible cast in a fixed position does not suppress the bean builder diagnostic"
+            MultipleCompilationErrorsException castFixedErr = thrown(MultipleCompilationErrorsException)
+            castFixedErr.message.contains('extSam(...) is a bean builder definition')
+
+        when: "a beans closure passes an incompatible CastExpression in a varargs position"
+            File castVarargsSpec = new File(tempDir, 'src/test/groovy/RejectedCastVarargsExtensionSpec.groovy')
+            castVarargsSpec.text = '''
+                class RejectedCastVarargsExtensionSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        extVarargs(String, (Integer) 123)
+                    }
+                }
+            '''
+            CompilationUnit castVarargsUnit = unitTestCompilation(castVarargsSpec, extLoader)
+            castVarargsUnit.compile(Phases.CANONICALIZATION)
+
+        then: "the incompatible cast in a varargs position does not suppress the bean builder diagnostic"
+            MultipleCompilationErrorsException castVarargsErr = thrown(MultipleCompilationErrorsException)
+            castVarargsErr.message.contains('extVarargs(...) is a bean builder definition')
+
+        when: "a beans closure passes an incompatible ArrayExpression in a fixed position"
+            File arrayFixedSpec = new File(tempDir, 'src/test/groovy/RejectedArrayFixedExtensionSpec.groovy')
+            arrayFixedSpec.text = '''
+                class RejectedArrayFixedExtensionSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        extSam(String, new int[1])
+                    }
+                }
+            '''
+            CompilationUnit arrayFixedUnit = unitTestCompilation(arrayFixedSpec, extLoader)
+            arrayFixedUnit.compile(Phases.CANONICALIZATION)
+
+        then: "the incompatible array in a fixed position does not suppress the bean builder diagnostic"
+            MultipleCompilationErrorsException arrayFixedErr = thrown(MultipleCompilationErrorsException)
+            arrayFixedErr.message.contains('extSam(...) is a bean builder definition')
+
+        when: "a beans closure passes an incompatible ArrayExpression in a varargs position"
+            File arrayVarargsSpec = new File(tempDir, 'src/test/groovy/RejectedArrayVarargsExtensionSpec.groovy')
+            arrayVarargsSpec.text = '''
+                class RejectedArrayVarargsExtensionSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        extVarargs(String, new int[1])
+                    }
+                }
+            '''
+            CompilationUnit arrayVarargsUnit = unitTestCompilation(arrayVarargsSpec, extLoader)
+            arrayVarargsUnit.compile(Phases.CANONICALIZATION)
+
+        then: "the incompatible array in a varargs position does not suppress the bean builder diagnostic"
+            MultipleCompilationErrorsException arrayVarargsErr = thrown(MultipleCompilationErrorsException)
+            arrayVarargsErr.message.contains('extVarargs(...) is a bean builder definition')
+
+        cleanup:
+            StaticTypeCheckingSupport.clearExtensionMethodCache(extLoader)
+            extLoader?.close()
+    }
+
+    void "an incompatible same-name method on the spec does not suppress a bean builder migration error (#methodDecl)"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/SameNameIncompatibleAritySpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = """
+                class SameNameIncompatibleAritySpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    ${methodDecl}
+                    def beans = {
+                        greeting(String)
+                    }
+                }
+            """
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then:
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.message.contains('greeting(...) is a bean builder definition')
+            e.message.contains("bean('greeting', String)")
+
+        where:
+            methodDecl << [
+                    'void greeting() { }',
+                    'void greeting(Class<?> type, String label) { }'
+            ]
+    }
+
+    void "a quoted bean builder name with special characters is escaped cleanly in the migration suggestion"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/QuotedBeanNameSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                class QuotedBeanNameSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        "customer's"(String)
+                        "owner's"(String, 'arg')
+                    }
+                }
+            '''
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then:
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.message.contains("bean('customer\\'s', String)")
+            e.message.contains("bean('owner\\'s') { new String('arg') }")
+    }
+
+    void "an application class's beans closure in bean builder syntax is still left alone"() {
+        given: "a beans property on an application class that predates the beans DSL"
+            def sourceFile = new File(tempDir, 'grails-app/init/Application.groovy')
+            def targetDir = new File(tempDir, 'build/classes/groovy/main')
+
+        when:
+            def classNode = compileToFile(
+                    sourceFile,
+                    '''
+                        class Application extends grails.boot.config.GrailsAutoConfiguration {
+                            def beans = {
+                                greeting(String)
+                            }
+                        }
+                    ''',
+                    targetDir
+            )
+
+        then: "it may be handed to a bean builder of its own, so it is not claimed or reported"
+            noExceptionThrown()
+            classNode.getProperty('beans') != null
+    }
+
     /** A compilation of a test source alongside a stand-in for the testing support's trait. */
-    private CompilationUnit unitTestCompilation(File spec) {
+    private CompilationUnit unitTestCompilation(File spec, GroovyClassLoader loader = null) {
         def trait = new File(tempDir, 'src/test/groovy/org/grails/testing/GrailsUnitTest.groovy')
         trait.parentFile.mkdirs()
         trait.text = 'package org.grails.testing\ninterface GrailsUnitTest { }\n'
-        def cu = new CompilationUnit(new CompilerConfiguration(targetDirectory: new File(tempDir, 'build/classes/groovy/test')))
+        def cu = new CompilationUnit(
+                new CompilerConfiguration(targetDirectory: new File(tempDir, 'build/classes/groovy/test')),
+                null,
+                loader
+        )
         cu.addSource(trait)
         cu.addSource(spec)
         cu
@@ -607,8 +1670,8 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
 
         then: "the build fails, naming what to do, instead of dropping all three declarations"
             MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
-            e.message.contains('not a bean(...), field(...) or method(...) declaration')
-            e.message.contains('must be one of those three')
+            e.message.contains('not a bean(...), field(...), method(...) or group(...) declaration')
+            e.message.contains('must be one of those four')
     }
 
     void "an if wrapped around beans is reported, since the beans inside it would register nothing"() {
@@ -659,7 +1722,7 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
 
         then: "no leniency for being a descriptor - the severity must not depend on the class name"
             MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
-            e.message.contains('not a bean(...), field(...) or method(...) declaration')
+            e.message.contains('not a bean(...), field(...), method(...) or group(...) declaration')
 
         and: "and the message names the way out for a beans property that genuinely is not the DSL"
             e.message.contains('rename it')

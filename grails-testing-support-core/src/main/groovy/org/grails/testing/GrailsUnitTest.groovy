@@ -192,7 +192,47 @@ trait GrailsUnitTest {
      * <p>By default, the static nested classes of the test, and of any test it extends, annotated
      * {@code @Configuration} directly or through another annotation such as {@code @AutoConfiguration}
      * - the convention Spring's own test support follows. A test's {@code beans} block compiles into
-     * one of them, {@code BeansConfiguration}. Override to register other classes instead.</p>
+     * one of them, {@code BeansConfiguration}. Override to register other classes instead (note that
+     * if the test also uses {@code @Import} and is annotated with {@code @Component} or
+     * {@code @Configuration}, Spring still discovers nested configuration classes directly).</p>
+     *
+     * <p>The classes named by {@code @Import} on the test, on a test it extends or on a trait either
+     * implements are imported by Spring following its rules for a {@code @Configuration} class,
+     * whatever this returns: an override replaces the nested classes only, so importing a class adds
+     * it while keeping the nested ones. As in Spring Boot, an importing test class (and any class it
+     * extends or interface it implements) cannot declare {@code @Bean} methods — declare them in a
+     * nested {@code @Configuration} class or the {@code beans} block instead. Ordinary imported
+     * configurations are read before the classes this returns (even when a nested class is annotated
+     * {@code @Order}), so a {@code @Bean} method of a nested class or the {@code beans} block wins a
+     * bean name it shares with an imported configuration's {@code @Bean} method. Harness stand-ins
+     * such as {@code messageSource} are registered only when the bean name is unused in the local
+     * application context (no existing bean definition, alias, or registered singleton), so any bean
+     * registered under that name — whether via {@code @Bean}, {@code @ComponentScan}, a nested
+     * {@code @Component}, an {@code ImportSelector} or {@code DeferredImportSelector}, an
+     * {@code ImportBeanDefinitionRegistrar}, or a {@code BeanRegistrar} — takes precedence over the
+     * stand-in.
+     * Ordinary {@code @Configuration} classes returned by a {@code DeferredImportSelector} load last,
+     * after auto-configurations, as in Spring (while an {@code ImportBeanDefinitionRegistrar} or
+     * {@code BeanRegistrar} it returns is attached by Spring to the importing configuration). A
+     * {@code @Configuration} class registered dynamically by an imported
+     * {@code ImportBeanDefinitionRegistrar} or {@code BeanRegistrar} is discovered by Spring in a
+     * subsequent configuration-processing round (after the initial round's configuration classes, as
+     * in Spring) and can be overridden with {@link #doWithSpring()} or {@link #beanRegistrar()}. A
+     * {@code ROLE_APPLICATION} bean definition registered directly by an imported
+     * {@code ImportBeanDefinitionRegistrar} or {@code BeanRegistrar} keeps Spring's override rules
+     * over {@code @Bean} methods (whereas a {@code ROLE_SUPPORT} or {@code ROLE_INFRASTRUCTURE}
+     * definition can be replaced by a {@code @Bean} method) and can be overridden with
+     * {@link #doWithSpring()} or {@link #beanRegistrar()}.</p>
+     *
+     * <p>Because Spring parses an importing test class itself as a configuration source (as in Spring
+     * Boot), two limits apply when a test carries {@code @Import}: (1) Spring processes
+     * {@code @ComponentScan}, {@code @PropertySource} and {@code @ImportResource} declared on any
+     * importing test class, and annotating the test with {@code @Component} or a meta-annotated
+     * stereotype such as {@code @Configuration} also lets Spring discover its nested
+     * {@code @Configuration} classes even when this method excludes them; and (2) the test class, its
+     * non-JDK superclasses and its implemented interfaces/traits must have compiled {@code .class}
+     * resources on the classpath (in-memory {@code GroovyClassLoader} specs or interfaces without
+     * {@code .class} resources are refused with {@code IllegalStateException}).</p>
      *
      * @since 8.0
      */

@@ -22,6 +22,7 @@ import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Import
 import org.springframework.core.env.Environment
 import org.springframework.stereotype.Component
 import org.springframework.web.servlet.i18n.FixedLocaleResolver
@@ -163,5 +164,31 @@ class OwnJsonViewUrlMappingsHolder extends DefaultUrlMappingsHolder {
 
     OwnJsonViewUrlMappingsHolder() {
         super([])
+    }
+}
+
+@Configuration
+class JsonViewImportedLinkGeneratorConfiguration {
+
+    @Bean
+    UrlMappingsHolder grailsUrlMappingsHolder() {
+        new OwnJsonViewUrlMappingsHolder()
+    }
+
+    @Bean
+    LinkGenerator grailsLinkGenerator() {
+        new DefaultLinkGenerator('https://imported.example')
+    }
+}
+
+@Import(JsonViewImportedLinkGeneratorConfiguration)
+class JsonViewUnitTestImportedLinkGeneratorSpec extends Specification implements JsonViewUnitTest {
+
+    void 'a URL mappings holder and link generator from an imported configuration are kept'() {
+        expect:
+        applicationContext.getBean('grailsUrlMappingsHolder') instanceof OwnJsonViewUrlMappingsHolder
+        applicationContext.getBean('grailsLinkGenerator').serverBaseURL == 'https://imported.example'
+        render('json { href g.link(controller: "book", action: "show", id: 1, absolute: true) }').json.href ==
+                'https://imported.example/book/show/1'
     }
 }

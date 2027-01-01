@@ -56,6 +56,8 @@ and the test's `WebMvcConfigurer` beans, unless the test declares a `requestMapp
 `@ControllerAdvice` `ResponseBodyAdvice` beans and the `ErrorResponse.Interceptor` beans a test declares apply as in the
 application. Declare converter customizations and mapper beans as `@Bean` methods on a nested Spring
 `@Configuration` class; the deprecated `doWithSpring` callback and `beanRegistrar()` run too late for a
-mapper bean to make Boot's auto-configuration back off. In any unit test, the bean of a `@Bean` method such a class
-declares or inherits, from a superclass or as a default method of an interface, replaces the stand-in the test's
-context registers under its name, such as the `StaticMessageSource` named `messageSource`.
+mapper bean to make Boot's auto-configuration back off. In any unit test, harness stand-ins such as the
+`StaticMessageSource` named `messageSource` are registered only when the bean name is unused in the local
+application context (no existing bean definition, alias, or registered singleton), so any bean registered
+under that name — whether from a declared or inherited `@Bean` method, a nested or scanned `@Component`, an
+`@Import`, an `ImportBeanDefinitionRegistrar`, or a `BeanRegistrar` — takes precedence over the stand-in.
