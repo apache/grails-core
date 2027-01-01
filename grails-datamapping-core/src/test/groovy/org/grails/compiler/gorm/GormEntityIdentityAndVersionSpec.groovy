@@ -46,8 +46,19 @@ import spock.lang.Unroll
  *                                               false               true
  * pick(book.id + 1)                             pick(Long)          pick(Number)
  * pick(book.version + 1)                        pick(Long)          pick(Number)
+ * width(book.id + 1)                            width(long)         width(int)
+ * String.valueOf(book.id + 1)                   '5000000001'        '705032705'
+ * new StringBuilder().append(book.id + 1).toString()
+ *                                               '5000000001'        '705032705'
+ * Math.abs(book.id + 1)                         5000000001 (Long)   705032705 (Integer)
+ * Math.max(book.id + 1, 0)                      5000000001 (Long)   705032705 (Integer)
+ * def sum = 0; sum += book.id; sum              5000000000 (Long)   705032704 (Integer)
  * the other rows of CHART                       the same for the injected and the declared ones, before as well
  * </pre>
+ *
+ * <p>A method declared to return an int that returns {@code book.id + 1} gives for the injected id and version what it
+ * gives for a declared {@code Long} id and version, as before. Whether it compiles, or returns the value cut to an int,
+ * depends on the Groovy version, so the feature only requires the two to agree.</p>
  *
  * <p>The statements of COMPILED_NOW compile for an injected id and version, as for a declared {@code Long} id and
  * version. Before, they did not compile for the injected id and version: the compiler found {@code add(Long)} or
@@ -70,6 +81,8 @@ import spock.lang.Unroll
  * def sum = book.id + 1; Integer result = sum; result              705032705
  * takesInt(book.id + 1)                                            takesInt(705032705)
  * takesInteger(book.id + 1)                                        takesInteger(705032705)
+ * int sum = 0; sum += book.id; sum                                 705032704
+ * int sum = 0; sum += book.id + 1; sum                             705032705
  * List&lt;Integer&gt; results = []; results.add(book.id + 1); ...       [5000000001], a Long in a List of Integer
  * Map&lt;Integer, String&gt; results = [:]; results.put(book.id + 1, 'a')  [5000000001: a], a Long key
  * the other rows of COMPILE_ERRORS                                 did not compile before either
@@ -77,8 +90,8 @@ import spock.lang.Unroll
  *
  * <p>The compiler took the injected {@code Long} for a type it does not know as a number, so it typed the sum, difference
  * or product with an int as an int: a variable held the value cut to an int, an overload for {@code Number} was chosen over
- * one for {@code Long}, and an int or Integer variable, property, parameter or element could be given the sum without a
- * cast.</p>
+ * one for {@code Long} and an overload for {@code int} over one for {@code long}, and an int or Integer variable, property,
+ * parameter or element could be given the sum without a cast.</p>
  */
 class GormEntityIdentityAndVersionSpec extends Specification {
 
@@ -114,7 +127,16 @@ class GormEntityIdentityAndVersionSpec extends Specification {
             ['int result = (int) (book.id + 1); result', 705032705],
             ['int result = (book.id + 1) as int; result', 705032705],
             ['book.id.intValue() + 1', 705032705],
-            ['sumAsInt(book)', 705032705],
+            ['width(book.id + 1)', 'width(long)'],
+            ['width(book.id)', 'width(long)'],
+            ['String.valueOf(book.id + 1)', '5000000001'],
+            ['new StringBuilder().append(book.id + 1).toString()', '5000000001'],
+            ['Math.abs(book.id + 1)', 5000000001L],
+            ['Math.max(book.id + 1, 0)', 5000000001L],
+            ['def sum = 0; sum += book.id; sum', 5000000000L],
+            ['long sum = 0; sum += book.id + 1; sum', 5000000001L],
+            ["'next ' + (book.id + 1)", 'next 5000000001'],
+            ['"next ${book.id + 1}".toString()', 'next 5000000001'],
             ['takesInt((int) (book.id + 1))', 'takesInt(705032705)'],
             ['takesInteger((book.id + 1) as Integer)', 'takesInteger(705032705)'],
             ['Integer result = (book.id + 1) as Integer; result', 705032705],
@@ -140,8 +162,10 @@ class GormEntityIdentityAndVersionSpec extends Specification {
             ['def sum = book.id + 1; Integer result = sum; result', 'Possible loss of precision from java.lang.Long to java.lang.Integer'],
             ['takesInt(book.id + 1)', '#takesInt(java.lang.Long)'],
             ['takesInteger(book.id + 1)', '#takesInteger(java.lang.Long)'],
-            ['List<Integer> results = []; results.add(book.id + 1); results', 'java.util.ArrayList#add(java.lang.Long)'],
-            ["Map<Integer, String> results = [:]; results.put(book.id + 1, 'a'); results", 'java.util.LinkedHashMap#put(java.lang.Long, java.lang.String)'],
+            ['List<Integer> results = []; results.add(book.id + 1); results', 'java.util.ArrayList#add('],
+            ["Map<Integer, String> results = [:]; results.put(book.id + 1, 'a'); results", 'java.util.LinkedHashMap#put('],
+            ['int sum = 0; sum += book.id; sum', 'Possible loss of precision from java.lang.Long to int'],
+            ['int sum = 0; sum += book.id + 1; sum', 'Possible loss of precision from java.lang.Long to int'],
             ['int result = book.id; result', 'Possible loss of precision from long to int'],
             ['Integer result = book.id; result', 'java.lang.Long'],
             ['int result = book.version; result', 'Possible loss of precision from long to int'],
@@ -177,8 +201,8 @@ class GormEntityIdentityAndVersionSpec extends Specification {
                 static String pick(Long value) { 'pick(Long)' }
                 static String pick(Number value) { 'pick(Number)' }
                 static String pick(Object value) { 'pick(Object)' }
-                static int sumAsInt(InjectedBook book) { book.id + 1 }
-                static int sumAsInt(DeclaredBook book) { book.id + 1 }
+                static String width(int value) { 'width(int)' }
+                static String width(long value) { 'width(long)' }
                 static String takesInt(int value) { 'takesInt(' + value + ')' }
                 static String takesInteger(Integer value) { 'takesInteger(' + value + ')' }
         ''')
@@ -249,6 +273,15 @@ class GormEntityIdentityAndVersionSpec extends Specification {
         [statements, expected, index] << CHART.withIndex().collect { List<Object> row, int i -> [row[0], row[1], i] }
     }
 
+    void 'a method declared to return an int gives for the injected id and version what it gives for a declared Long id and version'() {
+        when: 'a statically compiled method declared to return an int returns the sum of the id and an int'
+        Object injected = run('InjectedBook', 'sumAsInt(book)', 'static int sumAsInt(InjectedBook book) { book.id + 1 }')
+        Object declared = run('DeclaredBook', 'sumAsInt(book)', 'static int sumAsInt(DeclaredBook book) { book.id + 1 }')
+
+        then: 'both give the same value, or fail to compile with the same error'
+        outcome(injected) == outcome(declared)
+    }
+
     @Unroll
     void 'statically compiled #statements compiles for neither the injected id and version nor a declared Long id and version'() {
         when: 'the statements are compiled for an entity that declares no id and version and for one that declares them as Long'
@@ -286,7 +319,7 @@ class GormEntityIdentityAndVersionSpec extends Specification {
      *
      * @return the value of the statements, or the exception that the compilation failed with
      */
-    private Object run(String entity, String statements) {
+    private Object run(String entity, String statements, String members = '') {
         String source = """
             import grails.gorm.annotation.Entity
 
@@ -311,6 +344,8 @@ class GormEntityIdentityAndVersionSpec extends Specification {
                 static String takesInt(int value) { 'takesInt(' + value + ')' }
                 static String takesInteger(Integer value) { 'takesInteger(' + value + ')' }
 
+                ${members}
+
                 static Object run() {
                     ${entity} book = new ${entity}(id: 5000000000L, version: 3000000000L)
                     ${statements}
@@ -324,5 +359,16 @@ class GormEntityIdentityAndVersionSpec extends Specification {
             return e
         }
         classLoader.loadClass('Statements').run()
+    }
+
+    /**
+     * The value a {@link #run} gave, or the static type checking errors its compilation failed with, without the source
+     * positions.
+     */
+    private static Object outcome(Object result) {
+        if (result instanceof MultipleCompilationErrorsException) {
+            return result.message.findAll(/\[Static type checking\] - [^\n@]+/)*.trim()
+        }
+        result
     }
 }
