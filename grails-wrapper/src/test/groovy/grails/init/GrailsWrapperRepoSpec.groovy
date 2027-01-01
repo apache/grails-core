@@ -22,6 +22,7 @@ import java.nio.file.Path
 
 import spock.lang.Specification
 import spock.lang.TempDir
+import spock.lang.Unroll
 import uk.org.webcompere.systemstubs.SystemStubs
 
 class GrailsWrapperRepoSpec extends Specification {
@@ -71,6 +72,42 @@ class GrailsWrapperRepoSpec extends Specification {
         repo.getRootMetadataUrl().endsWith([GrailsWrapperHome.CLI_COMBINED_PROJECT_NAME, 'maven-metadata-local.xml'].join(File.separator))
     }
 
+    def 'a local repository that a build published to is read by its maven-metadata.xml'() {
+        given: 'a directory with the metadata a publication to a repository writes, and none of a local Maven repository'
+        Path localRepo = tempDir.resolve('deployed-repo')
+        File artifact = new File(localRepo.toFile(), ['org', 'apache', 'grails', GrailsWrapperHome.CLI_COMBINED_PROJECT_NAME].join(File.separator))
+        File version = new File(artifact, '9.0.0-SNAPSHOT')
+        version.mkdirs()
+        new File(artifact, 'maven-metadata.xml').text = '<metadata/>'
+        new File(version, 'maven-metadata.xml').text = '<metadata/>'
+
+        when:
+        GrailsWrapperRepo repo = GrailsWrapperRepo.createGrailsWrapperRepo(localRepo.toString())
+
+        then:
+        repo.getRootMetadataUrl() == new File(artifact, 'maven-metadata.xml').path
+        repo.getMetadataUrl(new GrailsVersion('9.0.0-SNAPSHOT')) == new File(version, 'maven-metadata.xml').path
+
+        when: 'the directory also has the metadata of a local Maven repository'
+        new File(artifact, 'maven-metadata-local.xml').text = '<metadata/>'
+        new File(version, 'maven-metadata-local.xml').text = '<metadata/>'
+
+        then: 'that one is preferred, as before'
+        repo.getRootMetadataUrl() == new File(artifact, 'maven-metadata-local.xml').path
+        repo.getMetadataUrl(new GrailsVersion('9.0.0-SNAPSHOT')) == new File(version, 'maven-metadata-local.xml').path
+    }
+
+    def 'only the repositories of the override are marked as overridden'() {
+        given:
+        System.setProperty('grails.repo.url', tempDir.resolve('local-repo').toString())
+
+        when:
+        List<GrailsWrapperRepo> repos = GrailsWrapperRepo.getSelectedRepos()
+
+        then:
+        repos*.overridden == [true, false, false]
+    }
+
     def 'HTTP scheme repo override is rejected regardless of case'() {
         when:
         GrailsWrapperRepo.createGrailsWrapperRepo('HTTP://localhost/releases/')
@@ -78,6 +115,33 @@ class GrailsWrapperRepoSpec extends Specification {
         then:
         def e = thrown(IllegalArgumentException)
         e.message == 'Grails wrapper remote repository URLs must use HTTPS: HTTP://localhost/releases/'
+    }
+
+    def 'an HTTPS repo override without a host is rejected, and shown as it was given'() {
+        when:
+        GrailsWrapperRepo.createGrailsWrapperRepo('https:///releases')
+
+        then:
+        def e = thrown(IllegalArgumentException)
+        e.message == 'Invalid Grails wrapper remote repository URL, which names no host: https:///releases'
+    }
+
+    @Unroll
+    def 'in a text that #situation the user and the password of each URL are hidden, and the rest is kept as it was'() {
+        expect:
+        GrailsWrapperRepo.textWithoutCredentials(text) == shown
+
+        where:
+        situation                                   | text                                                                                     || shown
+        'is not there'                              | null                                                                                     || null
+        'has no URL'                                | 'the download failed:  IOException\tat the end'                                         || 'the download failed:  IOException\tat the end'
+        'has two URLs among other words'            | 'HTTP 503 for https://deployer:s3cret@one.example/a, then https://two.example/b'         || 'HTTP 503 for https://***@one.example/a, then https://two.example/b'
+        'has an @ right after the quote it opens'   | 'Proxy returns "@repository.example.invalid/releases"'                                  || 'Proxy returns "***@repository.example.invalid/releases"'
+    }
+
+    def 'a URL that is not there is shown as not there'() {
+        expect:
+        GrailsWrapperRepo.withoutCredentials(null) == null
     }
 
     def 'malformed URL-shaped repo override is rejected rather than treated as a local path'() {

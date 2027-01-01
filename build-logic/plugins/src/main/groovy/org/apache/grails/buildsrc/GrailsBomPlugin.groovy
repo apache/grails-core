@@ -41,6 +41,8 @@ class GrailsBomPlugin implements Plugin<Project> {
 
     private static final String BASE_CONSTRAINTS_FILE = 'grails-bom-constraints.adoc'
 
+    private static final List<String> COMPANION_ARTIFACT_ID_PROPERTIES = ['cliArtifactId', 'cliStandaloneArtifactId']
+
     private static final Map<String, String> GRADLE_BUILD_PROJECTS = [
             'grails-gradle-plugins': 'org.apache.grails',
             'grails-gradle-model'  : 'org.apache.grails.gradle',
@@ -109,7 +111,6 @@ class GrailsBomPlugin implements Plugin<Project> {
                 project.evaluationDependsOn(subproject.path)
             }
             task.projectArtifactIds.set(project.provider { projectArtifactIds(project) })
-            task.forcedGroupPrefixes.set(['org.apache.grails.profiles': 'grails-profile'])
             task.projectCoordinateProperties.set(project.provider { projectCoordinateProperties(project) })
             task.dependsOn(project.tasks.named('generateMetadataFileForMavenPublication'),
                     project.tasks.named('generatePomFileForMavenPublication'))
@@ -125,9 +126,8 @@ class GrailsBomPlugin implements Plugin<Project> {
         project.rootProject.subprojects.each { Project subproject ->
             artifactIdMappings[subproject.name] = (subproject.findProperty('pomArtifactId') ?: subproject.name).toString()
             if (project.name == 'grails-base-bom') {
-                String cliArtifactId = subproject.findProperty('cliArtifactId') as String
-                if (cliArtifactId) {
-                    artifactIdMappings[cliArtifactId] = cliArtifactId
+                companionArtifactIds(subproject).each { String companionArtifactId ->
+                    artifactIdMappings[companionArtifactId] = companionArtifactId
                 }
             }
         }
@@ -139,6 +139,15 @@ class GrailsBomPlugin implements Plugin<Project> {
         artifactIdMappings
     }
 
+    /**
+     * The artifact ids of the companions with tools a project publishes (`<artifactId>-cli`,
+     * `<artifactId>-cli-standalone`): the names ToolBuildNames of grails-gradle-model holds.
+     */
+    private static List<String> companionArtifactIds(Project subproject) {
+        COMPANION_ARTIFACT_ID_PROPERTIES.collect { String property -> subproject.findProperty(property) as String }
+                .findAll { String artifactId -> artifactId }
+    }
+
     private static Map<String, String> projectCoordinateProperties(Project project) {
         Map<String, String> projectCoordinates = [:]
         project.rootProject.subprojects.each { Project subproject ->
@@ -146,9 +155,8 @@ class GrailsBomPlugin implements Plugin<Project> {
             String baseVersionName = artifactId.replaceAll('[.]', '-')
             projectCoordinates["${subproject.group}:${artifactId}:${subproject.version}".toString()] = baseVersionName
             if (project.name == 'grails-base-bom') {
-                String cliArtifactId = subproject.findProperty('cliArtifactId') as String
-                if (cliArtifactId) {
-                    projectCoordinates["${subproject.group}:${cliArtifactId}:${subproject.version}".toString()] = cliArtifactId
+                companionArtifactIds(subproject).each { String companionArtifactId ->
+                    projectCoordinates["${subproject.group}:${companionArtifactId}:${subproject.version}".toString()] = companionArtifactId
                 }
             }
         }
@@ -201,16 +209,14 @@ class GrailsBomPlugin implements Plugin<Project> {
                     getStringMap(project, 'combinedPlatforms'),
                     getStringMap(project, 'combinedDependencies'),
                     getStringMap(project, 'combinedVersions'))
-            calculator.addForcedGroupPrefix('org.apache.grails.profiles', 'grails-profile')
             calculator.addProjects(project.rootProject.subprojects)
             getGradleBuildProjects(project).each { String artifactId, String dependencyGroup ->
                 calculator.addProject(dependencyGroup, artifactId, project.version.toString(), artifactId)
             }
             if (project.name == 'grails-base-bom') {
                 project.rootProject.subprojects.each { Project subproject ->
-                    String cliArtifactId = subproject.findProperty('cliArtifactId') as String
-                    if (cliArtifactId) {
-                        calculator.addProject(subproject.group.toString(), cliArtifactId, subproject.version.toString(), cliArtifactId)
+                    companionArtifactIds(subproject).each { String companionArtifactId ->
+                        calculator.addProject(subproject.group.toString(), companionArtifactId, subproject.version.toString(), companionArtifactId)
                     }
                 }
             }

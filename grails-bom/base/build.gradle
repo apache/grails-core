@@ -17,6 +17,8 @@
  *  under the License.
  */
 
+import org.apache.grails.buildsrc.PomVersions
+
 plugins {
     id 'org.apache.grails.buildsrc.publish'
     id 'org.apache.grails.buildsrc.sbom'
@@ -58,7 +60,7 @@ dependencies {
                 continue
             }
 
-            boolean publishedProject = subproject.pluginManager.hasPlugin('org.apache.grails.gradle.grails-publish-profile') || subproject.pluginManager.hasPlugin('org.apache.grails.gradle.grails-publish')
+            boolean publishedProject = subproject.pluginManager.hasPlugin('org.apache.grails.gradle.grails-publish')
             if (!publishedProject) {
                 continue
             }
@@ -77,3 +79,32 @@ ext.pomDescription = 'Grails BOM (Bill of Materials) for managing dependency ver
 
 // Declare companion constraints directly so enforcedPlatform consumers receive forced versions.
 apply from: rootProject.layout.projectDirectory.file('gradle/cli-companion-bom-constraints.gradle')
+
+// The MCP Java SDK moves with Spring AI: spring-ai-mcp depends on it directly and no BOM it imports manages it
+String springAiVersion = bomDependencyVersions['spring-ai-bom.version']
+String managedMcpSdkVersion = bomDependencyVersions['mcp-bom.version']
+Provider<String> springAiMcpSdkVersion = provider {
+    Configuration pom = configurations.detachedConfiguration(
+            dependencies.create("org.springframework.ai:spring-ai-mcp:${springAiVersion}@pom"))
+    pom.transitive = false
+    PomVersions.read(pom.singleFile).dependencies
+            .find { it.groupId == 'io.modelcontextprotocol.sdk' && it.artifactId == 'mcp' }?.version ?: ''
+}
+def validateMcpSdkVersion = tasks.register('validateMcpSdkVersion') { Task task ->
+    task.group = 'verification'
+    task.description = 'Validates that mcp-bom.version is the MCP Java SDK version the managed Spring AI release depends on.'
+    task.inputs.property('springAiMcpSdkVersion', springAiMcpSdkVersion)
+    task.doLast {
+        String sdkVersion = springAiMcpSdkVersion.get()
+        if (!sdkVersion) {
+            throw new GradleException("spring-ai-mcp ${springAiVersion} names no io.modelcontextprotocol.sdk:mcp version: " +
+                    'check how Spring AI depends on the MCP Java SDK and update validateMcpSdkVersion')
+        }
+        if (sdkVersion != managedMcpSdkVersion) {
+            throw new GradleException("Spring AI ${springAiVersion} depends on the MCP Java SDK ${sdkVersion}, " +
+                    "but dependencies.gradle manages ${managedMcpSdkVersion}: set mcp-bom.version to ${sdkVersion}")
+        }
+    }
+}
+tasks.named('check') { Task task -> task.dependsOn(validateMcpSdkVersion) }
+tasks.withType(GenerateMavenPom).configureEach { GenerateMavenPom task -> task.dependsOn(validateMcpSdkVersion) }

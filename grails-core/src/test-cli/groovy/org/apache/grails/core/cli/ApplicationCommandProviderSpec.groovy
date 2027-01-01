@@ -31,6 +31,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import org.apache.grails.core.testing.support.LogCapture
 import org.springframework.core.Ordered
 
+import org.apache.grails.gradle.model.cli.ToolDescriptor
 import org.grails.core.io.support.GrailsFactoriesLoader
 
 import spock.lang.Specification
@@ -284,7 +285,7 @@ class ApplicationCommandProviderSpec extends Specification {
         failure << [new StackOverflowError(), new OutOfMemoryError()]
     }
 
-    def "reports each legacy command plugin once without loading its command classes"() {
+    def "says of each plugin with commands of Grails 7 once, by its jar, that Grails 10 does not run them, without loading them"() {
         given:
         URL firstPlugin = createFactoryJar('first-plugin.jar',
                 'grails.dev.commands.ApplicationCommand=missing.FirstLegacyCommand')
@@ -292,22 +293,22 @@ class ApplicationCommandProviderSpec extends Specification {
                 'grails.dev.commands.ApplicationCommand=missing.SecondLegacyCommand')
         useFactoryResources([firstPlugin, secondPlugin], true)
         logCapture = new LogCapture(ApplicationCommandDiagnostics)
+        String first = tempDir.resolve('first-plugin.jar').toFile().path
+        String second = tempDir.resolve('second-plugin.jar').toFile().path
 
         when:
         ApplicationContextCommandRegistry registry = new ApplicationContextCommandRegistry()
 
-        then:
-        registry.missingCommandHint == 'Grails 7 commands were detected; set grails { legacyCommandSupport = true } or upgrade the plugin.'
+        then: 'the hint has one line for each plugin, and names neither the bridge of Grails 8 and 9 nor how to turn it on'
+        registry.missingCommandHint.readLines() == [
+                "${first} has commands of Grails 7, which Grails 10 does not run: use a version of the plugin for Grails 10".toString(),
+                "${second} has commands of Grails 7, which Grails 10 does not run: use a version of the plugin for Grails 10".toString(),
+        ]
+        !registry.missingCommandHint.contains('legacyCommandSupport')
         !((TrackingFactoryClassLoader) factoryClassLoader).legacyCommandClassLoaded
-        List<ILoggingEvent> errors = logCapture.events.findAll {
-            it.level == Level.ERROR && it.formattedMessage.contains('ships Grails 7 commands')
-        }
-        errors.size() == 2
-        errors.count { it.formattedMessage.contains('first-plugin.jar') } == 1
-        errors.count { it.formattedMessage.contains('second-plugin.jar') } == 1
-        errors.every {
-            it.formattedMessage.contains('set grails { legacyCommandSupport = true } or upgrade the plugin.')
-        }
+
+        and: 'and each is a warning of the log'
+        logCapture.events.findAll { it.level == Level.WARN }*.formattedMessage == registry.missingCommandHint.readLines()
     }
 
     def "does not report legacy command diagnostics when no legacy factory key exists"() {
@@ -321,7 +322,7 @@ class ApplicationCommandProviderSpec extends Specification {
 
         then:
         registry.missingCommandHint == null
-        !logCapture.events.any { it.formattedMessage.contains('ships Grails 7 commands') }
+        !logCapture.events.any { it.formattedMessage.contains('has commands of Grails 7') }
     }
 
     def "reports a malformed factory resource and continues command discovery"() {
@@ -405,11 +406,27 @@ class ApplicationCommandProviderSpec extends Specification {
         ApplicationContextCommandRegistry registry = new ApplicationContextCommandRegistry()
 
         then:
-        registry.missingCommandHint != null
+        registry.missingCommandHint == 'memory:legacy-plugin/META-INF/grails.factories has commands of Grails 7, which Grails 10 does not run: ' +
+                'use a version of the plugin for Grails 10'
         logCapture.events.any {
-            it.level == Level.ERROR && it.formattedMessage.contains(
-                    'Plugin memory:legacy-plugin/META-INF/grails.factories ships Grails 7 commands')
+            it.level == Level.WARN && it.formattedMessage == registry.missingCommandHint
         }
+    }
+
+    def "a plugin of Grails 7 whose location is no URI, as a URL of a path with a space that is not escaped, is named by the URL of its factories"() {
+        given: 'a directory whose URL is made as File.toURL() made one, with the space as it is'
+        File plugin = new File(tempDir.toFile(), 'old plugin')
+        new File(plugin, 'META-INF').mkdirs()
+        new File(plugin, 'META-INF/grails.factories').text = 'grails.dev.commands.ApplicationCommand=missing.SpacedLegacyCommand'
+        useFactoryResources([new URL("file:${plugin.absolutePath}/")])
+
+        when:
+        ApplicationContextCommandRegistry registry = new ApplicationContextCommandRegistry()
+
+        then: 'the URL as the JDK keeps it, which on Windows has the separators of the path as slashes'
+        registry.missingCommandHint == "file:${plugin.absolutePath.replace('\\', '/')}/META-INF/grails.factories has commands of Grails 7, which Grails 10 does not run: " +
+                'use a version of the plugin for Grails 10'
+        !((TrackingFactoryClassLoader) factoryClassLoader).legacyCommandClassLoaded
     }
 
     def "does not report legacy command diagnostics when a provider handles the factory key"() {
@@ -426,7 +443,7 @@ class ApplicationCommandProviderSpec extends Specification {
 
         then:
         registry.missingCommandHint == null
-        !logCapture.events.any { it.formattedMessage.contains('ships Grails 7 commands') }
+        !logCapture.events.any { it.formattedMessage.contains('has commands of Grails 7') }
     }
 
     def "does not report missing support when a factory-key provider fails to contribute commands"() {
@@ -443,7 +460,168 @@ class ApplicationCommandProviderSpec extends Specification {
 
         then:
         registry.missingCommandHint == null
-        !logCapture.events.any { it.formattedMessage.contains('ships Grails 7 commands') }
+        !logCapture.events.any { it.formattedMessage.contains('has commands of Grails 7') }
+    }
+
+    @Unroll
+    def "a command is found by the name it gives itself, as in Grails 9, and by the name its class gives, which the build lists it by, when no command gives itself that name: #lookedFor"() {
+        given: 'commands of a companion of Grails 9, without descriptors, whose names are not the names their classes give'
+        URL plugin = createFactoryJar(
+                'class-named-commands.jar',
+                'example.OtherFactory=example.OtherImplementation',
+                "${ApplicationCommand.name}=${AUnorderedCollisionCommand.name},${ZOrderedCollisionCommand.name}," +
+                        "${ClassGivenCommand.name},${RunsAsClassGivenCommand.name}")
+        useFactoryResources([plugin])
+
+        when:
+        ApplicationContextCommandRegistry registry = new ApplicationContextCommandRegistry()
+
+        then:
+        registry.findCommand(lookedFor)?.getClass() == found
+
+        and: 'where the name the catalog lists for one class runs another, that is said, and nowhere else'
+        registry.conflictOf(lookedFor) == (conflict == null ? null : conflict.toString())
+
+        where: 'the name a class gives, the one the catalog lists the command by, is the name of Grails 9: ClassGivenCommand is class-given'
+        lookedFor                                                              || found                      | conflict
+        'ordered-collision'                                                    || ZOrderedCollisionCommand   | null
+        ToolDescriptor.commandConventionName(ZOrderedCollisionCommand.name)   || ZOrderedCollisionCommand   | null
+        ToolDescriptor.commandConventionName(AUnorderedCollisionCommand.name) || AUnorderedCollisionCommand | null
+        'something-else'                                                       || ClassGivenCommand          | null
+        'class-given'                                                          || RunsAsClassGivenCommand    | "class-given is listed for ${ClassGivenCommand.name}, and ${RunsAsClassGivenCommand.name} gives itself that name: ${RunsAsClassGivenCommand.name} runs"
+        'runs-as-class-given'                                                  || RunsAsClassGivenCommand    | null
+        'no-such-command'                                                      || null                       | null
+    }
+
+    def "a class registered as a tool that is no tool is not made, and is passed over with a warning that names it and its jar"() {
+        given:
+        NotATool.constructorCalls = 0
+        URL plugin = createFactoryJar(
+                'not-a-tool.jar',
+                'example.OtherFactory=example.OtherImplementation',
+                "${ToolDescriptor.FACTORIES_KEY_TOOL}=${NotATool.name},${ModernTestCommand.name}")
+        useFactoryResources([plugin])
+        logCapture = new LogCapture(ApplicationContextCommandRegistry)
+
+        when:
+        ApplicationContextCommandRegistry registry = new ApplicationContextCommandRegistry()
+
+        then: 'the other tool of the jar is there'
+        registry.findCommand('modern-test') instanceof ModernTestCommand
+        NotATool.constructorCalls == 0
+
+        and:
+        List<ILoggingEvent> warnings = logCapture.events.findAll { it.level == Level.WARN && it.formattedMessage.contains(NotATool.name) }
+        warnings.size() == 1
+        warnings[0].formattedMessage.startsWith("Failed to load application command '${NotATool.name}' declared in 'jar:")
+        warnings[0].formattedMessage.contains('not-a-tool.jar!/META-INF/grails-cli.factories')
+        warnings[0].throwableProxy.className == IllegalArgumentException.name
+        warnings[0].throwableProxy.message == "Class [${NotATool.name}] is not assignable to [${GrailsTool.name}]"
+    }
+
+    def "a class loader whose registrations cannot be listed is passed over with a warning, and the tools of the class loader of the registry are found"() {
+        given: 'a context class loader that has a jar of a tool, and cannot list what is registered'
+        URL plugin = createFactoryJar(
+                'unlisted.jar',
+                'example.OtherFactory=example.OtherImplementation',
+                "${ToolDescriptor.FACTORIES_KEY_TOOL}=${ModernTestCommand.name}")
+        originalContextClassLoader = Thread.currentThread().contextClassLoader
+        factoryClassLoader = new UnlistableCliFactoriesClassLoader([plugin] as URL[], getClass().classLoader)
+        Thread.currentThread().contextClassLoader = factoryClassLoader
+        logCapture = new LogCapture(ApplicationContextCommandRegistry)
+
+        when:
+        ApplicationContextCommandRegistry registry = new ApplicationContextCommandRegistry()
+
+        then: 'the tool of grails-core is found, and the tool of the jar is not'
+        registry.findCommand('config-report') instanceof ConfigReportTool
+        registry.findCommand('modern-test') == null
+
+        and: 'what was not listed is said, of the tools and of the providers'
+        logCapture.events.findAll { it.level == Level.WARN }*.formattedMessage.findAll { it.contains(factoryClassLoader.toString()) } == [
+                "Unable to enumerate application command factories; skipping classloader ${factoryClassLoader}.".toString(),
+                "Unable to enumerate application command provider factories; skipping classloader ${factoryClassLoader}.".toString(),
+        ]
+    }
+
+    @Unroll
+    def "a tool whose descriptor #what is listed #listed, and is found by the name it gives itself"() {
+        given: 'a tool of a directory of the class path, which gives itself a name of its own'
+        Path classes = tempDir.resolve('classes')
+        if (descriptor != null) {
+            Files.createDirectories(classes.resolve(ToolDescriptor.DIRECTORY))
+            Files.write(classes.resolve(ToolDescriptor.location(className)), descriptor)
+        }
+        Class<?> tool = useToolsOf(classes, [(className): 'given-by-itself'])[0]
+
+        when:
+        ApplicationContextCommandRegistry registry = new ApplicationContextCommandRegistry()
+
+        then:
+        registry.findCommand('given-by-itself')?.getClass() == tool
+        registry.findCommand(ToolDescriptor.conventionName(className))?.getClass() == (byItsClass ? tool : null)
+
+        where:
+        what                                                        | className                 | descriptor                                   || byItsClass
+        'is not there'                                              | 'example.CatalogedTool'   | null                                         || true
+        'is no JSON'                                                | 'example.CatalogedTool'   | 'no descriptor'.getBytes('UTF-8')            || false
+        'has more bytes than one can'                               | 'example.CatalogedTool'   | ('{' * (ToolDescriptor.MAX_BYTES + 1)).bytes || false
+        'cannot be looked for, since the name of its class is not ASCII' | 'example.KatalogÜberTool' | null                         || true
+
+        listed = byItsClass ? 'by the name its class gives' : 'by no name'
+    }
+
+    @Unroll
+    def "a name the classes of two tools give is listed for neither, and runs #runs"() {
+        given: 'two tools of other packages whose classes give one name, report, and that give themselves names of their own'
+        Map<String, String> tools = ['example.one.ReportTool': 'first-report', 'example.two.ReportTool': 'second-report']
+        if (named) {
+            tools['example.three.Reporter'] = 'report'
+        }
+        List<Class<?>> made = useToolsOf(tempDir.resolve('classes'), tools)
+
+        when:
+        ApplicationContextCommandRegistry registry = new ApplicationContextCommandRegistry()
+
+        then:
+        registry.findCommand('report')?.getClass()?.name == (named ? 'example.three.Reporter' : null)
+        registry.conflictOf('report') == null
+
+        and: 'each of the two is found by the name it gives itself'
+        registry.findCommand('first-report').getClass() == made[0]
+        registry.findCommand('second-report').getClass() == made[1]
+
+        where:
+        named << [false, true]
+
+        runs = named ? 'the tool that gives itself that name' : 'none'
+    }
+
+    // Standalone tools, by their classes and the names they give themselves, compiled into a class loader that has the
+    // directory of the class path given, which registers them under the key of the tool contract; the class loader is the
+    // context class loader of the thread
+    private List<Class<?>> useToolsOf(Path classes, Map<String, String> tools) {
+        Files.createDirectories(classes.resolve('META-INF'))
+        // a factories file is read as ISO 8859-1, so a name that is not ASCII is written escaped, as a build writes it
+        String registered = tools.keySet().collect { String className ->
+            className.collect { String character -> character < ' ' || character > '~' ? String.format('\\u%04x', (int) character.charAt(0)) : character }.join('')
+        }.join(',')
+        Files.writeString(classes.resolve('META-INF/grails-cli.factories'), "${ToolDescriptor.FACTORIES_KEY_TOOL}=${registered}\n")
+        originalContextClassLoader = Thread.currentThread().contextClassLoader
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+        factoryClassLoader = loader
+        loader.addURL(classes.toUri().toURL())
+        List<Class<?>> made = tools.collect { String className, String name ->
+            int dot = className.lastIndexOf('.')
+            loader.parseClass("""package ${className.substring(0, dot)}
+                class ${className.substring(dot + 1)} implements org.apache.grails.core.cli.StandaloneTool {
+                    String getName() { '${name}' }
+                    boolean handle(org.apache.grails.core.cli.ExecutionContext executionContext) { true }
+                }
+            """)
+        }
+        Thread.currentThread().contextClassLoader = loader
+        made
     }
 
     private URL createFactoryJar(String name, String legacyFactories, String cliFactories = null) {
@@ -574,6 +752,33 @@ class AUnorderedCollisionCommand implements ApplicationCommand {
     @Override
     String getName() {
         'ordered-collision'
+    }
+
+    @Override
+    boolean handle(ExecutionContext executionContext) {
+        true
+    }
+}
+
+// runs as something-else; the name its class gives is the name of another command
+class ClassGivenCommand implements ApplicationCommand {
+
+    @Override
+    String getName() {
+        'something-else'
+    }
+
+    @Override
+    boolean handle(ExecutionContext executionContext) {
+        true
+    }
+}
+
+class RunsAsClassGivenCommand implements ApplicationCommand {
+
+    @Override
+    String getName() {
+        'class-given'
     }
 
     @Override
@@ -818,5 +1023,37 @@ class FixedFactoryResourceUrlStreamHandler extends URLStreamHandler {
                         'grails.dev.commands.ApplicationCommand=missing.LegacyCommand'.getBytes('UTF-8'))
             }
         }
+    }
+}
+
+// registered as a tool, which it is not
+class NotATool {
+
+    static int constructorCalls
+
+    NotATool() {
+        constructorCalls++
+    }
+}
+
+// a class loader that cannot list the registrations of the command line, as one whose jar cannot be read
+@CompileStatic
+class UnlistableCliFactoriesClassLoader extends URLClassLoader {
+
+    UnlistableCliFactoriesClassLoader(URL[] urls, ClassLoader parent) {
+        super(urls, parent)
+    }
+
+    @Override
+    Enumeration<URL> getResources(String name) throws IOException {
+        if (name == GrailsFactoriesLoader.CLI_FACTORIES_RESOURCE_LOCATION) {
+            throw new IOException('the registrations cannot be listed')
+        }
+        super.getResources(name)
+    }
+
+    @Override
+    String toString() {
+        'UnlistableCliFactoriesClassLoader'
     }
 }
