@@ -97,6 +97,11 @@ dependencies {
     testImplementation project(':grails-testing-support-datamapping')
     testImplementation 'org.spockframework:spock-core'
     testImplementation 'jakarta.servlet:jakarta.servlet-api'
+    // the chained transaction manager and Spring Boot's JDBC and transaction auto-configurations, which an
+    // application can have beside the plugin, for the specs of what they make of the plugin's beans
+    testImplementation project(':grails-datasource')
+    testImplementation 'org.springframework.boot:spring-boot-jdbc'
+    testImplementation 'org.springframework.boot:spring-boot-transaction'
 
     testCompileOnly 'org.slf4j:slf4j-nop' // Prevents warning about missing slf4j implementation during compilation
 
