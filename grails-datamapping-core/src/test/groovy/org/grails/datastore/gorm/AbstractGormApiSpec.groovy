@@ -189,10 +189,8 @@ class AbstractGormApiSpec extends Specification {
                 [ConnectionSource.DEFAULT, 'tenant', 'named'], AbstractGormApiNamedThing)
 
         when:
-        def saved = GormRegistry.withConnectionScope(AbstractGormApiNamedThing, 'named') {
-            Tenants.withTenant(AbstractGormApiNamedThing, tenantId) {
-                new AbstractGormApiNamedThing(name: 'flushed').save(flush: true)
-            }
+        def saved = Tenants.withTenant(AbstractGormApiNamedThing, tenantId) {
+            new AbstractGormApiNamedThing(name: 'flushed').named.save(flush: true)
         }
 
         then:
@@ -218,9 +216,7 @@ class AbstractGormApiSpec extends Specification {
         Tenants.withTenant(AbstractGormApiNamedThing, 'tenant') {
             new TransactionTemplate(tenant.transactionManager).execute { status ->
                 status.setRollbackOnly()
-                GormRegistry.withConnectionScope(AbstractGormApiNamedThing, 'named') {
-                    new AbstractGormApiNamedThing(name: 'unsafe').save(flush: true)
-                }
+                new AbstractGormApiNamedThing(name: 'unsafe').named.save(flush: true)
             }
         }
 

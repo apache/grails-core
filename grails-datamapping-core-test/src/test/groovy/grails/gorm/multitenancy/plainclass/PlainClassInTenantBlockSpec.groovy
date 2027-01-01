@@ -32,7 +32,6 @@ import grails.gorm.multitenancy.Tenants
 import grails.gorm.services.Service
 import grails.gorm.transactions.Transactional
 import org.grails.datastore.gorm.GormEnhancer
-import org.grails.datastore.gorm.GormRegistry
 import org.grails.datastore.mapping.config.Settings
 import org.grails.datastore.mapping.core.Datastore
 import org.grails.datastore.mapping.core.DatastoreUtils
@@ -310,16 +309,14 @@ class PlainClassInTenantBlockSpec extends Specification {
         Closure write = {
             Tenants.withId('bar') {
                 new TransactionalPlainNoteWriter().run {
-                    new NamedPlainNote(text: 'unsafe').save(flush: flush)
+                    new NamedPlainNote(text: 'unsafe').foo.save(flush: flush)
                     throw new IllegalStateException('tenant failed')
                 }
             }
         }
 
         when:
-        GormRegistry.withConnectionScope(NamedPlainNote, 'foo') {
-            boundSession ? NamedPlainNote.withSession { write.call() } : write.call()
-        }
+        boundSession ? NamedPlainNote.foo.withSession { write.call() } : write.call()
 
         then:
         IllegalTransactionStateException e = thrown()
@@ -360,14 +357,12 @@ class PlainClassInTenantBlockSpec extends Specification {
         startDatastore(mode)
         Closure write = {
             Tenants.withTenant(NamedPlainNote, tenantId) {
-                new NamedPlainNote(text: 'flushed').save(flush: true)
+                new NamedPlainNote(text: 'flushed').foo.save(flush: true)
             }
         }
 
         when:
-        NamedPlainNote saved = GormRegistry.withConnectionScope(NamedPlainNote, 'foo') {
-            boundSession ? NamedPlainNote.withSession { write.call() } : write.call()
-        }
+        NamedPlainNote saved = boundSession ? NamedPlainNote.foo.withSession { write.call() } : write.call()
 
         then:
         NamedPlainNote.foo.get(saved.id)?.text == 'flushed'
