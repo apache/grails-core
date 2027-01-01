@@ -175,7 +175,90 @@ class SubqueryAliasSpec extends Specification {
         then: 'the name is compared with the text of the criteria object, which starts with a lower case letter'
         below*.name == ["First Team"]
         above == []
-        output.contains('has no projection')
+        output.contains('selects no value')
+    }
+
+    private void twoClubs() {
+        Club united = new Club(name: "Manchester United").save()
+        Club arsenal = new Club(name: "Arsenal").save()
+        new Team(name: "First Team", club: united).save()
+        new Team(name: "Second Team", club: arsenal).save(flush: true)
+    }
+
+    @Rollback
+    @Unroll
+    void "#write with a comparison that cannot be resolved beside an instance comparison is rejected: #shape"() {
+        given:
+        twoClubs()
+        DetachedCriteria<Team> criteria = new DetachedCriteria(Team).build(restrictions)
+
+        when:
+        write == 'updateAll' ? criteria.updateAll(name: 'hit') : criteria.deleteAll()
+
+        then:
+        thrown(InvalidDataAccessResourceUsageException)
+        Team.list()*.name.sort() == ["First Team", "Second Team"]
+
+        where:
+        [write, row] << [['updateAll', 'deleteAll'], [
+                ['misspelled', { eq('club', new DetachedCriteria(Club).build { eq('name', 'Arsenal') })
+                    eqProperty('name', 'misspelled') }],
+                ['in a subquery', { eq('club', new DetachedCriteria(Club).build { eq('name', 'Arsenal') })
+                    exists(new DetachedCriteria(Club).build { eqProperty('name', 'misspelled') }.property('name')) }]
+        ]].combinations()
+        shape = row[0]
+        restrictions = row[1]
+    }
+
+    @Rollback
+    @Unroll
+    void "a text property compared by order with a projected subquery is written as it is listed: #write"() {
+        given:
+        twoClubs()
+        DetachedCriteria<Team> criteria = new DetachedCriteria(Team).build {
+            gt('name', new DetachedCriteria(Team).build { projections { min('name') } })
+        }
+        Long second = Team.findByName("Second Team").id
+
+        expect:
+        criteria.list()*.name == ["Second Team"]
+
+        when:
+        write == 'updateAll' ? criteria.updateAll(name: 'hit') : criteria.deleteAll()
+        datastore.sessionFactory.currentSession.clear()
+
+        then:
+        write == 'updateAll' ? Team.findAllByName('hit')*.id == [second] : Team.list()*.name == ["First Team"]
+
+        where:
+        write << ['updateAll', 'deleteAll']
+    }
+
+    @Rollback
+    void "a text property compared by order with a subquery that selects no text is compared as before"() {
+        given:
+        twoClubs()
+
+        expect: 'the name is compared with the text of the criteria object, which starts with a lower case letter'
+        new DetachedCriteria(Team).build { lt('name', new DetachedCriteria(Team).build { projections { count() } }) }.count() == 2
+    }
+
+    @Rollback
+    @Unroll
+    void "an association compared with a subquery of its class is compared with the instances: #projection"() {
+        given:
+        twoClubs()
+        DetachedCriteria<Club> arsenal = new DetachedCriteria(Club).build { eq('name', 'Arsenal') }
+
+        expect:
+        Team.createCriteria().list { eq('club', selected(arsenal)) }*.name == ["Second Team"]
+        Team.createCriteria().list { ne('club', selected(arsenal)) }*.name == ["First Team"]
+
+        where:
+        projection | selected
+        'none'     | { it }
+        'id'       | { it.id() }
+        'name'     | { it.property('name') }
     }
 
     private static String stderrWhile(Closure work) {

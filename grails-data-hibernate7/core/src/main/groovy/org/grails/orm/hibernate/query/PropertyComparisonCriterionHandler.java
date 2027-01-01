@@ -25,6 +25,8 @@ import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.springframework.dao.InvalidDataAccessResourceUsageException;
+
 import org.grails.datastore.mapping.query.Query;
 
 /**
@@ -45,8 +47,14 @@ class PropertyComparisonCriterionHandler implements InternalCriterionHandler<Que
         // a comparison that cannot be resolved has always been left out, which can widen the query: keep that and say so
         if (propertyPath == null || otherPropertyPath == null) {
             String unresolved = propertyPath == null ? c.getProperty() : c.getOtherProperty();
+            // an update or a delete has always been rejected, as leaving the comparison out would write more instances
+            if (context.isComparedAsStatement()) {
+                throw new InvalidDataAccessResourceUsageException("Cannot compare [" + c.getProperty() + "] with [" +
+                        c.getOtherProperty() + "] in an update or a delete of [" + context.getEntity().getJavaClass().getName() +
+                        "]: [" + unresolved + "] cannot be resolved");
+            }
             LOG.warn("The comparison {}({}, {}) in a query of [{}] is ignored and the condition is not applied, so the query " +
-                    "is not restricted by it and an update or a delete can change more than intended: [{}] {}",
+                    "is not restricted by it: [{}] {}",
                     c.getClass().getSimpleName(), c.getProperty(), c.getOtherProperty(),
                     context.getEntity().getJavaClass().getName(), unresolved,
                     fromsByProvider.isEnclosingRootAliasPath(unresolved) ?

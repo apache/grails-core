@@ -73,7 +73,7 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
         } else if (pc instanceof Query.Like) {
             return criteriaBuilder.like((Expression<String>) propertyPath, (String) context.convertValue(propertyName, pc.getValue(), propertyPath));
         } else if (pc instanceof Query.GreaterThan) {
-            if (pc.getValue() instanceof QueryableCriteria<?> qc && isProjected(pc, qc)) {
+            if (pc.getValue() instanceof QueryableCriteria<?> qc && runsSubquery(context, propertyPath, pc, qc)) {
                 return criteriaBuilder.greaterThan((Expression<? extends Comparable>) propertyPath,
                         (Expression) buildSubquery(context, propertyPath, qc, propertyName));
             }
@@ -82,7 +82,7 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
                 criteriaBuilder.greaterThan((Expression<? extends Comparable>) propertyPath, (Comparable) comparable) :
                 criteriaBuilder.greaterThan((Expression<? extends Comparable>) propertyPath, (Expression) context.asExpression(value, propertyPath));
         } else if (pc instanceof Query.GreaterThanEquals) {
-            if (pc.getValue() instanceof QueryableCriteria<?> qc && isProjected(pc, qc)) {
+            if (pc.getValue() instanceof QueryableCriteria<?> qc && runsSubquery(context, propertyPath, pc, qc)) {
                 return criteriaBuilder.greaterThanOrEqualTo((Expression<? extends Comparable>) propertyPath,
                         (Expression) buildSubquery(context, propertyPath, qc, propertyName));
             }
@@ -91,7 +91,7 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
                 criteriaBuilder.greaterThanOrEqualTo((Expression<? extends Comparable>) propertyPath, (Comparable) comparable) :
                 criteriaBuilder.greaterThanOrEqualTo((Expression<? extends Comparable>) propertyPath, (Expression) context.asExpression(value, propertyPath));
         } else if (pc instanceof Query.LessThan) {
-            if (pc.getValue() instanceof QueryableCriteria<?> qc && isProjected(pc, qc)) {
+            if (pc.getValue() instanceof QueryableCriteria<?> qc && runsSubquery(context, propertyPath, pc, qc)) {
                 return criteriaBuilder.lessThan((Expression<? extends Comparable>) propertyPath,
                         (Expression) buildSubquery(context, propertyPath, qc, propertyName));
             }
@@ -100,7 +100,7 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
                 criteriaBuilder.lessThan((Expression<? extends Comparable>) propertyPath, (Comparable) comparable) :
                 criteriaBuilder.lessThan((Expression<? extends Comparable>) propertyPath, (Expression) context.asExpression(value, propertyPath));
         } else if (pc instanceof Query.LessThanEquals) {
-            if (pc.getValue() instanceof QueryableCriteria<?> qc && isProjected(pc, qc)) {
+            if (pc.getValue() instanceof QueryableCriteria<?> qc && runsSubquery(context, propertyPath, pc, qc)) {
                 return criteriaBuilder.lessThanOrEqualTo((Expression<? extends Comparable>) propertyPath,
                         (Expression) buildSubquery(context, propertyPath, qc, propertyName));
             }
@@ -130,16 +130,23 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
     }
 
     /**
-     * Whether a subquery that a property is compared with by order says what it selects. One without a projection has
-     * always been compared as the criteria object itself, not as its results, which is kept and logged.
+     * Whether a property compared by order is compared with the results of a subquery. A subquery without a projection,
+     * or one that selects something else than text for a text property, has always been compared as the criteria object
+     * itself, which is kept and logged.
      */
-    private static boolean isProjected(Query.PropertyCriterion pc, QueryableCriteria<?> criteria) {
-        if (!criteria.getProjections().isEmpty()) {
+    private static boolean runsSubquery(CriterionContext context, Expression<?> propertyPath, Query.PropertyCriterion pc,
+            QueryableCriteria<?> criteria) {
+        Query.ProjectionList projections = new Query.ProjectionList();
+        for (Query.Projection projection : criteria.getProjections()) {
+            projections.add(projection);
+        }
+        if (!projections.isEmpty() && (propertyPath.getJavaType() != String.class ||
+                selectedType(context, propertyPath, criteria, projections) == String.class)) {
             return true;
         }
-        LOG.warn("The subquery that [{}] is compared with in {} has no projection, so the property is compared with the " +
-                "criteria object and not with its results. Add a projection that selects one value, such as max",
-                pc.getProperty(), pc.getClass().getSimpleName());
+        LOG.warn("The subquery that [{}] is compared with in {} selects no value of the property's type, so the property is " +
+                "compared with the criteria object and not with its results. Add a projection that selects one value, such " +
+                "as max", pc.getProperty(), pc.getClass().getSimpleName());
         return false;
     }
 
@@ -226,11 +233,36 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
         Class<?> compared = propertyPath.getJavaType();
         Class<?> selected = criteria.getPersistentEntity().getJavaClass();
         // an association can target a subclass or a superclass of the entity of the subquery
-        if (criteria.getProjections().isEmpty() &&
-                (compared.isAssignableFrom(selected) || selected.isAssignableFrom(compared))) {
+        boolean sameHierarchy = compared.isAssignableFrom(selected) || selected.isAssignableFrom(compared);
+        if (sameHierarchy && criteria.getProjections().isEmpty()) {
             return buildSubquery(context, propertyPath, criteria, propertyName, context.isComparedAsStatement(), false);
         }
+        // an association has always been compared with the instances of the subquery, whatever it projects, unless the
+        // projection is what selects instances of the association
+        if (criteria.getPersistentEntity().getMappingContext().getPersistentEntity(compared.getName()) != null &&
+                (sameHierarchy || !projects(criteria, compared))) {
+            if (!sameHierarchy) {
+                LOG.warn("[{}] is compared with a subquery of [{}], so its identifier is compared with theirs, whatever the " +
+                        "subquery projects. Project a property of the type [{}]", propertyName, selected.getName(),
+                        compared.getName());
+            }
+            Subquery<?> subquery = context.getCriteriaQuery().subquery(compared);
+            var creator = context.subqueryCreator(new Query.ProjectionList(), criteria);
+            creator.setParentContext(context.getQueryContext());
+            creator.populateSubquery((JpaSubQuery) subquery);
+            return subquery;
+        }
         return buildSubquery(context, propertyPath, criteria, propertyName);
+    }
+
+    private static boolean projects(QueryableCriteria<?> criteria, Class<?> type) {
+        for (Object projection : criteria.getProjections()) {
+            if (projection instanceof Query.PropertyProjection selected) {
+                PersistentProperty<?> property = criteria.getPersistentEntity().getPropertyByName(selected.getPropertyName());
+                return property != null && type.isAssignableFrom(property.getType());
+            }
+        }
+        return false;
     }
 
     /**
@@ -267,7 +299,7 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
             }
         }
 
-        Subquery<?> subquery = context.getCriteriaQuery().subquery(selectedType(propertyPath, criteria, projections));
+        Subquery<?> subquery = context.getCriteriaQuery().subquery(selectedType(context, propertyPath, criteria, projections));
         var creator = context.subqueryCreator(projections, criteria);
         creator.setParentContext(context.getQueryContext());
         creator.populateSubquery((JpaSubQuery) subquery);
@@ -281,9 +313,12 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
      * The type that a subquery selects, which is not the type of the compared expression when its projection counts,
      * averages or names a property of another type.
      */
-    private static Class<?> selectedType(Expression<?> compared, QueryableCriteria<?> criteria,
+    private static Class<?> selectedType(CriterionContext context, Expression<?> compared, QueryableCriteria<?> criteria,
             Query.ProjectionList projections) {
-        if (!projections.isEmpty()) {
+        // an association is compared with whatever identifies the instance, which the type of the property stands for
+        boolean association = criteria.getPersistentEntity().getMappingContext()
+                .getPersistentEntity(compared.getJavaType().getName()) != null;
+        if (!association && !projections.isEmpty()) {
             Query.Projection first = projections.getProjectionList().get(0);
             if (first instanceof Query.CountProjection || first instanceof Query.CountDistinctProjection) {
                 return Long.class;

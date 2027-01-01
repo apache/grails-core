@@ -353,7 +353,8 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             builder.setConversionService(getMappingContext().getConversionService());
             builder.setHibernateCompatible(true);
             JpaQueryInfo built = builder.buildDelete();
-            if (hasRequestedSubqueryJoin(criteria.getCriteria()) || joinsSiblingTable(criteria)) {
+            if (hasRequestedSubqueryJoin(criteria.getCriteria()) || joinsSiblingTable(criteria) ||
+                    ordersBySubquery(criteria.getCriteria())) {
                 return modifyByIdentifiers(session, criteria, null);
             }
             JpaQueryInfo jpaQueryInfo = new JpaQueryInfo(applyRequestedJoins(built.getQuery(), criteria), built.getParameters());
@@ -561,6 +562,34 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
 
     private static boolean sameHierarchy(Class<?> target, Class<?> selected) {
         return target.isAssignableFrom(selected) || selected.isAssignableFrom(target);
+    }
+
+    /**
+     * Whether a property is compared by order with a subquery that has a projection. A query compares it with the results
+     * of the subquery, but the statement of an update or a delete would bind the criteria object, so the instances are
+     * selected first, as a query of the criteria selects them.
+     */
+    private static boolean ordersBySubquery(List<Query.Criterion> criteria) {
+        for (Query.Criterion criterion : criteria) {
+            if (criterion instanceof Query.Junction junction && ordersBySubquery(junction.getCriteria())) {
+                return true;
+            }
+            Object value = criterion instanceof Query.PropertyCriterion property ? property.getValue() : null;
+            if (value instanceof QueryableCriteria<?> subquery && !subquery.getProjections().isEmpty() &&
+                    (criterion instanceof Query.GreaterThan || criterion instanceof Query.GreaterThanEquals ||
+                            criterion instanceof Query.LessThan || criterion instanceof Query.LessThanEquals)) {
+                return true;
+            }
+            QueryableCriteria<?> nested = value instanceof QueryableCriteria<?> subquery ? subquery :
+                    criterion instanceof Query.Exists exists ? exists.getSubquery() :
+                    criterion instanceof Query.NotExists notExists ? notExists.getSubquery() :
+                    criterion instanceof Query.NotIn notIn ? notIn.getSubquery() :
+                    criterion instanceof Query.SubqueryCriterion compared ? compared.getValue() : null;
+            if (nested != null && ordersBySubquery(nested.getCriteria())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean hasRequestedSubqueryJoin(List<Query.Criterion> criteria) {
@@ -829,7 +858,8 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
                 return modifyByIdentifiers(session, criteria, properties);
             }
             JpaQueryInfo built = builder.buildUpdate(properties);
-            if (hasRequestedSubqueryJoin(criteria.getCriteria()) || joinsSiblingTable(criteria)) {
+            if (hasRequestedSubqueryJoin(criteria.getCriteria()) || joinsSiblingTable(criteria) ||
+                    ordersBySubquery(criteria.getCriteria())) {
                 return modifyByIdentifiers(session, criteria, properties);
             }
             JpaQueryInfo jpaQueryInfo = new JpaQueryInfo(applyRequestedJoins(built.getQuery(), criteria), built.getParameters());
