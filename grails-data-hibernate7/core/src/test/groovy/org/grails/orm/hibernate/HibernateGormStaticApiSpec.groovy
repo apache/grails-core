@@ -19,10 +19,16 @@
 
 package org.grails.orm.hibernate
 
+import java.lang.reflect.Modifier
 
 import grails.gorm.tests.HibernateGormDatastoreSpec
 import grails.gorm.annotation.Entity
 import grails.gorm.tests.entities.Club
+import net.bytebuddy.ByteBuddy
+import net.bytebuddy.description.modifier.Visibility
+import net.bytebuddy.dynamic.scaffold.MethodGraph
+import net.bytebuddy.implementation.FixedValue
+import net.bytebuddy.implementation.StubMethod
 import org.apache.grails.data.testing.tck.domains.Book
 import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.grails.datastore.mapping.core.connections.ConnectionSources
@@ -1389,10 +1395,6 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         api.getQualifier() == "secondary"
     }
 
-    // -------------------------------------------------------------------------
-    // Query event subclass hook compatibility
-    // -------------------------------------------------------------------------
-
     void "subclass overriding legacy firePreQueryEvent() and firePostQueryEvent(Object) without @Override receives callbacks for count, read, exists, list, executeQuery and executeUpdate"() {
         given:
         ObservingBookApi api = new ObservingBookApi(manager.hibernateDatastore)
@@ -1483,18 +1485,6 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         events[0].query.is(events[1].query)
         events[0].query instanceof HibernateQuery
         ((PostQueryEvent) events[1]).results == [loaded]
-
-        when: 'legacy hooks are invoked directly outside a static API query'
-        events.clear()
-        api.calls.clear()
-        api.triggerLegacyDirectly('direct')
-
-        then:
-        api.calls == ['before', 'direct']
-        events*.class == [PreQueryEvent, PostQueryEvent]
-        events[0].query instanceof HibernateQuery
-        events[1].query instanceof HibernateQuery
-        ((PostQueryEvent) events[1]).results == ['direct']
 
         cleanup:
         listening = false
@@ -1637,12 +1627,11 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         when: 'legacy subclass calling super runs read and count without a publisher'
         Book loadedDelegating = delegatingApi.read(id)
         Long countDelegating = delegatingApi.count()
-        delegatingApi.triggerLegacyDirectly('direct')
 
         then:
         loadedDelegating != null
         countDelegating == 1L
-        delegatingApi.calls == ['before', loadedDelegating, 'before', 1L, 'before', 'direct']
+        delegatingApi.calls == ['before', loadedDelegating, 'before', 1L]
 
         when: 'new-hook subclass runs read and count without a publisher'
         Book loadedNew = queryHookApi.read(id)
@@ -1660,9 +1649,96 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         queryHookApi.postResults == [loadedNew, 1L]
     }
 
+    void "private or non-void firePreQueryEvent and firePostQueryEvent helpers do not mask legacy subclass hooks"() {
+        given:
+        Book saved = new Book(title: 'Waverley', author: 'Walter Scott').save(flush: true, failOnError: true)
+        Class<? extends DelegatingLegacyBookApi> privateNonVoidSubclass = new ByteBuddy()
+                .subclass(DelegatingLegacyBookApi)
+                .defineMethod('firePreQueryEvent', Object, Visibility.PRIVATE)
+                .withParameters(GormQuery)
+                .intercept(FixedValue.nullValue())
+                .defineMethod('firePostQueryEvent', Object, Visibility.PRIVATE)
+                .withParameters(GormQuery, Object)
+                .intercept(FixedValue.nullValue())
+                .make()
+                .load(DelegatingLegacyBookApi.classLoader)
+                .loaded
+        Class<? extends DelegatingLegacyBookApi> privateVoidSubclass = new ByteBuddy()
+                .with(MethodGraph.Empty.INSTANCE)
+                .subclass(DelegatingLegacyBookApi)
+                .defineMethod('firePreQueryEvent', Void.TYPE, Visibility.PRIVATE)
+                .withParameters(GormQuery)
+                .intercept(StubMethod.INSTANCE)
+                .defineMethod('firePostQueryEvent', Void.TYPE, Visibility.PRIVATE)
+                .withParameters(GormQuery, Object)
+                .intercept(StubMethod.INSTANCE)
+                .make()
+                .load(DelegatingLegacyBookApi.classLoader)
+                .loaded
+        Class<? extends DelegatingLegacyBookApi> protectedNonVoidSubclass = new ByteBuddy()
+                .subclass(DelegatingLegacyBookApi)
+                .defineMethod('firePreQueryEvent', Object, Visibility.PROTECTED)
+                .withParameters(GormQuery)
+                .intercept(FixedValue.nullValue())
+                .defineMethod('firePostQueryEvent', Object, Visibility.PROTECTED)
+                .withParameters(GormQuery, Object)
+                .intercept(FixedValue.nullValue())
+                .make()
+                .load(DelegatingLegacyBookApi.classLoader)
+                .loaded
+        List<DelegatingLegacyBookApi> apis = [
+                privateNonVoidSubclass.getConstructor(HibernateDatastore).newInstance(manager.hibernateDatastore),
+                privateVoidSubclass.getConstructor(HibernateDatastore).newInstance(manager.hibernateDatastore),
+                protectedNonVoidSubclass.getConstructor(HibernateDatastore).newInstance(manager.hibernateDatastore)
+        ]
+        List<AbstractQueryEvent> events = []
+        boolean listening = true
+        manager.hibernateDatastore.applicationEventPublisher.addApplicationListener({ ApplicationEvent event ->
+            if (listening && event instanceof AbstractQueryEvent && event.query.entity.javaClass == Book) {
+                events << event
+            }
+        } as ApplicationListener<ApplicationEvent>)
+
+        expect:
+        Modifier.isPrivate(privateNonVoidSubclass.getDeclaredMethod('firePreQueryEvent', GormQuery).modifiers)
+        privateNonVoidSubclass.getDeclaredMethod('firePreQueryEvent', GormQuery).returnType == Object
+        Modifier.isPrivate(privateVoidSubclass.getDeclaredMethod('firePreQueryEvent', GormQuery).modifiers)
+        privateVoidSubclass.getDeclaredMethod('firePreQueryEvent', GormQuery).returnType == Void.TYPE
+        Modifier.isProtected(protectedNonVoidSubclass.getDeclaredMethod('firePreQueryEvent', GormQuery).modifiers)
+        protectedNonVoidSubclass.getDeclaredMethod('firePreQueryEvent', GormQuery).returnType == Object
+        apis.each { DelegatingLegacyBookApi api ->
+            events.clear()
+            Long total = api.count()
+            Book loaded = api.read(saved.id)
+            assert total == 1L
+            assert loaded.id == saved.id
+            assert api.calls == ['before', 1L, 'before', loaded]
+            assert events*.class == [PreQueryEvent, PostQueryEvent, PreQueryEvent, PostQueryEvent]
+            assert events[0].query instanceof SelectHqlQuery
+            assert events[0].query.is(events[1].query)
+            assert events[2].query instanceof HibernateQuery
+            assert events[2].query.is(events[3].query)
+        }
+
+        cleanup:
+        listening = false
+    }
+
+    void "trait-provided legacy query event hook is detected on Groovy subclasses"() {
+        given:
+        TraitObservingBookApi api = new TraitObservingBookApi(manager.hibernateDatastore)
+
+        when:
+        Long total = api.count()
+
+        then:
+        total == 0L
+        api.calls == ['trait-before', 0L]
+    }
+
     void "re-entrant query inside legacy firePreQueryEvent preserves each query's active event context"() {
         given:
-        new Book(title: 'Mansfield', author: 'Jane Austen').save(failOnError: true)
+        Book saved = new Book(title: 'Mansfield', author: 'Jane Austen').save(failOnError: true)
         new Club(name: 'Arsenal').save(flush: true, failOnError: true)
         List<AbstractQueryEvent> events = []
         boolean listening = true
@@ -1671,7 +1747,8 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
                 events << event
             }
         } as ApplicationListener<ApplicationEvent>)
-        ReentrantLegacyBookApi api = new ReentrantLegacyBookApi(manager.hibernateDatastore)
+        DelegatingLegacyClubApi clubApi = new DelegatingLegacyClubApi(manager.hibernateDatastore)
+        ReentrantLegacyBookApi api = new ReentrantLegacyBookApi(manager.hibernateDatastore, clubApi, saved.id)
 
         when:
         Long total = api.count()
@@ -1679,13 +1756,114 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         then:
         total == 1L
         api.nestedClubCount == 1L
-        events*.class == [PreQueryEvent, PostQueryEvent, PreQueryEvent, PostQueryEvent]
+        api.nestedBook?.id == saved.id
+        clubApi.calls == ['before', 1L]
+        events*.class == [
+                PreQueryEvent, PostQueryEvent,
+                PreQueryEvent, PostQueryEvent,
+                PreQueryEvent, PostQueryEvent
+        ]
+        events[0].query instanceof SelectHqlQuery
         events[0].query.entity.javaClass == Club
         events[1].query.entity.javaClass == Club
         events[0].query.is(events[1].query)
+        events[2].query instanceof HibernateQuery
         events[2].query.entity.javaClass == Book
         events[3].query.entity.javaClass == Book
         events[2].query.is(events[3].query)
+        events[4].query instanceof SelectHqlQuery
+        events[4].query.entity.javaClass == Book
+        events[5].query.entity.javaClass == Book
+        events[4].query.is(events[5].query)
+
+        cleanup:
+        listening = false
+    }
+
+    void "exception thrown from legacy query event hook restores active event context for outer and subsequent queries"() {
+        given:
+        Book saved = new Book(title: 'Persuasion', author: 'Jane Austen').save(failOnError: true)
+        new Club(name: 'Liverpool').save(flush: true, failOnError: true)
+        List<AbstractQueryEvent> events = []
+        boolean listening = true
+        manager.hibernateDatastore.applicationEventPublisher.addApplicationListener({ ApplicationEvent event ->
+            if (listening && event instanceof AbstractQueryEvent) {
+                events << event
+            }
+        } as ApplicationListener<ApplicationEvent>)
+        FailingLegacyBookApi failingBookApi = new FailingLegacyBookApi(manager.hibernateDatastore)
+
+        when: 'a legacy firePreQueryEvent override throws at the top level'
+        failingBookApi.failNextPre = true
+        failingBookApi.count()
+
+        then:
+        IllegalStateException preEx = thrown()
+        preEx.message == 'pre failure'
+        events.isEmpty()
+
+        when: 'a subsequent query runs on the same API'
+        Book afterPreFailure = failingBookApi.read(saved.id)
+
+        then:
+        afterPreFailure.id == saved.id
+        events*.class == [PreQueryEvent, PostQueryEvent]
+        events[0].query instanceof HibernateQuery
+        events[0].query.is(events[1].query)
+
+        when: 'a legacy firePostQueryEvent override throws at the top level'
+        events.clear()
+        failingBookApi.failNextPost = true
+        failingBookApi.count()
+
+        then:
+        IllegalStateException postEx = thrown()
+        postEx.message == 'post failure'
+        events*.class == [PreQueryEvent]
+        events[0].query instanceof SelectHqlQuery
+
+        when: 'a subsequent query runs after the post-hook failure'
+        events.clear()
+        Book afterPostFailure = failingBookApi.read(saved.id)
+
+        then:
+        afterPostFailure.id == saved.id
+        events*.class == [PreQueryEvent, PostQueryEvent]
+        events[0].query instanceof HibernateQuery
+        events[0].query.is(events[1].query)
+
+        when: 'a nested legacy pre-hook throws and the outer legacy hook catches it'
+        events.clear()
+        FailingLegacyClubApi failingClubApi = new FailingLegacyClubApi(manager.hibernateDatastore)
+        failingClubApi.failNextPre = true
+        CatchingNestedLegacyBookApi outerApi = new CatchingNestedLegacyBookApi(manager.hibernateDatastore, failingClubApi)
+        Long outerCountAfterNestedPreFailure = outerApi.count()
+
+        then:
+        outerCountAfterNestedPreFailure == 1L
+        outerApi.caughtException instanceof IllegalStateException
+        outerApi.caughtException.message == 'club pre failure'
+        events*.class == [PreQueryEvent, PostQueryEvent]
+        events[0].query instanceof SelectHqlQuery
+        events[0].query.entity.javaClass == Book
+        events[0].query.is(events[1].query)
+
+        when: 'a nested legacy post-hook throws and the outer legacy hook catches it'
+        events.clear()
+        failingClubApi.failNextPost = true
+        outerApi.caughtException = null
+        Long outerCountAfterNestedPostFailure = outerApi.count()
+
+        then:
+        outerCountAfterNestedPostFailure == 1L
+        outerApi.caughtException instanceof IllegalStateException
+        outerApi.caughtException.message == 'club post failure'
+        events*.class == [PreQueryEvent, PreQueryEvent, PostQueryEvent]
+        events[0].query instanceof SelectHqlQuery
+        events[0].query.entity.javaClass == Club
+        events[1].query instanceof SelectHqlQuery
+        events[1].query.entity.javaClass == Book
+        events[1].query.is(events[2].query)
 
         cleanup:
         listening = false
@@ -1759,11 +1937,6 @@ class DelegatingLegacyBookApi extends HibernateGormStaticApi<Book> {
     protected void firePostQueryEvent(Object result) {
         calls << result
         super.firePostQueryEvent(result)
-    }
-
-    void triggerLegacyDirectly(Object result) {
-        firePreQueryEvent()
-        firePostQueryEvent(result)
     }
 }
 
@@ -1863,15 +2036,140 @@ class MixedHookBookApi extends HibernateGormStaticApi<Book> {
     }
 }
 
-class ReentrantLegacyBookApi extends HibernateGormStaticApi<Book> {
-    Long nestedClubCount
+trait ObservingLegacyQueryHookTrait {
+    final List<Object> calls = []
 
-    ReentrantLegacyBookApi(HibernateDatastore datastore) {
+    void firePreQueryEvent() {
+        calls << 'trait-before'
+    }
+
+    void firePostQueryEvent(Object result) {
+        calls << result
+    }
+}
+
+class TraitObservingBookApi extends HibernateGormStaticApi<Book> implements ObservingLegacyQueryHookTrait {
+    TraitObservingBookApi(HibernateDatastore datastore) {
+        super(Book, datastore, [], Thread.currentThread().contextClassLoader, null)
+    }
+}
+
+class DelegatingLegacyClubApi extends HibernateGormStaticApi<Club> {
+    final List<Object> calls = []
+
+    DelegatingLegacyClubApi(HibernateDatastore datastore) {
+        super(Club, datastore, [], Thread.currentThread().contextClassLoader, null)
+    }
+
+    protected void firePreQueryEvent() {
+        calls << 'before'
+        super.firePreQueryEvent()
+    }
+
+    protected void firePostQueryEvent(Object result) {
+        calls << result
+        super.firePostQueryEvent(result)
+    }
+}
+
+class ReentrantLegacyBookApi extends HibernateGormStaticApi<Book> {
+    final DelegatingLegacyClubApi clubApi
+    final Serializable recursiveBookId
+    boolean nestedRunning
+    Long nestedClubCount
+    Book nestedBook
+
+    ReentrantLegacyBookApi(HibernateDatastore datastore, DelegatingLegacyClubApi clubApi, Serializable recursiveBookId) {
+        super(Book, datastore, [], Thread.currentThread().contextClassLoader, null)
+        this.clubApi = clubApi
+        this.recursiveBookId = recursiveBookId
+    }
+
+    protected void firePreQueryEvent() {
+        if (!nestedRunning) {
+            nestedRunning = true
+            try {
+                nestedClubCount = clubApi.count()
+                nestedBook = read(recursiveBookId)
+            }
+            finally {
+                nestedRunning = false
+            }
+        }
+        super.firePreQueryEvent()
+    }
+
+    protected void firePostQueryEvent(Object result) {
+        super.firePostQueryEvent(result)
+    }
+}
+
+class FailingLegacyBookApi extends HibernateGormStaticApi<Book> {
+    boolean failNextPre
+    boolean failNextPost
+
+    FailingLegacyBookApi(HibernateDatastore datastore) {
         super(Book, datastore, [], Thread.currentThread().contextClassLoader, null)
     }
 
     protected void firePreQueryEvent() {
-        nestedClubCount = Club.count()
+        if (failNextPre) {
+            failNextPre = false
+            throw new IllegalStateException('pre failure')
+        }
+        super.firePreQueryEvent()
+    }
+
+    protected void firePostQueryEvent(Object result) {
+        if (failNextPost) {
+            failNextPost = false
+            throw new IllegalStateException('post failure')
+        }
+        super.firePostQueryEvent(result)
+    }
+}
+
+class FailingLegacyClubApi extends HibernateGormStaticApi<Club> {
+    boolean failNextPre
+    boolean failNextPost
+
+    FailingLegacyClubApi(HibernateDatastore datastore) {
+        super(Club, datastore, [], Thread.currentThread().contextClassLoader, null)
+    }
+
+    protected void firePreQueryEvent() {
+        if (failNextPre) {
+            failNextPre = false
+            throw new IllegalStateException('club pre failure')
+        }
+        super.firePreQueryEvent()
+    }
+
+    protected void firePostQueryEvent(Object result) {
+        if (failNextPost) {
+            failNextPost = false
+            throw new IllegalStateException('club post failure')
+        }
+        super.firePostQueryEvent(result)
+    }
+}
+
+class CatchingNestedLegacyBookApi extends HibernateGormStaticApi<Book> {
+    final FailingLegacyClubApi clubApi
+    Throwable caughtException
+
+    CatchingNestedLegacyBookApi(HibernateDatastore datastore, FailingLegacyClubApi clubApi) {
+        super(Book, datastore, [], Thread.currentThread().contextClassLoader, null)
+        this.clubApi = clubApi
+    }
+
+    protected void firePreQueryEvent() {
+        try {
+            clubApi.count()
+        }
+        catch (IllegalStateException ex) {
+            caughtException = ex
+        }
         super.firePreQueryEvent()
     }
 

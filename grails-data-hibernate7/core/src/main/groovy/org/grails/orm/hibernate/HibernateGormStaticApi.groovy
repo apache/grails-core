@@ -122,7 +122,9 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             int flags = 0
             for (Class<?> current = type; current != null && current != HibernateGormStaticApi; current = current.superclass) {
                 for (Method method : current.declaredMethods) {
-                    if (Modifier.isStatic(method.modifiers)) {
+                    int modifiers = method.modifiers
+                    if (Modifier.isStatic(modifiers) || Modifier.isPrivate(modifiers) ||
+                            method.returnType != Void.TYPE || method.isBridge() || method.isSynthetic()) {
                         continue
                     }
                     String name = method.name
