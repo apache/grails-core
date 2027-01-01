@@ -36,9 +36,11 @@ import grails.core.support.proxy.DefaultProxyHandler
 import grails.gorm.annotation.Entity
 import grails.plugins.GrailsPluginManager
 import grails.plugins.Plugin
+import org.grails.datastore.gorm.events.AutoTimestampEventListener
 import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher
 import org.grails.datastore.gorm.events.DefaultApplicationEventPublisher
 import org.grails.datastore.gorm.proxy.ProxyHandlerAdapter
+import org.grails.datastore.gorm.timestamp.DefaultTimestampProvider
 import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.grails.orm.hibernate.HibernateDatastore
 import org.grails.orm.hibernate.proxy.GrailsBytecodeProvider
@@ -187,6 +189,31 @@ class HibernateGrailsPluginSpec extends Specification {
         context.getBeanNamesForType(DefaultProxyHandler).length == 0
     }
 
+    @Unroll
+    void 'a timestampProvider set under beans.#beanName reaches the listeners of the data sources #reached'() {
+        given: 'the provider set in the beans block of the configuration, which the core plugin applies to the bean of the name'
+        PluginSpecTimestampProvider provider = new PluginSpecTimestampProvider()
+        Map<String, Object> settings = HibernatePluginContexts.dataSourceSettings("hibernateGrailsPluginSpecBeans${beanName.capitalize()}", true)
+        settings.put("beans.${beanName}.timestampProvider".toString(), provider)
+
+        when:
+        context = HibernatePluginContexts.start([CoreGrailsPlugin, HibernateGrailsPlugin], PluginSpecApplication, settings, true)
+        HibernateDatastore datastore = context.getBean(HibernateDatastore)
+        Map<String, AutoTimestampEventListener> listeners = [
+                (ConnectionSource.DEFAULT)    : datastore.autoTimestampEventListener,
+                (HibernatePluginContexts.BOOKS): datastore.getDatastoreForConnection(HibernatePluginContexts.BOOKS).autoTimestampEventListener
+        ]
+
+        then: 'the factory gives it to the listener of every data source, the listener bean has it, and a setting under the alias names no bean'
+        listeners.findAll { it.value.timestampProvider.is(provider) }.keySet() == reached as Set
+
+        where:
+        beanName                                     || reached
+        'hibernateAutoTimestampEventListenerFactory' || [ConnectionSource.DEFAULT, HibernatePluginContexts.BOOKS]
+        'hibernateAutoTimestampEventListener'        || [ConnectionSource.DEFAULT]
+        'autoTimestampEventListener'                 || []
+    }
+
     void 'onChange is a no-op'() {
         given:
         HibernateGrailsPlugin plugin = new HibernateGrailsPlugin()
@@ -231,6 +258,9 @@ class CoreAutoConfigurationApplication extends PluginSpecApplication {
 }
 
 class ProvidedHibernateProxyHandler extends HibernateProxyHandler {
+}
+
+class PluginSpecTimestampProvider extends DefaultTimestampProvider {
 }
 
 /** Registers, from its doWithSpring, a bean under the name the configuration gives, of the type of the Hibernate bean. */
