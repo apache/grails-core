@@ -25,11 +25,6 @@ info:
         grailsVersion: '@info.app.grailsVersion@'
 
 ---
-# Fails the tests when beans of Grails or of the plugins it ships depend on one another in a cycle
-spring:
-    main:
-        allow-circular-references: false
----
 grails11951:
     prop3: Prop Three Defined By app1 Application
 foo:
