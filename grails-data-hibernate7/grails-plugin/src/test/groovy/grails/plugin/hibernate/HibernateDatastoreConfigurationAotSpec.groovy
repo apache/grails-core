@@ -63,8 +63,8 @@ import spock.lang.Specification
  * {@code processAot} does, compiles what was generated, and starts a context from it: the {@code @Bean} methods, whose
  * parameters are qualified and some of them providers, the factory beans of the default data source, which the
  * post-processor the plugin registers adds, and of the session factory and the transaction manager of an additional
- * data source, which hold an expression, the factory method bean of the additional data source, and the factory bean
- * of a data service.
+ * data source, which hold an expression, the factory method bean of the additional data source, the factory bean
+ * of a data service, and the alias of the listener of the default data source, which the registrar registers.
  */
 @Requires({ ToolProvider.systemJavaCompiler != null })
 class HibernateDatastoreConfigurationAotSpec extends Specification {
@@ -134,6 +134,11 @@ class HibernateDatastoreConfigurationAotSpec extends Specification {
 
         and: 'the factory bean of a data service makes the datastore\'s service'
         started.getBean('defaultTransactionService').is(datastore.getService(DefaultTransactionService))
+
+        and: 'the listener of the default data source keeps the alias the registrar gives it'
+        started.getBean('hibernateAutoTimestampEventListener').is(datastore.autoTimestampEventListener)
+        started.isAlias('autoTimestampEventListener')
+        started.getBean('autoTimestampEventListener').is(datastore.autoTimestampEventListener)
     }
 
     private ClassLoader compile(InMemoryGeneratedFiles generatedFiles) {

@@ -60,7 +60,9 @@ import org.grails.plugin.hibernate.support.GrailsOpenSessionInViewInterceptor
  * configuration, is the one the context keeps and the one the other beans are built from.
  *
  * <p>The beans whose names are computed, from the data sources and the data services, are registered by
- * {@link HibernateDatastoreBeanDefinitionRegistrar} under the same rule.</p>
+ * {@link HibernateDatastoreBeanDefinitionRegistrar} under the same rule, and so is {@code autoTimestampEventListener},
+ * the alias of {@code hibernateAutoTimestampEventListener}: a bean of that name is kept, and the listener of the
+ * datastore stays registered under its own name.</p>
  *
  * <p>The datastore is built from a {@link HibernateDatastoreSetup}: the singleton a context that is not a Grails
  * application registers, or in a Grails application the one built from the {@code grailsApplication}.</p>
@@ -137,7 +139,8 @@ class HibernateDatastoreConfiguration {
         }
 
         // the listener of the default data source, which autoTimestampEventListener, the name it had before, still names
-        bean('hibernateAutoTimestampEventListener', AutoTimestampEventListener).aliases('autoTimestampEventListener').conditionalOnMissingBean(name: ['hibernateAutoTimestampEventListener', 'autoTimestampEventListener'], search: SearchStrategy.CURRENT) {
+        // where the context has no bean of that name: HibernateDatastoreBeanDefinitionRegistrar registers the alias
+        bean('hibernateAutoTimestampEventListener', AutoTimestampEventListener).conditionalOnMissingBeanName(search: SearchStrategy.CURRENT) {
             @Qualifier('hibernateDatastore') HibernateDatastore hibernateDatastore ->
             hibernateDatastore.autoTimestampEventListener
         }
