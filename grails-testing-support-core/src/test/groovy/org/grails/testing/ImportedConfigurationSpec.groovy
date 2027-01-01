@@ -34,6 +34,7 @@ import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.annotation.AnnotatedGenericBeanDefinition
 import org.springframework.beans.factory.config.BeanDefinition
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
+import org.springframework.beans.factory.support.BeanNameGenerator
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
@@ -2046,5 +2047,83 @@ class ScopedSpecWithScopedProxyImportsSpec extends Specification implements Grai
         !applicationContext.beanFactory.containsBeanDefinition(
                 ScopedProxyUtils.getTargetBeanName(ScopedSpecWithScopedProxyImportsSpec.name)
         )
+    }
+}
+
+@Configuration(proxyBeanMethods = false)
+class CollidingBeanNameImportConfiguration {
+
+    @Bean
+    String greeting() {
+        'hello'
+    }
+
+    @Bean
+    String other() {
+        'present'
+    }
+}
+
+@Component('greeting')
+@Import(CollidingBeanNameImportConfiguration)
+class UnscopedCollidingStereotypeNameImportingSpec extends Specification implements GrailsUnitTest {
+
+    void "an unscoped importing spec whose @Component name matches an imported bean does not displace the imported bean"() {
+        expect:
+        applicationContext.active
+        applicationContext.getBean('other') == 'present'
+        applicationContext.getBean('greeting') == 'hello'
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'greeting')
+        applicationContext.getBeanNamesForType(UnscopedCollidingStereotypeNameImportingSpec).length == 0
+        applicationContext.getBeansOfType(BeanNameGenerator).isEmpty()
+    }
+}
+
+@Component('greeting')
+@Scope(value = 'singleton', proxyMode = ScopedProxyMode.TARGET_CLASS)
+@Import(CollidingBeanNameImportConfiguration)
+class ScopedTargetClassCollidingStereotypeNameImportingSpec extends Specification implements GrailsUnitTest {
+
+    void "a TARGET_CLASS scoped-proxy importing spec whose @Component name matches an imported bean keeps both imported beans"() {
+        expect:
+        applicationContext.active
+        applicationContext.getBean('other') == 'present'
+        applicationContext.getBean('greeting') == 'hello'
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'greeting')
+        applicationContext.getBeanNamesForType(ScopedTargetClassCollidingStereotypeNameImportingSpec).length == 0
+        !applicationContext.beanFactory.containsBeanDefinition(ScopedProxyUtils.getTargetBeanName('greeting'))
+        applicationContext.getBeansOfType(BeanNameGenerator).isEmpty()
+    }
+}
+
+@Component('greeting')
+@Scope(value = 'singleton', proxyMode = ScopedProxyMode.INTERFACES)
+@Import(CollidingBeanNameImportConfiguration)
+class ScopedInterfacesCollidingStereotypeNameImportingSpec extends Specification implements GrailsUnitTest {
+
+    void "an INTERFACES scoped-proxy importing spec whose @Component name matches an imported bean keeps both imported beans"() {
+        expect:
+        applicationContext.active
+        applicationContext.getBean('other') == 'present'
+        applicationContext.getBean('greeting') == 'hello'
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'greeting')
+        applicationContext.getBeanNamesForType(ScopedInterfacesCollidingStereotypeNameImportingSpec).length == 0
+        !applicationContext.beanFactory.containsBeanDefinition(ScopedProxyUtils.getTargetBeanName('greeting'))
+        applicationContext.getBeansOfType(BeanNameGenerator).isEmpty()
+    }
+}
+
+@Component('messageSource')
+@Scope(value = 'singleton', proxyMode = ScopedProxyMode.TARGET_CLASS)
+@Import(ScopedProxyBeanMethodImportConfiguration)
+class ScopedCollidingWithImportedScopedProxyBeanSpec extends Specification implements GrailsUnitTest {
+
+    void "a scoped-proxy importing spec whose @Component name matches an imported scoped-proxy @Bean keeps the imported scoped proxy intact"() {
+        expect:
+        applicationContext.active
+        applicationContext.getBean('messageSource') instanceof ScopedProxyActiveMessageSource
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+        applicationContext.getBeanNamesForType(ScopedCollidingWithImportedScopedProxyBeanSpec).length == 0
+        applicationContext.getBeansOfType(BeanNameGenerator).isEmpty()
     }
 }

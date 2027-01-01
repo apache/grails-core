@@ -27,6 +27,7 @@ import groovy.transform.CompileStatic
 import jakarta.servlet.ServletContext
 
 import org.springframework.aop.scope.ScopedProxyFactoryBean
+import org.springframework.aop.scope.ScopedProxyUtils
 import org.springframework.asm.AnnotationVisitor
 import org.springframework.asm.ClassReader
 import org.springframework.asm.ClassVisitor
@@ -40,24 +41,30 @@ import org.springframework.beans.factory.config.BeanDefinition
 import org.springframework.beans.factory.config.ConfigurableBeanFactory
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.config.ConstructorArgumentValues
+import org.springframework.beans.factory.config.SingletonBeanRegistry
 import org.springframework.beans.factory.support.AbstractBeanDefinition
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor
+import org.springframework.beans.factory.support.BeanNameGenerator
 import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
+import org.springframework.beans.factory.support.DefaultSingletonBeanRegistry
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.context.annotation.ImportCandidates
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.AnnotatedBeanDefinitionReader
+import org.springframework.context.annotation.AnnotationBeanNameGenerator
 import org.springframework.context.annotation.AnnotationConfigRegistry
 import org.springframework.context.annotation.AnnotationConfigUtils
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.FullyQualifiedAnnotationBeanNameGenerator
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
 import org.springframework.context.annotation.ImportSelector
+import org.springframework.context.annotation.ScannedGenericBeanDefinition
 import org.springframework.context.support.ConversionServiceFactoryBean
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer
 import org.springframework.context.support.StaticMessageSource
@@ -122,6 +129,7 @@ class GrailsApplicationBuilder {
     private static final String TEST_IMPORTS_BEAN_NAME = TestImports.name
     private static final String TEST_CLASS_NAME_ATTRIBUTE = GrailsApplicationBuilder.name + '.testClassName'
     private static final String BEFORE_TEST_BEANS_ATTRIBUTE = GrailsApplicationBuilder.name + '.beforeTestBeans'
+    private static final String TEMPORARY_TEST_BEAN_NAME_PREFIX = GrailsApplicationBuilder.name + '.temporaryTestClass.'
 
     Closure doWithSpring
     BeanRegistrar beanRegistrar
@@ -315,6 +323,22 @@ class GrailsApplicationBuilder {
             ((AbstractBeanDefinition) definition).defaultCandidate = false
         }
         definition.setAttribute(TEST_CLASS_NAME_ATTRIBUTE, testClassName)
+        if (registry instanceof SingletonBeanRegistry &&
+                !((SingletonBeanRegistry) registry).containsSingleton(AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR)) {
+            ((SingletonBeanRegistry) registry).registerSingleton(
+                    AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR,
+                    new TemporaryTestImportBeanNameGenerator(testClassName)
+            )
+        }
+    }
+
+    private static void removeTemporaryBeanNameGeneratorIfPresent(BeanDefinitionRegistry registry) {
+        if (registry instanceof DefaultSingletonBeanRegistry &&
+                ((DefaultSingletonBeanRegistry) registry)
+                        .getSingleton(AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR) instanceof TemporaryTestImportBeanNameGenerator) {
+            ((DefaultSingletonBeanRegistry) registry)
+                    .destroySingleton(AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR)
+        }
     }
 
     private static void removeBeanDefinitionIfPresent(BeanDefinitionRegistry registry, String beanName) {
@@ -539,6 +563,7 @@ class GrailsApplicationBuilder {
     void registerBeans(GrailsApplication grailsApplication) {
         BeanDefinitionRegistry registry = (BeanDefinitionRegistry) grailsApplication.mainContext
         removeBeanDefinitionIfPresent(registry, TEST_IMPORTS_BEAN_NAME)
+        removeTemporaryBeanNameGeneratorIfPresent(registry)
         // These stand in for framework beans that give way to an application's own configuration (an
         // auto-configuration's @ConditionalOnMissingBean backs off from it) and to a plugin's beans,
         // so what the test's configuration and the included plugins registered under one of their
@@ -743,6 +768,7 @@ class GrailsApplicationBuilder {
             importsDefinition.removeAttribute(BEFORE_TEST_BEANS_ATTRIBUTE)
             if (before == null) {
                 removeTemporaryTestBeanDefinitions(registry, testClassName)
+                removeTemporaryBeanNameGeneratorIfPresent(registry)
                 return
             }
             for (String name : registry.beanDefinitionNames) {
@@ -755,6 +781,50 @@ class GrailsApplicationBuilder {
                     }
                 }
             }
+            removeTemporaryBeanNameGeneratorIfPresent(registry)
+        }
+    }
+
+    /**
+     * Gives the temporary importing test class a unique synthetic bean name when Spring registers
+     * it as an imported configuration class, so an explicit stereotype name on the test (such as
+     * {@code @Component("greeting")}) cannot displace an imported bean or scoped target of the same
+     * name before {@link TestImportsRegistrar} removes the temporary test definition.
+     */
+    @CompileStatic
+    static class TemporaryTestImportBeanNameGenerator implements BeanNameGenerator {
+
+        private final String testClassName
+        private final String temporaryBeanName
+
+        TemporaryTestImportBeanNameGenerator(String testClassName) {
+            this.testClassName = testClassName
+            this.temporaryBeanName = TEMPORARY_TEST_BEAN_NAME_PREFIX + testClassName
+        }
+
+        @Override
+        String generateBeanName(BeanDefinition definition, BeanDefinitionRegistry registry) {
+            if (definition instanceof ScannedGenericBeanDefinition) {
+                return AnnotationBeanNameGenerator.INSTANCE.generateBeanName(definition, registry)
+            }
+            if (isTemporaryTestClassDefinition(definition, testClassName)) {
+                return uniqueTemporaryBeanName(registry)
+            }
+            FullyQualifiedAnnotationBeanNameGenerator.INSTANCE.generateBeanName(definition, registry)
+        }
+
+        private String uniqueTemporaryBeanName(BeanDefinitionRegistry registry) {
+            String candidate = temporaryBeanName
+            int suffix = 0
+            while (isNameInUse(registry, candidate) ||
+                    isNameInUse(registry, ScopedProxyUtils.getTargetBeanName(candidate))) {
+                candidate = "${temporaryBeanName}#${++suffix}"
+            }
+            candidate
+        }
+
+        private static boolean isNameInUse(BeanDefinitionRegistry registry, String name) {
+            registry.containsBeanDefinition(name) || registry.isAlias(name)
         }
     }
 
