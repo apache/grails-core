@@ -602,7 +602,10 @@ class GrailsApplicationBuilder {
         /**
          * The plugins' {@code doWithSpring} and {@code beanRegistrar} beans, as
          * {@link #postProcessBeanDefinitionRegistry} would have registered them after the
-         * configuration classes; see {@link IncludedPluginBeansPostProcessor}.
+         * configuration classes; see {@link IncludedPluginBeansPostProcessor}. The plugin manager is
+         * registered with them, as an application's early phase registers it, so a configuration
+         * class conditional on a loaded plugin, such as the {@code beans} block of an included plugin
+         * that carries {@code @ConditionalOnGrailsPlugin}, finds it.
          */
         void registerPluginBeans(BeanDefinitionRegistry registry) {
             Holders.setGrailsApplication(grailsApplication)
@@ -610,6 +613,10 @@ class GrailsApplicationBuilder {
             pluginManager.doRuntimeConfiguration(springConfig)
             springConfig.registerBeansWithRegistry(registry)
             applyPluginBeanRegistrars(registry)
+            ConfigurableListableBeanFactory beanFactory = ((ConfigurableApplicationContext) applicationContext).beanFactory
+            if (!beanFactory.containsSingleton(GrailsPluginManager.BEAN_NAME)) {
+                beanFactory.registerSingleton(GrailsPluginManager.BEAN_NAME, pluginManager)
+            }
             pluginBeansRegistered = true
         }
 
