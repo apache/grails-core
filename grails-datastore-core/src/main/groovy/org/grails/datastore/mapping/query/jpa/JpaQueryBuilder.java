@@ -655,12 +655,12 @@ public class JpaQueryBuilder {
                         whereClause.append(CLOSE_BRACKET);
                         return position;
                     case COMPARE_SUBQUERY:
-                        whereClause.append(function).append(comparison.getOperator().jpql()).append(OPEN_BRACKET);
+                        whereClause.append(function).append(operatorText(comparison.getOperator())).append(OPEN_BRACKET);
                         buildSubQuery(q, whereClause, position, parameters, conversionService, allowJoins, hibernateCompatible, (QueryableCriteria) comparison.getSubquery(), comparison.getProperty());
                         whereClause.append(CLOSE_BRACKET);
                         return parameters.size();
                     default:
-                        whereClause.append(function).append(comparison.getOperator().jpql());
+                        whereClause.append(function).append(operatorText(comparison.getOperator()));
                         return appendOperand(whereClause, parameters, position, comparison.getOperand());
                 }
             }
@@ -982,6 +982,18 @@ public class JpaQueryBuilder {
                   criterionType.getSimpleName() + "] criterion on non-existent property: " + name);
         }
         return prop;
+    }
+
+    private static String operatorText(FunctionComparison.Operator operator) {
+        return switch (operator) {
+            case EQ -> " = ";
+            case NE -> " != ";
+            case GT -> " > ";
+            case GE -> " >= ";
+            case LT -> " < ";
+            case LE -> " <= ";
+            case LIKE -> " LIKE ";
+        };
     }
 
     private static interface QueryHandler {
