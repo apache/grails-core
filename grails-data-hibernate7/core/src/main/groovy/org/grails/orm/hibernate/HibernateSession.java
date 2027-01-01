@@ -599,7 +599,7 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
                     scan(entity, junction.getCriteria());
                     continue;
                 }
-                unreadable |= rejectsNull(criterion);
+                unreadable |= HibernateQuery.rejectsNull(criterion);
                 Object value = criterion instanceof Query.PropertyCriterion property ? property.getValue() : null;
                 if (value instanceof QueryableCriteria<?> subquery) {
                     compared(entity, (Query.PropertyCriterion) criterion, subquery);
@@ -613,18 +613,6 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
                     scan(nested.getPersistentEntity(), nested.getCriteria());
                 }
             }
-        }
-
-        /**
-         * Whether a query rejects the criterion for its {@code null}, which the statement binds.
-         */
-        private static boolean rejectsNull(Query.Criterion criterion) {
-            if (criterion instanceof Query.Between between) {
-                return between.getFrom() == null || between.getTo() == null;
-            }
-            return (criterion instanceof Query.Equals || criterion instanceof Query.GreaterThan ||
-                    criterion instanceof Query.GreaterThanEquals || criterion instanceof Query.LessThan ||
-                    criterion instanceof Query.LessThanEquals) && ((Query.PropertyCriterion) criterion).getValue() == null;
         }
 
         private void compared(PersistentEntity entity, Query.PropertyCriterion criterion, QueryableCriteria<?> subquery) {

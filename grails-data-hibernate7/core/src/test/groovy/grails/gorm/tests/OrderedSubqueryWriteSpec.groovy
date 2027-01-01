@@ -21,6 +21,7 @@ package grails.gorm.tests
 import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import grails.gorm.transactions.Rollback
+import org.grails.datastore.mapping.query.Query
 import org.grails.orm.hibernate.HibernateDatastore
 import spock.lang.AutoCleanup
 import spock.lang.Shared
@@ -107,8 +108,32 @@ class OrderedSubqueryWriteSpec extends Specification {
         'le'                     | { le('name', null) }
         'between without a from' | { between('name', null, 'Z') }
         'between without a to'   | { between('name', 'A', null) }
+        'idEq'                   | { idEq(null) }
+        'like'                   | { add(new Query.Like('name', null)) }
+        'ilike'                  | { add(new Query.ILike('name', null)) }
+        'a negated idEq'         | { not { idEq(null) } }
         'a negated eq'           | { not { eq('name', null) } }
         'inside a subquery'      | { inList('name', nodes().build { eq('name', null) }.property('name')) }
+    }
+
+    @Rollback
+    @Unroll
+    void "a subquery that compares with a null is not run by an ordering comparison: #shape"() {
+        given:
+        seed()
+        DetachedCriteria<OrderedWriteNode> other = nodes().build(comparison).property('name')
+
+        expect: 'the name is compared with the criteria object, as by a query and a statement before'
+        nodes().build { ge('name', other) }.list() == []
+        nodes().build { ge('name', other) }.deleteAll() == 0
+
+        where:
+        shape              | comparison
+        'eq'               | { eq('name', null) }
+        'idEq'             | { idEq(null) }
+        'like'             | { add(new Query.Like('name', null)) }
+        'a negated eq'     | { not { eq('name', null) } }
+        'a nested exists'  | { exists(new DetachedCriteria(OrderedWriteNode).build { gt('name', null) }) }
     }
 
     @Rollback

@@ -1473,6 +1473,51 @@ public class HibernateQuery extends Query implements QueryArgumentsAware {
     }
 
     /**
+     * Whether a query rejects the criterion, or one nested in it, for comparing with {@code null}. Only {@code ne} and
+     * {@code in} accept one. A bulk statement binds it, as it does the criteria object of an ordering comparison.
+     */
+    @Internal
+    public static boolean rejectsNull(Query.Criterion criterion) {
+        if (criterion instanceof Query.Junction junction) {
+            return junction.getCriteria().stream().anyMatch(HibernateQuery::rejectsNull);
+        }
+        if (criterion instanceof QueryableCriteria<?> association) {
+            return rejectsNull(association);
+        }
+        if (criterion instanceof Query.Between between) {
+            return between.getFrom() == null || between.getTo() == null;
+        }
+        if (criterion instanceof Query.Exists exists) {
+            return rejectsNull(exists.getSubquery());
+        }
+        if (criterion instanceof Query.NotExists notExists) {
+            return rejectsNull(notExists.getSubquery());
+        }
+        if (!(criterion instanceof Query.PropertyCriterion property) || criterion instanceof Query.NotEquals ||
+                criterion instanceof Query.In) {
+            return false;
+        }
+        Object value = property.getValue();
+        return value == null || value instanceof QueryableCriteria<?> subquery && rejectsNull(subquery);
+    }
+
+    /**
+     * Whether a query rejects a criterion of the criteria for comparing with {@code null}.
+     */
+    @Internal
+    public static boolean rejectsNull(QueryableCriteria<?> criteria) {
+        if (criteria == null) {
+            return false;
+        }
+        for (Object criterion : criteria.getCriteria()) {
+            if (criterion instanceof Query.Criterion nested && rejectsNull(nested)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Whether the projection of a subquery is known to select something else than text, as a count, an average or a
      * property of another type does.
      */

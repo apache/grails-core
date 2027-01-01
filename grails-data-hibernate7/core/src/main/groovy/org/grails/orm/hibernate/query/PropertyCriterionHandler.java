@@ -131,7 +131,7 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
 
     /**
      * Whether a property compared by order is compared with the results of a subquery. A subquery without a projection,
-     * or one that selects something else than text for a text property, has always been compared as the criteria object
+     * one that compares with a null, or one that selects something else than text for a text property, has always been compared as the criteria object
      * itself, which is kept and logged.
      */
     private static boolean runsSubquery(CriterionContext context, Expression<?> propertyPath, Query.PropertyCriterion pc,
@@ -140,13 +140,14 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
         for (Query.Projection projection : criteria.getProjections()) {
             projections.add(projection);
         }
-        if (!projections.isEmpty() &&
+        // a subquery that a query rejects for a null was never run here, as the criteria object was compared
+        if (!projections.isEmpty() && !HibernateQuery.rejectsNull(criteria) &&
                 (propertyPath.getJavaType() != String.class || !HibernateQuery.selectsNoText(criteria))) {
             return true;
         }
-        LOG.warn("The subquery that [{}] is compared with in {} selects no value of the property's type, so the property is " +
-                "compared with the criteria object and not with its results. Add a projection that selects one value, such " +
-                "as max", pc.getProperty(), pc.getClass().getSimpleName());
+        LOG.warn("The subquery that [{}] is compared with in {} selects no value of the property's type, or compares with " +
+                "null, so the property is compared with the criteria object and not with its results. Add a projection that " +
+                "selects one value, such as max, and use isNull to compare with null", pc.getProperty(), pc.getClass().getSimpleName());
         return false;
     }
 
