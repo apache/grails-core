@@ -24,22 +24,24 @@ import groovy.transform.CompileStatic
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
-import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.core.env.Environment
-import org.springframework.core.env.PropertyResolver
 
 import grails.config.Config
-import grails.core.GrailsApplication
-import grails.core.GrailsClass
 import grails.orm.bootstrap.HibernateDatastoreSpringInitializer
 import grails.plugins.Plugin
-import grails.util.Environment as GrailsEnvironment
-import org.grails.core.artefact.DomainClassArtefactHandler
-import org.grails.datastore.gorm.plugin.support.BeanDefinitionsSupport
 import org.grails.datastore.gorm.plugin.support.ConfigSupport
+import org.grails.datastore.mapping.core.connections.ConnectionSource
+import org.grails.orm.hibernate.support.HibernateDatastoreConnectionSourcesRegistrar
+import org.grails.plugin.hibernate.HibernateDatastoreSetup
 
 /**
- * Plugin that integrates Hibernate into a Grails application
+ * Plugin that integrates Hibernate into a Grails application.
+ *
+ * <p>The beans of GORM for Hibernate are registered by an auto-configuration that is read only while this plugin is
+ * loaded, after the application's own configuration classes, and each only when the context has no bean of its
+ * name. The plugin's {@code beanRegistrar()} prepares the configuration, and registers the post-processor that
+ * registers the {@code dataSource} bean of the default data source after the configuration classes are read.</p>
  *
  * @author Graeme Rocher
  * @since 3.0
@@ -48,6 +50,9 @@ import org.grails.datastore.gorm.plugin.support.ConfigSupport
 class HibernateGrailsPlugin extends Plugin {
 
     public static final String DEFAULT_DATA_SOURCE_NAME = HibernateDatastoreSpringInitializer.DEFAULT_DATA_SOURCE_NAME
+
+    /** The name of the post-processor that registers the {@code dataSource} bean of the default data source. */
+    static final String CONNECTION_SOURCES_REGISTRAR_BEAN_NAME = 'hibernateDatastoreConnectionSourcesRegistrar'
 
     def grailsVersion = '8.0.0-SNAPSHOT > *'
 
@@ -69,30 +74,29 @@ class HibernateGrailsPlugin extends Plugin {
     Set<String> dataSourceNames
 
     /**
-     * Registers the beans {@link HibernateDatastoreSpringInitializer} defines. Their definitions use
-     * factory methods, autowiring and expressions, which a {@code BeanRegistry} cannot express, so they
-     * are registered as the bean definitions the initializer describes, under every name the context
-     * does not already have: a bean a plugin or the application provides under one of them is kept.
+     * Prepares the configuration, so that it converts a {@code String} to a {@code Class}, and registers the
+     * post-processor that registers the {@code dataSource} bean of the default data source, when the context has
+     * no bean of that name once the configuration classes have been read. The other beans are registered by the
+     * auto-configuration this plugin enables.
+     *
+     * <p>The post-processor is registered as a bean definition that holds the name of the data source, as a bean
+     * definition the bean builder describes does, so that code generated ahead of time can build it. A bean another
+     * plugin registered under its name before is kept.</p>
      */
     @Override
     BeanRegistrar beanRegistrar() {
         return { BeanRegistry registry, Environment environment ->
-            ConfigurableApplicationContext applicationContext = applicationContext
-
-            GrailsApplication grailsApplication = grailsApplication
             Config config = grailsApplication.config
             ConfigSupport.prepareConfig(config, applicationContext)
+            dataSourceNames = HibernateDatastoreSetup.dataSourceNames(config)
 
-            def domainClasses = grailsApplication.getArtefacts(DomainClassArtefactHandler.TYPE)
-                                                 .collect() { GrailsClass cls -> cls.clazz }
-
-            def springInitializer = new HibernateDatastoreSpringInitializer((PropertyResolver) config, domainClasses)
-            springInitializer.enableReload = GrailsEnvironment.isDevelopmentMode()
-            dataSourceNames = springInitializer.dataSources
             BeanDefinitionRegistry definitionRegistry = (BeanDefinitionRegistry) applicationContext
-            BeanDefinitionsSupport.registerMissing(definitionRegistry,
-                    springInitializer.getBeanDefinitions(definitionRegistry), grailsApplication.classLoader)
-        }
+            if (!definitionRegistry.isBeanNameInUse(CONNECTION_SOURCES_REGISTRAR_BEAN_NAME)) {
+                RootBeanDefinition definition = new RootBeanDefinition(HibernateDatastoreConnectionSourcesRegistrar)
+                definition.constructorArgumentValues.addIndexedArgumentValue(0, [ConnectionSource.DEFAULT])
+                definitionRegistry.registerBeanDefinition(CONNECTION_SOURCES_REGISTRAR_BEAN_NAME, definition)
+            }
+        } as BeanRegistrar
     }
 
     @Override
