@@ -144,3 +144,111 @@ Starting a transaction can open a session even if the transaction executes no SQ
 With lazy opening, session setup and any errors it raises occur on first access.
 Keep `hibernate.osiv.lazy` at its default of `false` if the application relies on setup running before the action.
 The setting has no effect when `hibernate.osiv.enabled` is `false`.
+
+==== 5. The GORM Plugins Register Their Beans From `beanRegistrar()`
+
+GORM for Hibernate 5, GORM for Hibernate 7, GORM for MongoDB and GORM for Neo4j register their beans from the `beanRegistrar()` of their plugin instead of `doWithSpring`. The beans have the same names and definitions as before, but a name that already has a bean when the plugin registers its own keeps that bean. The beans of every plugin's `doWithSpring` are registered before those of any plugin's `beanRegistrar()`, so:
+
+* A bean that a plugin defines in `doWithSpring` under one of the names a GORM plugin uses, such as `transactionManager`, `sessionFactory` or `grailsDatastoreEventPublisher`, is the one the application gets, whatever order the plugins load in. In Grails 9 the bean of the plugin that loaded last was the one the application got, so a plugin that loaded before the GORM plugin had its bean replaced.
+* An application that uses GORM for Hibernate together with GORM for MongoDB or GORM for Neo4j gets the beans that both define, such as `grailsDatastoreEventPublisher`, from GORM for Hibernate, which loads first. In Grails 9 the second plugin defined them again, with the same class.
+* In an application that uses GORM for MongoDB without GORM for Hibernate, `grailsDomainClassMappingContext` is an alias of the mapping context of GORM for MongoDB, `mongoMappingContext`, as it is of `neo4jMappingContext` with GORM for Neo4j. Earlier versions registered the alias where the application context did not see it, so the name held the default mapping context instead.
+* GORM for MongoDB and GORM for Neo4j make `transactionManager` an alias of their own transaction manager only when nothing has the name yet, which now includes an alias or a singleton of that name, not only a bean definition. In an application that uses both without GORM for Hibernate, the one that registers its beans first keeps the name, as it keeps `grailsDomainClassMappingContext`. Earlier versions let the second point `transactionManager` at its own transaction manager, and an application that does not allow bean definition overriding failed to start.
+* A bean that a plugin, from `doWithSpring` or `beanRegistrar()`, or a `@Bean` method of the application registers under the name of the session factory or of the transaction manager of an additional GORM for Hibernate data source, `sessionFactory_<name>` or `transactionManager_<name>`, is kept. Earlier versions replaced it with the bean of GORM for Hibernate, and an application that does not allow bean definition overriding failed to start. A bean of `resources.groovy` under one of these names is the one the application gets, as before.
+* The default `proxyHandler`, which unwraps no proxies of a GORM implementation, is defined only when no plugin defined a bean of that name. A `proxyHandler` declared by a `@Bean` method or a `beans` block of the application now replaces the default; Grails 9 kept the default and left the application's out.
+* The beans of `grails-app/conf/spring/resources.groovy` and of the application's `doWithSpring` are registered after those of the plugins and replace them, as before.
+
+===== Required Actions
+
+None for a plugin that replaces one of these beans from its `doWithSpring`: its bean is the one the application gets, and it no longer has to load after the GORM plugin for that. A plugin that defined one of these beans so that the GORM plugin, loading after it, would replace it, defines its bean under a name of its own instead.
+
+[[upgradingUnitTestStandIns]]
+==== 6. The Stand-in Beans of a Unit Test Give Way to a Bean Registered Before Them
+
+The context of a unit test registers stand-ins for framework beans an application has: `proxyHandler`, `messageSource`, `conversionService`, `transactionManagerAwarePostProcessor`, `grailsPlaceholderConfigurer` and `mapBasedSmartPropertyOverrideConfigurer`. Each is now registered only under a name nothing has registered yet, and Spring's annotation processors only where the context does not have them, so the context no longer defines these beans twice, and a unit test that defines no bean twice itself starts with `spring.main.allow-bean-definition-overriding` set to `false`.
+
+The bean of an included plugin or of a `@Bean` method of the test's configuration is the one the test gets under such a name, as before. So is any other bean the test's configuration registers under it, such as a component class nested in a configuration class, which Grails 9 replaced with the stand-in. The test's `doWithSpring` and `beanRegistrar()` still replace a stand-in.
+
+The web and domain class test traits register their beans the same way (see <<unitTestingCommonFunctionality,Beans the testing traits register>>): the URL mappings holder, link generator, URL converter, locale resolver, GSP and view resolver beans, multipart resolver, constraints evaluator and the other beans of `ControllerUnitTest`, `TagLibUnitTest`, `InterceptorUnitTest`, `UrlMappingsUnitTest` and `JsonViewUnitTest`, and the datastore, `grailsDomainClassMappingContext`, constraints evaluator, `constraintRegistry` and `transactionManager` of `DataTest` and `DomainUnitTest`. A bean the test registers under one of these names is now the one it gets, however the test registers it: in its `beans` block, a `@Bean` method, a component class nested in a configuration class or found by its `@ComponentScan`, a class a configuration class imports, an `ImportBeanDefinitionRegistrar` or `BeanRegistrar` it imports, `doWithSpring` or `beanRegistrar()`. Grails 9 replaced it with the trait's.
+
+The traits still replace the URL mappings holder and link generator of the URL mappings plugin, where a test includes the `controllers` or `urlMappings` plugin, the framework's GSP beans, and the domain class plugin's `grailsDomainClassMappingContext` and constraints evaluator with their own, as a trait needs its own there. They now remove the plugin's or the framework's bean before they register their own, rather than registering theirs over it, so these tests also start with `spring.main.allow-bean-definition-overriding` set to `false`. Any other bean of the framework or of an included plugin under one of these names is kept: the URL converter and composite view resolver of the controllers and URL mappings plugins, which are the traits' own classes, configured the same way, are no longer replaced.
+
+A controller a test mocks is now registered once for the test, where the traits registered it again in each feature; it is still created anew for each request. The traits still register a service, interceptor or domain class a test mocks again each time it is mocked, and a `UrlMappingsUnitTest` its URL mappings holder for each feature, whoever registered it, so a test of URL mappings or of an interceptor, or a test that mocks a service or a domain class in more than one feature, still needs bean definition overriding.
+
+===== Required Actions
+
+A test that relied on a trait replacing a bean the test registered under one of these names gets its own bean now. To get the trait's bean, remove the test's bean, or register it under another name.
+
+==== 7. The Spring Security REST Plugins Register Their Beans From `beanRegistrar()`
+
+The Spring Security REST plugin and its GORM, Redis, Memcached and Grails cache token storage plugins register their beans from the `beanRegistrar()` of their plugin instead of `doWithSpring`, and load their default settings and register the REST authentication provider and filters there too. The beans have the same names, classes and settings as before, but a name that already has a bean when the plugin registers its own keeps that bean. The beans of every plugin's `doWithSpring` are registered before those of any plugin's `beanRegistrar()`, so:
+
+* A bean that a plugin defines in `doWithSpring` under one of the names these plugins use, such as `tokenStorageService`, `tokenGenerator` or `jwtService`, is the one the application gets, whatever order the plugins load in. In Grails 9 the bean of the plugin that loaded last was the one the application got.
+* The `tokenStorageService` and `tokenGenerator` of a token storage plugin are the only definitions of those names. In Grails 9 the REST plugin defined them first and the token storage plugin replaced them.
+* The Spring Security core plugin is the only plugin that defines `passwordEncoder`, from the `grails.plugin.springsecurity.password` settings. In Grails 9 the ACL plugin and the REST plugin each defined it again from the same settings, the ACL plugin without an encoder for the `argon2` id, so an application with the ACL plugin loaded last could not verify `argon2` passwords. `SpringSecurityAclGrailsPlugin.idToPasswordEncoder` and `SpringSecurityRestGrailsPlugin.idToPasswordEncoder` are deprecated in favor of `SpringSecurityCoreGrailsPlugin.idToPasswordEncoder`.
+* The beans of `grails-app/conf/spring/resources.groovy` and of the application's `doWithSpring` are registered after those of the plugins and replace them, as before.
+* While plugins run their `doWithSpring`, the REST plugin has not yet loaded its default settings, so a plugin reading `grails.plugin.springsecurity.rest` settings there sees only the ones the application sets.
+
+===== Required Actions
+
+None for a plugin that replaces one of these beans from its `doWithSpring`: its bean is the one the application gets, and it no longer has to load after the REST plugin or a token storage plugin for that. A plugin that reads the settings of the REST plugin from its `doWithSpring` loads the defaults first, with `SpringSecurityUtils.loadSecondaryConfig('DefaultRestSecurityConfig')`, or reads them from its own `beanRegistrar()`, which runs after the REST plugin's when the plugin loads after the REST plugin. An application with the ACL and REST plugins that encodes passwords with `argon2` defines its own `passwordEncoder` in `grails-app/conf/spring/resources.groovy`.
+
+==== 8. The Spring Security UI Plugin Declares Its Beans in a `beans` Block
+
+The Spring Security UI plugin declares its strategy beans, such as `uiUserStrategy`, `uiErrorsStrategy` and `uiMailStrategy`, and its `springSecurityUiInterceptor` bean in its `beans` block, which compiles to the auto-configuration `grails.plugin.springsecurity.ui.SpringSecurityUiAutoConfiguration`, instead of `doWithSpring`. The beans have the same names and classes as before, and the plugin loads its default settings as before. They are registered only while the plugin is loaded and Spring Security is active, as before, and each only when the application context has no bean of its name. Spring Boot reads the auto-configuration after the application's own configuration classes, so:
+
+* A bean that the application declares under one of these names with an `@Bean` method, or in the `beans` block of its `Application` class, is the one the application gets, and the plugin registers none. In Grails 9 the plugin's bean was the one the application got, the `@Bean` method being left out, and an application that sets `spring.main.allow-bean-definition-overriding` to `false` did not start.
+* A bean that a plugin defines under one of these names in `doWithSpring` or from its `beanRegistrar()` is the one the application gets, whatever order the plugins load in. In Grails 9 the bean of the plugin that loaded last was the one the application got.
+* The beans of `grails-app/conf/spring/resources.groovy`, of the application's `doWithSpring` and of its `beanRegistrar()` are registered after the plugin's and replace them, as before, which an application that sets `spring.main.allow-bean-definition-overriding` to `false` refuses, as before.
+* Each bean is defined by an `@Bean` method of `SpringSecurityUiAutoConfiguration`. The definition of `uiMailStrategy` no longer autowires by name; the bean is still given the `mailService` and `uiErrorsStrategy` beans by the names of its properties, where there are such beans.
+* The beans are registered after the application's configuration classes are read, so a condition on one of their names in a configuration class of the application, such as `@ConditionalOnBean(name = 'uiErrorsStrategy')`, no longer sees them.
+* `spring.autoconfigure.exclude` can name `grails.plugin.springsecurity.ui.SpringSecurityUiAutoConfiguration` to leave out all of these beans.
+
+===== Required Actions
+
+None for an application that replaces one of these beans: an `@Bean` method or a `beans` block bean now takes the place of the plugin's, where Grails 9 left it out. An application that declared such a bean and relied on the plugin's bean being used instead removes its own declaration.
+
+==== 9. GSP, REST Rendering and Spring Security UI Start Without Circular References
+
+The beans of GSP, of REST rendering and of the Spring Security UI plugin no longer depend on one another in a cycle, so they start in an application that sets `spring.main.allow-circular-references` to `false`, as a Spring Boot application does by default (see xref:conf#bean-overriding-and-circular-references[Bean Definition Overriding and Circular References]). Grails still sets the property to `true` by default. To that end:
+
+* The tag libraries are created once every singleton of the application context exists, or when a tag is first looked up if that comes sooner, rather than while the GSP template engine is created. A tag library that cannot be created still stops the application from starting, and a tag library reloaded during development is created again at once.
+* A renderer bean that extends `AbstractLinkingRenderer`, such as a `HalJsonRenderer`, or that is a `JsonRenderer`, looks up the `rendererRegistry` bean the first time its `getRendererRegistry()` is called, unless it was given a registry with `setRendererRegistry`, rather than being given the registry as it is created.
+* The `uiErrorsStrategy` and `uiPropertiesStrategy` beans of the Spring Security UI plugin, which `SpringSecurityUiService` is given, handle errors and properties themselves rather than calling the service (see <<upgradingSpringSecurityUiStrategies,The Default Error and Property Strategies of Spring Security UI No Longer Call the Service>>).
+
+[[upgradingSpringSecurityUiStrategies]]
+==== 10. The Default Error and Property Strategies of Spring Security UI No Longer Call the Service
+
+The default error handling of the Spring Security UI plugin, which logs the problem, discards the domain class instance and marks the transaction rollback-only, and its default property handling, which maps names such as `username` to the property names the security configuration sets, moved from `SpringSecurityUiService` to `DefaultErrorsStrategy` and `DefaultPropertiesStrategy`, the classes of the `uiErrorsStrategy` and `uiPropertiesStrategy` beans. These two strategies called the service, which is itself given them, so the beans depended on one another in a cycle, and an application that disallows circular references could not start. They no longer need the service. Hence:
+
+* The plugin's controllers, tag library, interceptor and service handle errors and properties through the `uiErrorsStrategy` and `uiPropertiesStrategy` beans, as before. With the plugin's own strategy beans they are handled as before.
+* A subclass of `SpringSecurityUiService` that overrides one of the service's `ErrorsStrategy` or `PropertiesStrategy` methods, such as `handleException`, `handleValidationErrors`, `getProperty` or `setProperties`, or a method these use, such as `rollbackAndDiscard` or `beanErrors`, no longer changes how the plugin handles errors and properties: the plugin's strategy beans called these methods of the service, and now handle errors and properties themselves.
+* These methods of `SpringSecurityUiService` still handle errors and properties the default way, with the class mappings of the `uiPropertiesStrategy` bean. Its `ErrorsStrategy` methods call no strategy bean, and its `PropertiesStrategy` methods none but the `uiErrorsStrategy` bean, with a property `setProperties` cannot set. A strategy of the application's own that hands a call to the `springSecurityUiService` bean therefore has it handled the default way, as before, without being called back, and the service can be its own `uiErrorsStrategy` or `uiPropertiesStrategy` in an application that allows circular references. One difference: the service's `getProperty` maps the name it is given, or each part of a dotted one, the way `DefaultPropertiesStrategy` does, where it called the `paramNameToPropertyName` method of the `uiPropertiesStrategy` bean.
+* An application's own `uiErrorsStrategy` or `uiPropertiesStrategy` bean replaces the plugin's, as before. A bean of a subclass of `DefaultErrorsStrategy` is given the `messageSource` bean, and a bean of a subclass of `DefaultPropertiesStrategy` the `grailsApplication` and `uiErrorsStrategy` beans, without wiring. The `springSecurityUiService` property of both classes is deprecated and no longer used.
+* When `DefaultPropertiesStrategy` cannot set a property, the `source` it passes to the `uiErrorsStrategy` is the properties strategy, where it was the service.
+* The default strategies log under the `grails.plugin.springsecurity.ui.SpringSecurityUiService` logger, as the service did.
+
+===== Required Actions
+
+An application that changes the error or property handling by overriding these methods in a subclass of `SpringSecurityUiService` moves the overrides to a subclass of `DefaultErrorsStrategy` or `DefaultPropertiesStrategy` and registers that class as the `uiErrorsStrategy` or `uiPropertiesStrategy` bean, as xref:security#ui-strategy-classes[Strategy classes] shows. A call to `super` in a moved method still gets the default handling. A strategy that needs other beans, such as `springSecurityService`, is given them in its bean definition.
+
+Code that reads the `springSecurityUiService` property of the plugin's `uiErrorsStrategy` or `uiPropertiesStrategy` bean gets `null`, and uses the `springSecurityUiService` bean instead. A strategy bean of the application's own that reads the property is still given the service in its definition, as in Grails 9.
+
+None for other applications.
+
+==== 11. The Chained Transaction Manager Accepts a `transactionManager` an `@Bean` Method Declares
+
+With `grails.transaction.chainedTransactionManager.enabled` set, an application whose `transactionManager` is declared by an `@Bean` method, or by a factory method of another bean without a bean class, starts and has its transaction managers chained, where it failed at startup with `IllegalArgumentException: Name must not be null`.
+
+==== 12. The `securityEventListenerBeanClass` Setting of the Spring Security Plugin Sets the Class of the `securityEventListener` Bean
+
+The plugin read `authenticationEventPublisherBeanClass` for that bean, so `securityEventListenerBeanClass` had no effect, and an application that set `authenticationEventPublisherBeanClass` to a publisher class got an instance of it as its `securityEventListener` too.
+Each setting now applies to its own bean.
+
+==== 13. The Spring Security REST Plugin's Event Publisher Maps the Same Exceptions as the Core Plugin's
+
+With `useSecurityEventListener` enabled, the core plugin's `authenticationEventPublisher` publishes a `NoStackUsernameNotFoundException`, which the default user details service throws for an unknown user, as an `AuthenticationFailureBadCredentialsEvent`.
+The REST plugin replaces that bean with its own publisher and did not configure this mapping, so an application with the REST plugin published no such event for an unknown user.
+The REST plugin's publisher now has the same mapping.
+The REST plugin sets the class of its `authenticationEventPublisher` bean from `authenticationEventPublisherBeanClass` when that class implements `grails.plugin.springsecurity.rest.authentication.RestAuthenticationEventPublisher`, because the plugin calls `publishTokenCreation` on the bean to publish the creation of a token.
+A configured class that does not implement that interface is ignored with a warning that names the setting and the class, and the bean stays a `DefaultRestAuthenticationEventPublisher`, so an application that sets such a class starts as it did before.
+The exception mapping above applies to a configured class that extends `DefaultAuthenticationEventPublisher`.
