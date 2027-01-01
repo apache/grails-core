@@ -140,8 +140,8 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
         for (Query.Projection projection : criteria.getProjections()) {
             projections.add(projection);
         }
-        if (!projections.isEmpty() && (propertyPath.getJavaType() != String.class ||
-                selectedType(context, propertyPath, criteria, projections) == String.class)) {
+        if (!projections.isEmpty() &&
+                (propertyPath.getJavaType() != String.class || !HibernateQuery.selectsNoText(criteria))) {
             return true;
         }
         LOG.warn("The subquery that [{}] is compared with in {} selects no value of the property's type, so the property is " +
@@ -237,14 +237,12 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
         if (sameHierarchy && criteria.getProjections().isEmpty()) {
             return buildSubquery(context, propertyPath, criteria, propertyName, context.isComparedAsStatement(), false);
         }
-        // an association has always been compared with the instances of the subquery, whatever it projects, unless the
-        // projection is what selects instances of the association
-        if (criteria.getPersistentEntity().getMappingContext().getPersistentEntity(compared.getName()) != null &&
-                (sameHierarchy || !projects(criteria, compared))) {
+        // a query has always compared an association with the instances of the subquery, whatever it projects
+        if (criteria.getPersistentEntity().getMappingContext().getPersistentEntity(compared.getName()) != null) {
             if (!sameHierarchy) {
-                LOG.warn("[{}] is compared with a subquery of [{}], so its identifier is compared with theirs, whatever the " +
-                        "subquery projects. Project a property of the type [{}]", propertyName, selected.getName(),
-                        compared.getName());
+                LOG.warn("[{}] is compared with a subquery of [{}], so a query compares its identifier with theirs, whatever " +
+                        "the subquery projects. To compare with the projected values use inList", propertyName,
+                        selected.getName());
             }
             Subquery<?> subquery = context.getCriteriaQuery().subquery(compared);
             var creator = context.subqueryCreator(new Query.ProjectionList(), criteria);
@@ -253,16 +251,6 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
             return subquery;
         }
         return buildSubquery(context, propertyPath, criteria, propertyName);
-    }
-
-    private static boolean projects(QueryableCriteria<?> criteria, Class<?> type) {
-        for (Object projection : criteria.getProjections()) {
-            if (projection instanceof Query.PropertyProjection selected) {
-                PersistentProperty<?> property = criteria.getPersistentEntity().getPropertyByName(selected.getPropertyName());
-                return property != null && type.isAssignableFrom(property.getType());
-            }
-        }
-        return false;
     }
 
     /**

@@ -261,6 +261,21 @@ class SubqueryAliasSpec extends Specification {
         'name'     | { it.property('name') }
     }
 
+    @Rollback
+    void "an association compared with a subquery of another class is compared with its identifiers, whatever it projects"() {
+        given:
+        Club united = new Club(name: "Manchester United").save()
+        Club arsenal = new Club(name: "Arsenal").save()
+        new Team(name: "First Team", club: arsenal).save()
+        new Team(name: "Second Team", club: united).save(flush: true)
+        DetachedCriteria<Team> first = new DetachedCriteria(Team).build { eq('name', 'First Team') }
+
+        expect:
+        Team.findByName("First Team").id == united.id
+        Team.createCriteria().list { eq('club', first.property('club')) }*.name == ["Second Team"]
+        Team.createCriteria().list { inList('club', first.property('club')) }*.name == ["First Team"]
+    }
+
     private static String stderrWhile(Closure work) {
         PrintStream original = System.err
         ByteArrayOutputStream captured = new ByteArrayOutputStream()

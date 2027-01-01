@@ -50,6 +50,8 @@ import org.hibernate.proxy.HibernateProxy;
 import org.hibernate.query.MutationQuery;
 import org.hibernate.type.CollectionType;
 import org.hibernate.type.OneToOneType;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.convert.ConversionService;
@@ -99,6 +101,8 @@ import org.grails.orm.hibernate.query.MutationHqlQuery;
  */
 @SuppressWarnings({"rawtypes", "PMD.DataflowAnomalyAnalysis", "PMD.AvoidDuplicateLiterals"})
 public class HibernateSession extends AbstractAttributeStoringSession implements QueryAliasAwareSession {
+
+    private static final Logger LOG = LoggerFactory.getLogger(HibernateSession.class);
 
     /**
      * The number of identifiers that a delete by identifiers deletes with one statement, below the number of
@@ -347,19 +351,19 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
         rejectPagination(criteria, "deleteAll()");
         return getHibernateTemplate().execute((GrailsHibernateTemplate.HibernateCallback<Integer>) session -> {
             if (comparesWithInstances(criteria.getPersistentEntity(), criteria.getCriteria())) {
-                return modifyByIdentifiers(session, criteria, null);
+                return modifyByIdentifiers(session, criteria, null, true);
             }
             JpaQueryBuilder builder = new JpaQueryBuilder(criteria);
             builder.setConversionService(getMappingContext().getConversionService());
             builder.setHibernateCompatible(true);
             JpaQueryInfo built = builder.buildDelete();
-            if (hasRequestedSubqueryJoin(criteria.getCriteria()) || joinsSiblingTable(criteria) ||
-                    ordersBySubquery(criteria.getCriteria())) {
-                return modifyByIdentifiers(session, criteria, null);
+            boolean ordersBySubquery = selectsForOrderedSubquery(criteria.getPersistentEntity(), criteria.getCriteria());
+            if (ordersBySubquery || hasRequestedSubqueryJoin(criteria.getCriteria()) || joinsSiblingTable(criteria)) {
+                return modifyByIdentifiers(session, criteria, null, !ordersBySubquery);
             }
             JpaQueryInfo jpaQueryInfo = new JpaQueryInfo(applyRequestedJoins(built.getQuery(), criteria), built.getParameters());
             if (!jpaQueryInfo.getQuery().equals(built.getQuery()) && restrictsThroughJoinTable(criteria)) {
-                return modifyByIdentifiers(session, criteria, null);
+                return modifyByIdentifiers(session, criteria, null, true);
             }
 
             var query = createMutationQuery(session, jpaQueryInfo);
@@ -494,7 +498,8 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
      * first, with the restriction of the delete, so that the restriction is evaluated before Hibernate deletes
      * the rows of the join tables of the instances.
      */
-    private int modifyByIdentifiers(Session session, QueryableCriteria source, Map<String, Object> properties) {
+    private int modifyByIdentifiers(Session session, QueryableCriteria source, Map<String, Object> properties,
+            boolean comparedAsStatement) {
         PersistentEntity entity = source.getPersistentEntity();
         if (entity.getIdentity() == null) {
             throw new UnsupportedOperationException("Cannot apply the requested join type to an update or a delete of [" +
@@ -510,8 +515,9 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
         // the mapped identifier, which the update or the delete restricts to below, also where the entity has another
         // property named id
         selection.projections().property(entity.getIdentity().getName());
-        // as the statement of the update or the delete compares, also in the subqueries of the criteria
-        selection.setComparedAsStatement(true);
+        // as the statement of the update or the delete compares, also in the subqueries of the criteria, unless the
+        // statement cannot compare as the query does at all
+        selection.setComparedAsStatement(comparedAsStatement);
         ApplicationEventPublisher applicationEventPublisher = datastore.getApplicationEventPublisher();
         // announced as any query is, which enables the filter of a multi-tenant entity for the selection. The
         // instances to write are those that the database selected: a listener is handed a copy of the identifiers,
@@ -565,31 +571,76 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
     }
 
     /**
-     * Whether a property is compared by order with a subquery that has a projection. A query compares it with the results
-     * of the subquery, but the statement of an update or a delete would bind the criteria object, so the instances are
-     * selected first, as a query of the criteria selects them.
+     * Whether an update or a delete selects the instances first because a property is compared by order with the results
+     * of a subquery, which the statement cannot express: it binds the criteria object. It does so only where a query can
+     * run every comparison of the criteria. Elsewhere the statement is run as it always was, which is logged.
      */
-    private static boolean ordersBySubquery(List<Query.Criterion> criteria) {
-        for (Query.Criterion criterion : criteria) {
-            if (criterion instanceof Query.Junction junction && ordersBySubquery(junction.getCriteria())) {
-                return true;
-            }
-            Object value = criterion instanceof Query.PropertyCriterion property ? property.getValue() : null;
-            if (value instanceof QueryableCriteria<?> subquery && !subquery.getProjections().isEmpty() &&
-                    (criterion instanceof Query.GreaterThan || criterion instanceof Query.GreaterThanEquals ||
-                            criterion instanceof Query.LessThan || criterion instanceof Query.LessThanEquals)) {
-                return true;
-            }
-            QueryableCriteria<?> nested = value instanceof QueryableCriteria<?> subquery ? subquery :
-                    criterion instanceof Query.Exists exists ? exists.getSubquery() :
-                    criterion instanceof Query.NotExists notExists ? notExists.getSubquery() :
-                    criterion instanceof Query.NotIn notIn ? notIn.getSubquery() :
-                    criterion instanceof Query.SubqueryCriterion compared ? compared.getValue() : null;
-            if (nested != null && ordersBySubquery(nested.getCriteria())) {
-                return true;
+    private static boolean selectsForOrderedSubquery(PersistentEntity entity, List<Query.Criterion> criteria) {
+        SubqueryComparisons found = new SubqueryComparisons();
+        found.scan(entity, criteria);
+        boolean selects = found.ordered && !found.unreadable && entity.getIdentity() != null;
+        if (found.asText || found.ordered && !selects) {
+            LOG.warn("An updateAll or deleteAll of [{}] compares a property by order with a subquery, and its statement " +
+                    "compares with the criteria object and not with the results, so it can write other instances than " +
+                    "list() returns, also all of them", entity.getName());
+        }
+        return selects;
+    }
+
+    private static final class SubqueryComparisons {
+
+        private boolean ordered;
+        private boolean asText;
+        private boolean unreadable;
+
+        private void scan(PersistentEntity entity, List<Query.Criterion> criteria) {
+            for (Query.Criterion criterion : criteria) {
+                if (criterion instanceof Query.Junction junction) {
+                    scan(entity, junction.getCriteria());
+                    continue;
+                }
+                Object value = criterion instanceof Query.PropertyCriterion property ? property.getValue() : null;
+                if (value instanceof QueryableCriteria<?> subquery) {
+                    compared(entity, (Query.PropertyCriterion) criterion, subquery);
+                }
+                QueryableCriteria<?> nested = value instanceof QueryableCriteria<?> subquery ? subquery :
+                        criterion instanceof Query.Exists exists ? exists.getSubquery() :
+                        criterion instanceof Query.NotExists notExists ? notExists.getSubquery() :
+                        criterion instanceof Query.NotIn notIn ? notIn.getSubquery() :
+                        criterion instanceof Query.SubqueryCriterion all ? all.getValue() : null;
+                if (nested != null) {
+                    scan(nested.getPersistentEntity(), nested.getCriteria());
+                }
             }
         }
-        return false;
+
+        private void compared(PersistentEntity entity, Query.PropertyCriterion criterion, QueryableCriteria<?> subquery) {
+            PersistentProperty<?> property = propertyAt(entity, criterion.getProperty());
+            if (property instanceof Association) {
+                return;
+            }
+            boolean byOrder = criterion instanceof Query.GreaterThan || criterion instanceof Query.GreaterThanEquals ||
+                    criterion instanceof Query.LessThan || criterion instanceof Query.LessThanEquals;
+            boolean noValue = subquery.getProjections().isEmpty() || property != null &&
+                    property.getType() == String.class && HibernateQuery.selectsNoText(subquery);
+            if (byOrder) {
+                ordered |= !noValue;
+                asText |= noValue;
+            }
+            else {
+                unreadable |= noValue;
+            }
+        }
+
+        private static PersistentProperty<?> propertyAt(PersistentEntity entity, String path) {
+            PersistentEntity owner = entity;
+            PersistentProperty<?> property = null;
+            for (String name : path.split("\\.")) {
+                property = owner == null ? null : owner.getPropertyByName(name);
+                owner = property instanceof Association<?> association ? association.getAssociatedEntity() : null;
+            }
+            return property;
+        }
     }
 
     private boolean hasRequestedSubqueryJoin(List<Query.Criterion> criteria) {
@@ -855,12 +906,12 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             }
 
             if (comparesWithInstances(targetEntity, criteria.getCriteria())) {
-                return modifyByIdentifiers(session, criteria, properties);
+                return modifyByIdentifiers(session, criteria, properties, true);
             }
             JpaQueryInfo built = builder.buildUpdate(properties);
-            if (hasRequestedSubqueryJoin(criteria.getCriteria()) || joinsSiblingTable(criteria) ||
-                    ordersBySubquery(criteria.getCriteria())) {
-                return modifyByIdentifiers(session, criteria, properties);
+            boolean ordersBySubquery = selectsForOrderedSubquery(targetEntity, criteria.getCriteria());
+            if (ordersBySubquery || hasRequestedSubqueryJoin(criteria.getCriteria()) || joinsSiblingTable(criteria)) {
+                return modifyByIdentifiers(session, criteria, properties, !ordersBySubquery);
             }
             JpaQueryInfo jpaQueryInfo = new JpaQueryInfo(applyRequestedJoins(built.getQuery(), criteria), built.getParameters());
 

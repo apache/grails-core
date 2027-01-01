@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.Set;
 
 import groovy.lang.Closure;
+import groovy.transform.Internal;
 
 import jakarta.persistence.AttributeNode;
 import jakarta.persistence.CacheRetrieveMode;
@@ -1469,5 +1470,25 @@ public class HibernateQuery extends Query implements QueryArgumentsAware {
 
                     return hibernateQuery;
                 });
+    }
+
+    /**
+     * Whether the projection of a subquery is known to select something else than text, as a count, an average or a
+     * property of another type does.
+     */
+    @Internal
+    public static boolean selectsNoText(QueryableCriteria<?> criteria) {
+        for (Object projection : criteria.getProjections()) {
+            if (projection instanceof Query.CountProjection || projection instanceof Query.CountDistinctProjection ||
+                    projection instanceof Query.AvgProjection) {
+                return true;
+            }
+            PersistentEntity selected = criteria.getPersistentEntity();
+            PersistentProperty<?> property = projection instanceof Query.IdProjection ? selected.getIdentity() :
+                    projection instanceof Query.PropertyProjection named ?
+                            selected.getPropertyByName(named.getPropertyName()) : null;
+            return property != null && property.getType() != String.class;
+        }
+        return false;
     }
 }
