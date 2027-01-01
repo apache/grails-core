@@ -29,6 +29,7 @@ import org.springframework.util.ClassUtils
 
 import grails.mongodb.MongoEntity
 import org.grails.datastore.gorm.bootstrap.AbstractDatastoreInitializer
+import org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory
 import org.grails.datastore.gorm.plugin.support.PersistenceContextInterceptorAggregator
 import org.grails.datastore.gorm.support.AbstractDatastorePersistenceContextInterceptor
 import org.grails.datastore.gorm.support.DatastorePersistenceContextInterceptor
@@ -121,15 +122,18 @@ class MongoDbDataStoreSpringInitializer extends AbstractDatastoreInitializer {
             // generated source ends up containing the build machine's environment, and the
             // application reads its settings from wherever it was built rather than where it runs.
             Object configurationReference = configurationReference(beanDefinitionRegistry)
+            mongoAutoTimestampEventListenerFactory(DefaultAutoTimestampEventListenerFactory)
             if (mongo == null) {
                 mongoConnectionSourceFactory(MongoConnectionSourceFactory) { bean ->
                     bean.autowire = true
                 }
-                mongoDatastore(MongoDatastore, configurationReference, ref('mongoConnectionSourceFactory'), ref('grailsDatastoreEventPublisher'), mappedClasses(DATASTORE_TYPE))
+                mongoDatastore(MongoDatastore, configurationReference, ref('mongoConnectionSourceFactory'), ref('grailsDatastoreEventPublisher'),
+                        ref('mongoAutoTimestampEventListenerFactory'), mappedClasses(DATASTORE_TYPE))
                 "$mongoBeanName"(mongoDatastore: 'getMongoClient')
             }
             else {
-                mongoDatastore(MongoDatastore, mongo, configurationReference, ref('grailsDatastoreEventPublisher'), mappedClasses(DATASTORE_TYPE))
+                mongoDatastore(MongoDatastore, mongo, configurationReference, ref('grailsDatastoreEventPublisher'),
+                        ref('mongoAutoTimestampEventListenerFactory'), mappedClasses(DATASTORE_TYPE))
             }
 
             mongoMappingContext(mongoDatastore: 'getMappingContext')

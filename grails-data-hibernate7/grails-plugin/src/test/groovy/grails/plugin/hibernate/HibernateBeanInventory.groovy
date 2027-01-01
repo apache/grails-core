@@ -32,6 +32,7 @@ import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy
 
 import org.grails.datastore.gorm.events.AutoTimestampEventListener
 import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher
+import org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory
 import org.grails.datastore.gorm.jdbc.connections.CachedDataSourceConnectionSourceFactory
 import org.grails.datastore.gorm.proxy.ProxyHandlerAdapter
 import org.grails.datastore.gorm.services.DefaultTenantService
@@ -76,10 +77,11 @@ class HibernateBeanInventory {
                 grailsDatastoreEventPublisher               : bean(ConfigurableApplicationContextEventPublisher),
                 dataSourceConnectionSourceFactory           : bean(CachedDataSourceConnectionSourceFactory),
                 hibernateConnectionSourceFactory            : bean(HibernateConnectionSourceFactory),
+                hibernateAutoTimestampEventListenerFactory  : bean(DefaultAutoTimestampEventListenerFactory),
                 hibernateDatastore                          : bean(HibernateDatastore, true, false, 'close'),
                 sessionFactory                              : bean(SessionFactoryImpl, true, false, 'close'),
                 transactionManager                          : bean(GrailsHibernateTransactionManager, true),
-                autoTimestampEventListener                  : bean(AutoTimestampEventListener),
+                hibernateAutoTimestampEventListener         : bean(AutoTimestampEventListener),
                 hibernateDatastoreConnectionSourcesRegistrar: bean(HibernateDatastoreConnectionSourcesRegistrar),
                 grailsDomainClassMappingContext             : bean(HibernateMappingContext),
                 dataSource                                  : bean(TransactionAwareDataSourceProxy),
@@ -181,7 +183,8 @@ class HibernateBeanInventory {
                 'hibernateDatastore is the primary HibernateDatastore'                       : datastore.is(context.getBean(HibernateDatastore)),
                 'sessionFactory is the datastore\'s'                                         : context.getBean('sessionFactory').is(datastore.sessionFactory),
                 'transactionManager is the datastore\'s'                                     : context.getBean('transactionManager').is(datastore.transactionManager),
-                'autoTimestampEventListener is the datastore\'s'                             : context.getBean('autoTimestampEventListener').is(datastore.autoTimestampEventListener),
+                'hibernateAutoTimestampEventListener is the datastore\'s'                    : context.getBean('hibernateAutoTimestampEventListener').is(datastore.autoTimestampEventListener),
+                'autoTimestampEventListener names the datastore\'s'                          : context.getBean('autoTimestampEventListener').is(datastore.autoTimestampEventListener),
                 'grailsDomainClassMappingContext is the datastore\'s'                        : context.getBean('grailsDomainClassMappingContext').is(datastore.mappingContext),
                 'dataSource is the datastore\'s'                                             : context.getBean('dataSource').is(datastore.dataSource),
                 'grailsDatastoreEventPublisher is the datastore\'s'                          : context.getBean('grailsDatastoreEventPublisher').is(datastore.applicationEventPublisher),

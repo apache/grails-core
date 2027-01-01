@@ -26,10 +26,15 @@ import grails.gorm.annotation.Entity
 import grails.plugins.GrailsPlugin
 import grails.plugins.GrailsPluginManager
 import org.grails.config.PropertySourcesConfig
+import org.grails.datastore.gorm.events.AutoTimestampEventListener
+import org.grails.datastore.gorm.events.AutoTimestampEventListenerFactory
 import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher
+import org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory
 import org.grails.datastore.gorm.neo4j.config.Settings
+import org.grails.datastore.mapping.core.Datastore
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.config.AutowireCapableBeanFactory
+import org.springframework.beans.factory.config.RuntimeBeanReference
 import org.springframework.beans.factory.support.AbstractBeanDefinition
 import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.beans.factory.support.RootBeanDefinition
@@ -72,10 +77,16 @@ class Neo4jGrailsPluginSpec extends Specification {
 
         then:
         ['neo4jDatastore', 'neo4jMappingContext', 'neo4jTransactionManager', 'neo4jDriver', 'neo4jConnectionSourceFactory',
-         'neo4jAutoTimestampEventListener', 'neo4jPersistenceInterceptor', 'neo4jPersistenceContextInterceptorAggregator',
+         'neo4jAutoTimestampEventListener', 'neo4jAutoTimestampEventListenerFactory', 'neo4jPersistenceInterceptor', 'neo4jPersistenceContextInterceptorAggregator',
          'grailsDatastoreEventPublisher'].every { applicationContext.containsBeanDefinition(it) }
         applicationContext.getBeanDefinition('neo4jDatastore').beanClassName == Neo4jDatastore.name
         applicationContext.getBeanDefinition('grailsDatastoreEventPublisher').beanClassName == ConfigurableApplicationContextEventPublisher.name
+
+        and: 'the datastore is given the factory of its auto-timestamp listeners'
+        applicationContext.getBeanDefinition('neo4jDatastore').constructorArgumentValues.genericArgumentValues*.value
+                .any { it instanceof RuntimeBeanReference && it.beanName == 'neo4jAutoTimestampEventListenerFactory' }
+        applicationContext.getBeanDefinition('neo4jAutoTimestampEventListenerFactory').beanClassName == DefaultAutoTimestampEventListenerFactory.name
+        applicationContext.getBeanDefinition('neo4jAutoTimestampEventListener').factoryBeanName == 'neo4jDatastore'
 
         and: 'the factory-method beans keep their factory method'
         applicationContext.getBeanDefinition('neo4jTransactionManager').factoryBeanName == 'neo4jDatastore'
@@ -168,6 +179,29 @@ class Neo4jGrailsPluginSpec extends Specification {
         Neo4jPluginSpecBook.withNewSession { Neo4jPluginSpecBook.count() } == 0
     }
 
+    void "a factory registered before the plugin creates the listener of the datastore, which starts without circular references"() {
+        given: 'an application with a domain class and an embedded database, whose context does not allow circular references'
+        applicationContext.allowCircularReferences = false
+        def application = new DefaultGrailsApplication([Neo4jPluginSpecBook] as Class[], getClass().classLoader)
+        application.initialise()
+        application.config = new PropertySourcesConfig([(Settings.SETTING_NEO4J_TYPE): Settings.DATABASE_TYPE_EMBEDDED] as Map<String, Object>)
+        plugin.grailsApplication = application
+        withPlugins()
+
+        and: 'the factory of the application, registered as a doWithSpring bean is'
+        applicationContext.registerBeanDefinition('neo4jAutoTimestampEventListenerFactory', new RootBeanDefinition(RecordingNeo4jListenerFactory))
+
+        when:
+        register()
+        applicationContext.refresh()
+        Neo4jDatastore datastore = applicationContext.getBean(Neo4jDatastore)
+
+        then:
+        applicationContext.getBean('neo4jAutoTimestampEventListenerFactory', RecordingNeo4jListenerFactory).datastores == [datastore]
+        applicationContext.getBean('neo4jAutoTimestampEventListener').is(datastore.autoTimestampEventListener)
+        Neo4jPluginSpecBook.autoTimestampEventListener.is(datastore.autoTimestampEventListener)
+    }
+
     private void withPlugins(String... names) {
         plugin.pluginManager = Stub(GrailsPluginManager) {
             getAllPlugins() >> (names.collect { String name -> Stub(GrailsPlugin) { getName() >> name } } as GrailsPlugin[])
@@ -178,6 +212,17 @@ class Neo4jGrailsPluginSpec extends Specification {
         BeanRegistrar registrar = plugin.beanRegistrar()
         new BeanRegistryAdapter(applicationContext, applicationContext.beanFactory, applicationContext.environment, registrar.getClass())
                 .register(registrar)
+    }
+}
+
+class RecordingNeo4jListenerFactory implements AutoTimestampEventListenerFactory {
+
+    final List<Datastore> datastores = []
+
+    @Override
+    AutoTimestampEventListener createAutoTimestampEventListener(Datastore datastore) {
+        datastores << datastore
+        new AutoTimestampEventListener(datastore)
     }
 }
 

@@ -26,6 +26,7 @@ import org.apache.grails.common.aot.AheadOfTimeProcessing
 import org.grails.datastore.gorm.bootstrap.AbstractDatastoreInitializer
 import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher
 import org.grails.datastore.gorm.events.DefaultApplicationEventPublisher
+import org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory
 import org.grails.datastore.gorm.neo4j.Neo4jDatastore
 import org.grails.datastore.gorm.neo4j.connections.Neo4jConnectionSourceFactory
 import org.grails.datastore.gorm.plugin.support.PersistenceContextInterceptorAggregator
@@ -107,7 +108,9 @@ class Neo4jDataStoreSpringInitializer extends AbstractDatastoreInitializer {
             neo4jConnectionSourceFactory(Neo4jConnectionSourceFactory) { bean ->
                 bean.autowire = true
             }
-            neo4jDatastore(Neo4jDatastore, configuration, ref('neo4jConnectionSourceFactory'), ref('grailsDatastoreEventPublisher'), collectMappedClasses(DATASTORE_TYPE))
+            neo4jAutoTimestampEventListenerFactory(DefaultAutoTimestampEventListenerFactory)
+            neo4jDatastore(Neo4jDatastore, configuration, ref('neo4jConnectionSourceFactory'), ref('grailsDatastoreEventPublisher'),
+                    ref('neo4jAutoTimestampEventListenerFactory'), collectMappedClasses(DATASTORE_TYPE))
             neo4jMappingContext(neo4jDatastore: 'getMappingContext')
             neo4jTransactionManager(neo4jDatastore: 'getTransactionManager')
             neo4jAutoTimestampEventListener(neo4jDatastore: 'getAutoTimestampEventListener')
