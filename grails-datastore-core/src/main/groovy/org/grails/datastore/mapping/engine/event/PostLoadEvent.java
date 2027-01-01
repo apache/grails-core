@@ -18,6 +18,9 @@
  */
 package org.grails.datastore.mapping.engine.event;
 
+import org.springframework.core.ResolvableType;
+import org.springframework.core.ResolvableTypeProvider;
+
 import org.grails.datastore.mapping.core.Datastore;
 import org.grails.datastore.mapping.engine.EntityAccess;
 import org.grails.datastore.mapping.model.PersistentEntity;
@@ -25,9 +28,12 @@ import org.grails.datastore.mapping.model.PersistentEntity;
 /**
  * @author Burt Beckwith
  */
-public class PostLoadEvent extends AbstractPersistenceEvent {
+public class PostLoadEvent extends AbstractPersistenceEvent implements ResolvableTypeProvider {
 
     private static final long serialVersionUID = 1;
+
+    // Spring resolves the type of every event it publishes, and these are published for every loaded entity
+    private static final ResolvableType TYPE = ResolvableType.forClass(PostLoadEvent.class);
 
     public PostLoadEvent(final Datastore source, final PersistentEntity entity,
             final EntityAccess entityAccess) {
@@ -49,5 +55,14 @@ public class PostLoadEvent extends AbstractPersistenceEvent {
     @Override
     public EventType getEventType() {
         return EventType.PostLoad;
+    }
+
+    /**
+     * @return the type of this event, which Spring matches listeners against
+     * @since 10.0
+     */
+    @Override
+    public ResolvableType getResolvableType() {
+        return getClass() == PostLoadEvent.class ? TYPE : ResolvableType.forClass(getClass());
     }
 }

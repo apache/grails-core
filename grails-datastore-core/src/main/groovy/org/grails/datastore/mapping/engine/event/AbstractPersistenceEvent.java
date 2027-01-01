@@ -18,6 +18,8 @@
  */
 package org.grails.datastore.mapping.engine.event;
 
+import java.io.IOException;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
@@ -35,6 +37,9 @@ import org.grails.datastore.mapping.model.PersistentEntity;
 @SuppressWarnings("serial")
 public abstract class AbstractPersistenceEvent extends ApplicationEvent {
 
+    // The value computed for this class before it was declared, which events written by earlier releases carry
+    private static final long serialVersionUID = 299172175376368427L;
+
     public static final String ONLOAD_EVENT = "onLoad";
     public static final String ONLOAD_SAVE = "onSave";
     public static final String BEFORE_LOAD_EVENT = "beforeLoad";
@@ -48,9 +53,11 @@ public abstract class AbstractPersistenceEvent extends ApplicationEvent {
 
     private final PersistentEntity entity;
     private final Object entityObject;
-    private final EntityAccess entityAccess;
+    // Not serializable, and like the source not there after deserialization
+    private final transient MappingContext mappingContext;
+    private volatile EntityAccess entityAccess;
     private boolean cancelled;
-    private List<String> excludedListenerNames = new ArrayList<>();
+    private List<String> excludedListenerNames;
     private Serializable nativeEvent;
 
     protected AbstractPersistenceEvent(final Datastore source, final PersistentEntity entity,
@@ -62,6 +69,7 @@ public abstract class AbstractPersistenceEvent extends ApplicationEvent {
                                        final EntityAccess entityAccess) {
         super(source);
         this.entity = entity;
+        this.mappingContext = null;
         this.entityAccess = entityAccess;
         if (entityAccess != null) {
             this.entityObject = entityAccess.getEntity();
@@ -77,15 +85,9 @@ public abstract class AbstractPersistenceEvent extends ApplicationEvent {
 
     protected AbstractPersistenceEvent(final Datastore source, final Object entity) {
         super(source);
-        MappingContext mappingContext = source.getMappingContext();
+        mappingContext = source.getMappingContext();
         entityObject = mappingContext.getProxyHandler().unwrap(entity);
         this.entity = mappingContext.getPersistentEntity(entityObject.getClass().getName());
-        if (this.entity != null) {
-            this.entityAccess = mappingContext.createEntityAccess(this.entity, entityObject);
-        }
-        else {
-            this.entityAccess = null;
-        }
     }
 
     public Object getEntityObject() {
@@ -97,7 +99,19 @@ public abstract class AbstractPersistenceEvent extends ApplicationEvent {
     }
 
     public EntityAccess getEntityAccess() {
-        return entityAccess;
+        EntityAccess access = this.entityAccess;
+        // Created on first use for an event built from an entity instance, as no listener of an event published for
+        // every loaded entity may ask for it. Only such an event has a mapping context.
+        if (access == null && mappingContext != null && entity != null) {
+            synchronized (this) {
+                access = this.entityAccess;
+                if (access == null) {
+                    access = mappingContext.createEntityAccess(entity, entityObject);
+                    this.entityAccess = access;
+                }
+            }
+        }
+        return access;
     }
 
     public void cancel() {
@@ -109,11 +123,14 @@ public abstract class AbstractPersistenceEvent extends ApplicationEvent {
     }
 
     public void addExcludedListenerName(final String name) {
+        if (excludedListenerNames == null) {
+            excludedListenerNames = new ArrayList<>();
+        }
         excludedListenerNames.add(name);
     }
 
     public boolean isListenerExcluded(final String name) {
-        return excludedListenerNames.contains(name);
+        return excludedListenerNames != null && excludedListenerNames.contains(name);
     }
 
     public void setNativeEvent(final Serializable nativeEvent) {
@@ -125,4 +142,16 @@ public abstract class AbstractPersistenceEvent extends ApplicationEvent {
     }
 
     public abstract EventType getEventType();
+
+    /**
+     * Creates the entity access first, as it cannot be created any more once the event is read back.
+     * The excluded listener names are written as a list even if there are none, as earlier releases do not expect null.
+     */
+    private void writeObject(ObjectOutputStream out) throws IOException {
+        getEntityAccess();
+        if (excludedListenerNames == null) {
+            excludedListenerNames = new ArrayList<>();
+        }
+        out.defaultWriteObject();
+    }
 }

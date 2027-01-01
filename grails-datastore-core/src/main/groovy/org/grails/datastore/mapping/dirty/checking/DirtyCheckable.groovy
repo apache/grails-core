@@ -45,7 +45,7 @@ trait DirtyCheckable {
      */
     @Generated
     void trackChanges() {
-        $changedProperties = new LinkedHashMap<String, Object>()
+        $changedProperties = new LazyDirtyCheckMap()
     }
 
     /**

@@ -32,6 +32,8 @@ import org.grails.datastore.mapping.engine.event.PostDeleteEvent as GormPostDele
 import org.grails.datastore.mapping.engine.event.PreLoadEvent as GormPreLoadEvent
 import org.grails.datastore.mapping.engine.event.PostLoadEvent as GormPostLoadEvent
 import org.grails.datastore.mapping.engine.event.ValidationEvent as GormValidationEvent
+import org.grails.orm.hibernate.support.ClosureEventListener
+import org.grails.orm.hibernate.support.SoftKey
 import org.hibernate.event.spi.MergeEvent as HibernateMergeEvent
 import org.hibernate.event.spi.PersistEvent as HibernatePersistEvent
 import org.hibernate.event.spi.PreInsertEvent as HibernatePreInsertEvent
@@ -45,6 +47,54 @@ import org.hibernate.event.spi.PostLoadEvent as HibernatePostLoadEvent
 import org.hibernate.event.spi.EventSource
 
 class HibernateEventListenerSpec extends HibernateGormDatastoreSpec {
+
+    void setupSpec() {
+        manager.registerDomainClasses(LoadCallbackBook)
+    }
+
+    def "beforeLoad and afterLoad run for every entity that is loaded"() {
+        given:
+        3.times { new LoadCallbackBook(title: "Book $it").save(failOnError: true, flush: true) }
+        LoadCallbackBook.beforeLoads = 0
+        LoadCallbackBook.afterLoads = []
+
+        when: 'the same entity class is loaded again and again'
+        2.times {
+            sessionFactory.currentSession.clear()
+            LoadCallbackBook.list()
+        }
+
+        then:
+        LoadCallbackBook.beforeLoads == 6
+        LoadCallbackBook.afterLoads.sort() == ['Book 0', 'Book 0', 'Book 1', 'Book 1', 'Book 2', 'Book 2']
+    }
+
+    def "a listener that a subclass replaces or removes in eventListeners is not used any longer"() {
+        given:
+        def listener = new ReplacingHibernateEventListener(datastore)
+        def book = new LoadCallbackBook(title: 'Dune')
+        def original = listener.find(book)
+        def replacement = new ClosureEventListener(
+                datastore.mappingContext.getPersistentEntity(LoadCallbackBook.name), false, [])
+
+        expect:
+        original != null
+        listener.find(book).is(original)
+
+        when:
+        listener.replace(LoadCallbackBook, replacement)
+
+        then:
+        listener.find(book).is(replacement)
+
+        when:
+        listener.clear()
+
+        then: 'a new one is created'
+        listener.find(book) != null
+        !listener.find(book).is(original)
+        !listener.find(book).is(replacement)
+    }
 
     class RecordingHibernateEventListener extends HibernateEventListener {
         boolean onMergeEventCalled = false
@@ -499,5 +549,40 @@ class CancellingHibernateEventListener extends HibernateEventListener {
     @Override
     protected boolean isValidSource(org.grails.datastore.mapping.engine.event.AbstractPersistenceEvent event) {
         return true
+    }
+}
+
+class ReplacingHibernateEventListener extends HibernateEventListener {
+
+    ReplacingHibernateEventListener(org.grails.orm.hibernate.HibernateDatastore datastore) {
+        super(datastore)
+    }
+
+    ClosureEventListener find(Object entity) {
+        findEventListener(entity, null)
+    }
+
+    void replace(Class<?> type, ClosureEventListener listener) {
+        eventListeners.put(new SoftKey<Class<?>>(type), listener)
+    }
+
+    void clear() {
+        eventListeners.clear()
+    }
+}
+
+@grails.gorm.annotation.Entity
+class LoadCallbackBook {
+    static int beforeLoads
+    static List<String> afterLoads = []
+
+    String title
+
+    def beforeLoad() {
+        beforeLoads++
+    }
+
+    def afterLoad() {
+        afterLoads << title
     }
 }

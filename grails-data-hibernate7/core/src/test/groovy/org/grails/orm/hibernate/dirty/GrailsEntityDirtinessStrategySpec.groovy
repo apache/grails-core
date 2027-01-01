@@ -18,7 +18,13 @@
  */
 package org.grails.orm.hibernate.dirty
 
+import java.sql.PreparedStatement
+import java.sql.ResultSet
+import java.sql.SQLException
+import java.sql.Types
+
 import grails.gorm.annotation.Entity
+import grails.gorm.dirty.checking.DirtyCheck
 import grails.gorm.hibernate.HibernateEntity
 import grails.gorm.tests.HibernateGormDatastoreSpec
 import org.grails.datastore.mapping.dirty.checking.DirtyCheckable
@@ -26,11 +32,14 @@ import org.hibernate.CustomEntityDirtinessStrategy
 import org.hibernate.Session
 import org.hibernate.engine.spi.SessionImplementor
 import org.hibernate.persister.entity.EntityPersister
+import org.hibernate.type.BasicType
+import org.hibernate.type.descriptor.WrapperOptions
+import org.hibernate.usertype.UserType
 
 class GrailsEntityDirtinessStrategySpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
-        manager.registerDomainClasses(DSBook, DSEmbeddedEntity)
+        manager.registerDomainClasses(DSBook, DSEmbeddedEntity, DSOwner, DSRemapped)
     }
 
     def "canDirtyCheck returns true for DirtyCheckable"() {
@@ -143,6 +152,154 @@ class GrailsEntityDirtinessStrategySpec extends HibernateGormDatastoreSpec {
         then:
         !book.hasChanged()
     }
+
+    def "resetDirty resets the embedded objects of an entity that has them"() {
+        given:
+        def strategy = new GrailsEntityDirtinessStrategy()
+        def nativeSession = sessionFactory.getCurrentSession()
+        def persister = sessionFactory.mappingMetamodel.getEntityDescriptor(DSBook)
+        def book = new DSBook(title: 'B1', embeddedProp: new DSEmbeddedEntity(name: 'E1'))
+        assert book.embeddedProp.hasChanged()
+
+        when:
+        strategy.resetDirty(book, persister, nativeSession)
+
+        then:
+        !book.hasChanged()
+        !book.embeddedProp.hasChanged()
+    }
+
+    def "resetDirty tracks changes of an entity without embedded objects"() {
+        given:
+        def strategy = new GrailsEntityDirtinessStrategy()
+        def nativeSession = sessionFactory.getCurrentSession()
+        def persister = sessionFactory.mappingMetamodel.getEntityDescriptor(DSEmbeddedEntity)
+        def entity = new DSEmbeddedEntity(name: 'E1')
+        assert entity.hasChanged()
+
+        when:
+        strategy.resetDirty(entity, persister, nativeSession)
+
+        then:
+        !entity.hasChanged()
+    }
+
+    def "a loaded entity and its embedded object start without changes"() {
+        given:
+        def id = new DSBook(title: 'B1', embeddedProp: new DSEmbeddedEntity(name: 'E1')).save(flush: true).id
+        sessionFactory.currentSession.clear()
+
+        when:
+        def book = DSBook.get(id)
+
+        then:
+        !book.hasChanged()
+        !book.embeddedProp.hasChanged()
+
+        when:
+        book.embeddedProp.name = 'E2'
+
+        then:
+        book.embeddedProp.hasChanged('name')
+
+        when:
+        sessionFactory.currentSession.flush()
+        sessionFactory.currentSession.clear()
+
+        then: 'the change to the embedded object alone is written'
+        DSBook.get(id).embeddedProp.name == 'E2'
+    }
+
+    def "resetDirty resets embedded objects each time, also when the embedded class is an entity without any"() {
+        given: 'one strategy, as used by a session factory'
+        def strategy = new GrailsEntityDirtinessStrategy()
+        def nativeSession = sessionFactory.getCurrentSession()
+        def persister = sessionFactory.mappingMetamodel.getEntityDescriptor(DSBook)
+        def book = new DSBook(title: 'B1', embeddedProp: new DSEmbeddedEntity(name: 'E1'))
+        strategy.resetDirty(book, persister, nativeSession)
+
+        when:
+        book.embeddedProp.name = 'E2'
+
+        then:
+        book.embeddedProp.hasChanged()
+
+        when:
+        strategy.resetDirty(book, persister, nativeSession)
+
+        then:
+        !book.embeddedProp.hasChanged()
+    }
+
+    def "resetDirty resets the embedded objects of an entity that is mapped again with them"() {
+        given: 'a strategy that has seen the entity without embedded objects'
+        def strategy = new GrailsEntityDirtinessStrategy()
+        def session = sessionFactory.currentSession
+        def persister = sessionFactory.mappingMetamodel.getEntityDescriptor(DSRemapped)
+        def entity = new DSRemapped(name: 'R1', address: new DSAddress(street: 'Old Street'))
+        strategy.resetDirty(entity, persister, session)
+        assert mappingContext.getPersistentEntity(DSRemapped.name).embedded.isEmpty()
+        assert entity.address.hasChanged()
+
+        when:
+        DSRemapped.embedded = ['address']
+        mappingContext.addPersistentEntity(DSRemapped, true)
+        strategy.resetDirty(entity, persister, session)
+
+        then:
+        mappingContext.getPersistentEntity(DSRemapped.name).embedded*.name == ['address']
+        !entity.address.hasChanged()
+
+        cleanup:
+        DSRemapped.embedded = []
+    }
+
+    def "an embedded object stored in one column by a user type is only written when it changes"() {
+        given: 'an owner whose embedded address Hibernate maps as a basic type'
+        def session = sessionFactory.currentSession
+        def persister = sessionFactory.mappingMetamodel.getEntityDescriptor(DSOwner)
+        assert persister.getPropertyType('address') instanceof BasicType
+        def id = new DSOwner(name: 'O1', address: new DSAddress(street: 'Old Street', city: 'Springfield')).save(flush: true, failOnError: true).id
+        session.clear()
+
+        when: 'the owner is loaded'
+        def owner = DSOwner.get(id)
+        def loadedVersion = owner.version
+
+        then: 'it starts without changes'
+        owner.address.street == 'Old Street'
+        !owner.hasChanged()
+        !owner.address.hasChanged()
+
+        when: 'only the embedded object is changed'
+        owner.address.street = 'New Street'
+
+        then:
+        owner.address.hasChanged('street')
+
+        when:
+        session.flush()
+
+        then: 'the change is written once and the embedded object is clean again'
+        owner.version == loadedVersion + 1
+        !owner.address.hasChanged()
+
+        when: 'the session is flushed again without a change'
+        session.flush()
+
+        then: 'nothing is written'
+        owner.version == loadedVersion + 1
+        !owner.address.hasChanged()
+
+        when:
+        session.clear()
+        owner = DSOwner.get(id)
+
+        then:
+        owner.version == loadedVersion + 1
+        owner.address.street == 'New Street'
+        owner.address.city == 'Springfield'
+    }
 }
 
 @Entity
@@ -165,5 +322,78 @@ class DSEmbeddedEntity implements HibernateEntity<DSEmbeddedEntity> {
     String name
     static constraints = {
         name nullable: true
+    }
+}
+
+@Entity
+class DSOwner implements HibernateEntity<DSOwner> {
+    Long id
+    Long version
+    String name
+    DSAddress address
+    static embedded = ['address']
+    static mapping = {
+        address type: DSAddressUserType
+    }
+}
+
+@Entity
+class DSRemapped implements HibernateEntity<DSRemapped> {
+    Long id
+    Long version
+    String name
+    DSAddress address
+    static embedded = []
+    static mapping = {
+        address type: DSAddressUserType
+    }
+}
+
+@DirtyCheck
+class DSAddress {
+    String street
+    String city
+}
+
+/**
+ * Stores an address in a single VARCHAR column
+ */
+class DSAddressUserType implements UserType<DSAddress> {
+
+    @Override
+    int getSqlType() {
+        Types.VARCHAR
+    }
+
+    @Override
+    Class<DSAddress> returnedClass() {
+        DSAddress
+    }
+
+    @Override
+    DSAddress nullSafeGet(ResultSet rs, int position, WrapperOptions options) throws SQLException {
+        String value = rs.getString(position)
+        if (value == null) return null
+        String[] parts = value.split('\\|')
+        new DSAddress(street: parts[0], city: parts[1])
+    }
+
+    @Override
+    void nullSafeSet(PreparedStatement st, DSAddress value, int index, WrapperOptions options) throws SQLException {
+        if (value == null) {
+            st.setNull(index, Types.VARCHAR)
+        } else {
+            st.setString(index, "${value.street}|${value.city}".toString())
+        }
+    }
+
+    @Override
+    DSAddress deepCopy(DSAddress value) {
+        value == null ? null : new DSAddress(street: value.street, city: value.city)
+    }
+
+    @Override
+    boolean isMutable() {
+        true
     }
 }
