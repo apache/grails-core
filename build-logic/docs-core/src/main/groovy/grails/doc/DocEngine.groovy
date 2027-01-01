@@ -58,6 +58,8 @@ class DocEngine extends BaseRenderEngine implements WikiRenderEngine {
     static final API_BASE_PATH = 'apiBasePath'
     static final API_CONTEXT_PATH = 'apiContextPath'
     static final RESOURCES_CONTEXT_PATH = 'resourcesContextPath'
+    /** The number of the guide section being rendered, such as {@code 3.1}; absent for any other page. */
+    static final SECTION_NUMBER = 'sectionNumber'
 
     static EXTERNAL_DOCS = [:]
     static ALIAS = [:]

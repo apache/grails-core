@@ -19,6 +19,7 @@
 package org.grails.orm.hibernate.query;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -47,8 +48,7 @@ import org.grails.datastore.mapping.query.criteria.FunctionCallingCriterion;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
 
 /**
- * Converts Grails Datastore query criteria into JPA {@link Predicate} instances.
- * Dispatches criteria to dedicated handlers while supporting custom criterion extension via {@link CriterionHandler}.
+ * A class that generates predicates for a given list of criteria.
  *
  * @since 8.0
  */
@@ -67,6 +67,8 @@ public class PredicateGenerator {
      *         cb.like(cb.cast(root.get(c.property), String), c.value)
      *     }
      * </pre>
+     *
+     * @param <C> the specific criterion type
      */
     @FunctionalInterface
     public interface CriterionHandler {
@@ -84,7 +86,7 @@ public class PredicateGenerator {
      *
      * <p>Create an implementation and register it in
      * {@code META-INF/services/org.grails.orm.hibernate.query.PredicateGenerator$CriterionHandlerProvider}
-     * so that it is discovered automatically on first query execution, with no BootStrap registration needed.
+     * so that it is discovered automatically on first query execution — no BootStrap registration needed.
      *
      * <pre>
      *     // Example implementation (Groovy)
@@ -106,51 +108,47 @@ public class PredicateGenerator {
     public static final Map<Class<? extends Query.Criterion>, CriterionHandler> CUSTOM_HANDLERS =
         new ConcurrentHashMap<>();
 
-    private static final Map<Class<? extends Query.QueryElement>, InternalCriterionHandler<?>> BUILTIN_HANDLERS =
-        new ConcurrentHashMap<>();
-
     private static final AtomicBoolean SERVICE_LOADERS_INITIALIZED = new AtomicBoolean(false);
 
-    static {
-        registerBuiltinHandlers();
-    }
+    private static final Map<Class<?>, InternalCriterionHandler<?>> BUILTIN_HANDLERS = new HashMap<>();
 
-    private static void registerBuiltinHandlers() {
-        registerHandler(Query.IdEquals.class, (context, idEquals) -> {
+    static {
+        register(SqlRestriction.class, new SqlRestrictionCriterionHandler());
+        register(Query.Junction.class, new JunctionCriterionHandler());
+        register(Query.DistinctProjection.class, (context, projection) -> context.getCriteriaBuilder().conjunction());
+        register(DetachedAssociationCriteria.class, AssociationCriterionHandlers::handleAssociationCriteria);
+        register(HibernateAssociationQuery.class, AssociationCriterionHandlers::handleHibernateAssociationQuery);
+        register(Query.SubqueryCriterion.class, new SubqueryCriterionHandler());
+        register(Query.IdEquals.class, (context, idEquals) -> {
             String propertyName = context.getEntity().getIdentity().getName();
-            Expression<?> propertyPath = context.resolvePath(propertyName);
+            Expression<?> propertyPath = context.getQueryContext().getFullyQualifiedExpression(propertyName);
             return context.getCriteriaBuilder().equal(propertyPath, context.convertValue(propertyName, idEquals.getValue(), propertyPath));
         });
-        registerHandler(SqlRestriction.class, new SqlRestrictionCriterionHandler());
-        registerHandler(Query.DistinctProjection.class, (context, criterion) -> context.getCriteriaBuilder().conjunction());
-        registerHandler(HibernateAlias.class, (context, criterion) -> null);
-        registerHandler(DetachedAssociationCriteria.class, AssociationCriterionHandler::handleDetachedAssociationCriteria);
-        registerHandler(HibernateAssociationQuery.class, AssociationCriterionHandler::handleHibernateAssociationQuery);
-        registerHandler(FunctionCallingCriterion.class, new FunctionCallingCriterionHandler());
-        registerHandler(Query.Exists.class, new ExistsCriterionHandler());
-        registerHandler(Query.NotExists.class, new NotExistsCriterionHandler());
-        registerHandler(Query.Junction.class, new JunctionCriterionHandler());
-        registerHandler(Query.SubqueryCriterion.class, new SubqueryCriterionHandler());
-        registerHandler(Query.PropertyNameCriterion.class, new PropertyNameCriterionHandler());
-        registerHandler(Query.PropertyComparisonCriterion.class, new PropertyComparisonCriterionHandler());
-        registerHandler(Query.PropertyCriterion.class, new PropertyCriterionHandler());
+        register(Query.PropertyCriterion.class, new PropertyCriterionHandler());
+        register(ElementsInAll.class, new ElementsInAllCriterionHandler());
+        register(Query.PropertyComparisonCriterion.class, new PropertyComparisonCriterionHandler());
+        register(Query.PropertyNameCriterion.class, new PropertyNameCriterionHandler());
+        register(FunctionCallingCriterion.class, new FunctionCallingCriterionHandler());
+        register(Query.Exists.class, new ExistsCriterionHandler());
+        register(Query.NotExists.class, (context, notExists) -> context.getCriteriaBuilder().not(
+                new ExistsCriterionHandler().handle(context, new Query.Exists(notExists.getSubquery()))));
+        // Metadata only, handled by JpaQueryContext
+        register(HibernateAlias.class, (context, alias) -> null);
     }
 
-    private static <T extends Query.QueryElement> void registerHandler(Class<T> type, InternalCriterionHandler<? super T> handler) {
+    private static <T extends Query.QueryElement> void register(Class<T> type, InternalCriterionHandler<? super T> handler) {
         BUILTIN_HANDLERS.put(type, handler);
     }
 
+    /**
+     * Returns the handler of the class of a criterion, or else of its nearest superclass that has one.
+     */
     @SuppressWarnings("unchecked")
     private static InternalCriterionHandler<Query.QueryElement> findHandler(Class<?> criterionClass) {
-        InternalCriterionHandler<?> handler = BUILTIN_HANDLERS.get(criterionClass);
-        if (handler != null) {
-            return (InternalCriterionHandler<Query.QueryElement>) handler;
-        }
-
-        for (Class<?> current = criterionClass.getSuperclass(); current != null && Query.QueryElement.class.isAssignableFrom(current); current = current.getSuperclass()) {
-            InternalCriterionHandler<?> matched = BUILTIN_HANDLERS.get(current);
-            if (matched != null) {
-                return (InternalCriterionHandler<Query.QueryElement>) matched;
+        for (Class<?> type = criterionClass; type != null; type = type.getSuperclass()) {
+            InternalCriterionHandler<?> handler = BUILTIN_HANDLERS.get(type);
+            if (handler != null) {
+                return (InternalCriterionHandler<Query.QueryElement>) handler;
             }
         }
         return null;
@@ -197,18 +195,15 @@ public class PredicateGenerator {
 
     /**
      * Sets whether the criteria compare as the statement of an update or a delete does, also in their subqueries: a
-     * comparison with {@code null}, such as a property that is equal, not equal, greater or less than {@code null},
-     * matches nothing, also where the criteria negate it, and a subquery without a projection selects its instances.
-     * In a query that lists instances, a property that is not equal to {@code null} is not null, a property that is
-     * equal, greater or less than {@code null} is rejected, and a subquery without a projection selects the
+     * property that is not equal to a value does not match a null, a comparison with {@code null}, such as a property
+     * that is equal, not equal, greater or less than {@code null}, and a {@code null} in a list of values match
+     * nothing, also where the criteria negate them, and a subquery without a projection selects its instances. In
+     * a query that lists instances, a property that is not equal to a value also matches when it is null, a property
+     * that is equal, greater or less than {@code null} is rejected, and a subquery without a projection selects the
      * property that it is compared with.
      */
     void setComparedAsStatement(boolean comparedAsStatement) {
         this.comparedAsStatement = comparedAsStatement;
-    }
-
-    boolean isComparedAsStatement() {
-        return comparedAsStatement;
     }
 
     public Predicate[] getPredicates(
@@ -242,32 +237,11 @@ public class PredicateGenerator {
 
         InternalCriterionHandler<Query.QueryElement> handler = findHandler(criterion.getClass());
         if (handler != null) {
-            CriterionContext context = new CriterionContext(
-                    criteriaQuery, root, fromsByProvider, entity, criteriaBuilder, conversionService, this);
+            CriterionContext context = new CriterionContext(criteriaQuery, root, fromsByProvider, entity, this,
+                    criteriaBuilder, conversionService, comparedAsStatement);
             return handler.handle(context, criterion);
         }
-
         throw new IllegalArgumentException("Unsupported criterion: " + criterion);
-    }
-
-    public Predicate generate(
-        AbstractQuery<?> cq, From<?, ?> root, List<Query.Criterion> criteriaList, JpaQueryContext tablesByName, GrailsHibernatePersistentEntity entity) {
-        Predicate[] predicates = getPredicates(cq, root, criteriaList, tablesByName, entity);
-        return criteriaBuilder.and(predicates);
-    }
-
-    /**
-     * Returns the first arguments of a function that renders native SQL: the SQL as a literal and, if it contains
-     * {@code {alias}}, a column of the entity's own table whose table alias replaces it.
-     */
-    static List<Expression<?>> nativeSqlArguments(
-            CriteriaBuilder criteriaBuilder, String sql, From<?, ?> root, GrailsHibernatePersistentEntity entity) {
-        List<Expression<?>> arguments = new ArrayList<>();
-        arguments.add(criteriaBuilder.literal(sql));
-        if (sql.contains(GrailsSqlRestrictionFunction.ALIAS_PLACEHOLDER)) {
-            arguments.add(aliasColumn(root, entity));
-        }
-        return arguments;
     }
 
     /**
@@ -297,5 +271,25 @@ public class PredicateGenerator {
         }
         PersistentProperty<?>[] compositeIdentity = entity.getCompositeIdentity();
         return compositeIdentity == null || compositeIdentity.length == 0 ? null : compositeIdentity[0];
+    }
+
+    /**
+     * Returns the first arguments of a function that renders native SQL: the SQL as a literal and, if it contains
+     * {@code {alias}}, a column of the entity's own table whose table alias replaces it.
+     */
+    static List<Expression<?>> nativeSqlArguments(
+            CriteriaBuilder criteriaBuilder, String sql, From<?, ?> root, GrailsHibernatePersistentEntity entity) {
+        List<Expression<?>> arguments = new ArrayList<>();
+        arguments.add(criteriaBuilder.literal(sql));
+        if (sql.contains(GrailsSqlRestrictionFunction.ALIAS_PLACEHOLDER)) {
+            arguments.add(aliasColumn(root, entity));
+        }
+        return arguments;
+    }
+
+    public Predicate generate(
+        AbstractQuery<?> cq, From<?, ?> root, List<Query.Criterion> criteriaList, JpaQueryContext tablesByName, GrailsHibernatePersistentEntity entity) {
+        Predicate[] predicates = getPredicates(cq, root, criteriaList, tablesByName, entity);
+        return criteriaBuilder.and(predicates);
     }
 }

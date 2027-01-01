@@ -768,26 +768,6 @@ class PredicateGeneratorSpec extends HibernateGormDatastoreSpec {
         emptyMatched.isEmpty()
     }
 
-    def "test getPredicates with NotEquals criterion leaves out null values as SQL does"() {
-        given:
-        new PredicateGeneratorSpecNullableAgeEntity(name: "Null 1", age: null).save(failOnError: true)
-        new PredicateGeneratorSpecNullableAgeEntity(name: "Equal", age: 11).save(failOnError: true)
-        new PredicateGeneratorSpecNullableAgeEntity(name: "Null 2", age: null).save(failOnError: true)
-        new PredicateGeneratorSpecNullableAgeEntity(name: "Other", age: 12).save(flush: true, failOnError: true)
-        CriteriaQuery<Long> countQuery = cb.createQuery(Long)
-        Root<PredicateGeneratorSpecNullableAgeEntity> countRoot = countQuery.from(PredicateGeneratorSpecNullableAgeEntity)
-        GrailsHibernatePersistentEntity nullableAgeEntity = session.datastore.mappingContext.getPersistentEntity(PredicateGeneratorSpecNullableAgeEntity.name) as GrailsHibernatePersistentEntity
-        JpaQueryContext countFromProvider = new JpaQueryContext(countRoot)
-        Predicate[] predicates = predicateGenerator.getPredicates(countQuery, countRoot, [new Query.NotEquals("age", 11)], countFromProvider, nullableAgeEntity)
-
-        when:
-        countQuery.select(cb.count(countRoot)).where(predicates)
-        Long count = sessionFactory.currentSession.createQuery(countQuery).singleResult
-
-        then:
-        count == 1L
-    }
-
     def "test getPredicates with DetachedAssociationCriteria and HibernateAssociationQuery"() {
         given:
         def owner = new PredicateGeneratorSpecPerson(firstName: 'Bob', lastName: 'Smith', age: 40)

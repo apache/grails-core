@@ -26,28 +26,22 @@ import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 
 import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.query.Query;
-import org.grails.datastore.mapping.query.api.QueryableCriteria;
 
 /**
- * Handles subquery criteria comparing a property to an ALL/SOME/NOT IN subquery.
- *
- * @since 8.0.1
+ * Converts a comparison with all or some of the results of a subquery, and a not in a subquery.
  */
 class SubqueryCriterionHandler implements InternalCriterionHandler<Query.SubqueryCriterion> {
 
     @Override
     @SuppressWarnings("unchecked")
     public Predicate handle(CriterionContext context, Query.SubqueryCriterion c) {
-        String propertyName = c.getProperty();
-        Expression<?> propertyPath = context.resolvePath(propertyName);
-        if (propertyPath == null) {
-            String className = context.getEntity() != null ? context.getEntity().getJavaClass().getName() : "unknown";
-            throw new ConfigurationException("Cannot use subquery criteria on non-existent property [" + propertyName + "] of class [" + className + "]");
-        }
-        QueryableCriteria<?> qc = c.getValue();
-
         HibernateCriteriaBuilder criteriaBuilder = context.getCriteriaBuilder();
-        Subquery<?> subquery = PropertyCriterionHandler.buildSubquery(context, propertyPath, qc, propertyName);
+        Expression<?> propertyPath = context.getQueryContext().getFullyQualifiedExpression(c.getProperty());
+        if (propertyPath == null) {
+            throw new ConfigurationException("Cannot use subquery criteria on non-existent property [" + c.getProperty() + "] of class [" +
+                    context.getEntity().getJavaClass().getName() + "]");
+        }
+        Subquery<?> subquery = PropertyCriterionHandler.buildSubquery(context, propertyPath, c.getValue(), c.getProperty());
 
         if (c instanceof Query.EqualsAll) {
             return criteriaBuilder.equal(propertyPath, (Expression) criteriaBuilder.all(subquery));

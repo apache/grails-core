@@ -41,7 +41,7 @@ class RLikeHibernate7Spec extends HibernateGormDatastoreSpec {
         manager.registerDomainClasses(RlikeFoo)
     }
 
-    @IgnoreIf({ data.db == 'DB2' && System.getProperty('os.arch') in ['aarch64', 'arm64'] })
+    @IgnoreIf({ DatabaseContainers.cannotRun(data.db) })
     void "test rlike works with #db"() {
         given:
         DatabaseContainers.start(container)
@@ -88,12 +88,10 @@ class RLikeHibernate7Spec extends HibernateGormDatastoreSpec {
         "SQL Server" | sqlServer  || 0
     }
 
-    @IgnoreIf({ data.db == 'DB2' && System.getProperty('os.arch') in ['aarch64', 'arm64'] })
-    void "test rlike on #db matches #expected of Alice, alice and bob for the pattern ^al.*"() {
+    @IgnoreIf({ DatabaseContainers.cannotRun(data.db) })
+    void "test rlike on #db matches #expected of Alice, alice and bob for the pattern #pattern"() {
         given:
-        if (container != null && !container.isRunning()) {
-            container.start()
-        }
+        DatabaseContainers.start(container)
         manager.destroy()
         manager.grailsConfig = [
                 'dataSource.url'                     : container?.jdbcUrl ?: "jdbc:h2:mem:rlikeCaseDB;LOCK_TIMEOUT=10000",
@@ -109,26 +107,58 @@ class RLikeHibernate7Spec extends HibernateGormDatastoreSpec {
 
         when: 'the pattern is matched'
         manager.session.clear()
-        List<String> names = RlikeFoo.findAllByNameRlike('^al.*')*.name.sort()
+        List<String> names = RlikeFoo.findAllByNameRlike(pattern)*.name.sort()
 
-        then: 'whether case matters follows the database: PostgreSQL matches with ~, which is case-sensitive, and MySQL and MariaDB follow the collation (Hibernate 5 renders ~*, see #16882)'
+        then: 'whether case matters follows the database: PostgreSQL matches with ~, which is case-sensitive, and MySQL and MariaDB follow the collation (Hibernate 5 renders ~*, see #16882); SQL Server falls back to a like, so a regular expression matches nothing and a like pattern selects the rows'
         names == expected
 
         where:
-        db           | container || expected
-        "H2"         | null      || ['alice']
-        "Postgres"   | postgres  || ['alice']
-        "MySQL"      | mysql     || ['Alice', 'alice']
-        "MariaDB"    | mariadb   || ['Alice', 'alice']
-        "Oracle"     | oracle    || ['alice']
-        "DB2"        | db2       || ['alice']
-        "SQL Server" | sqlServer || []
+        db           | container | pattern  || expected
+        "H2"         | null      | '^al.*'  || ['alice']
+        "Postgres"   | postgres  | '^al.*'  || ['alice']
+        "MySQL"      | mysql     | '^al.*'  || ['Alice', 'alice']
+        "MariaDB"    | mariadb   | '^al.*'  || ['Alice', 'alice']
+        "Oracle"     | oracle    | '^al.*'  || ['alice']
+        "DB2"        | db2       | '^al.*'  || ['alice']
+        "SQL Server" | sqlServer | '^al.*'  || []
+        "SQL Server" | sqlServer | 'al%'    || ['Alice', 'alice']
+    }
+
+    @IgnoreIf({ DatabaseContainers.cannotRun('SQL Server') })
+    void "a negated rlike on SQL Server leaves out a row whose name is null, as a negated like does"() {
+        given:
+        DatabaseContainers.start(sqlServer)
+        manager.destroy()
+        manager.grailsConfig = [
+                'dataSource.url'                     : sqlServer.jdbcUrl,
+                'dataSource.driverClassName'         : sqlServer.driverClassName,
+                'dataSource.username'                : sqlServer.username,
+                'dataSource.password'                : sqlServer.password,
+                'dataSource.dbCreate'                : 'create-drop',
+                'hibernate.id.new_generator_mappings': 'true'
+        ]
+        manager.setup(this.class)
+        ['Alice', 'bob'].each { new RlikeFoo(name: it).save() }
+        new RlikeFoo(name: null).save(validate: false)
+        RlikeFoo.withSession { it.flush() }
+
+        when: 'rlike falls back to a like on a name that matches, one that does not, and a null'
+        manager.session.clear()
+        List<String> matching = RlikeFoo.createCriteria().list { rlike('name', 'al%') }*.name
+        List<String> negated = RlikeFoo.createCriteria().list { not { rlike('name', 'al%') } }*.name
+
+        then: 'the null name is neither a match nor a non-match'
+        matching == ['Alice']
+        negated == ['bob']
     }
 }
 
 @Entity
 class RlikeFoo {
     String name
+    static constraints = {
+        name nullable: true
+    }
     static mapping = {
         id generator: 'identity'
     }

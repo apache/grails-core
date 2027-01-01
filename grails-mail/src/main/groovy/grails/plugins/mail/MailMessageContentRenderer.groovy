@@ -141,12 +141,13 @@ class MailMessageContentRenderer {
         private void init() {
             originalRequestAttributes = RequestContextHolder.getRequestAttributes() as GrailsWebRequest
             originalWrappedResponse = WrappedResponseHolder.wrappedResponse
+            final webRequest = GrailsWebRequest.lookup()
 
             def renderLocale = Locale.getDefault()
             if (locale) {
                 renderLocale = locale
-            } else if (originalRequestAttributes) {
-                renderLocale = RequestContextUtils.getLocale(originalRequestAttributes.request)
+            } else if (webRequest) {
+                renderLocale = RequestContextUtils.getLocale(webRequest.request)
             }
 
             renderRequestAttributes = new GrailsWebRequest(
@@ -156,8 +157,8 @@ class MailMessageContentRenderer {
                     applicationContext
             )
 
-            if (originalRequestAttributes) {
-                renderRequestAttributes.controllerName = originalRequestAttributes.controllerName
+            if (webRequest) {
+                renderRequestAttributes.controllerName = webRequest.controllerName
             }
 
             RequestContextHolder.requestAttributes = renderRequestAttributes

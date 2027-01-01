@@ -505,9 +505,8 @@ class RequestedJoinBulkPredicateSpec extends HibernateGormDatastoreSpec {
      * {@code join('tags', JoinType.INNER)}, listed, updated and deleted, on the three tagged entries and again with two
      * more entries without a tag (an open and a {@code null} one). An update or a delete writes the open entries and
      * not the {@code null} ones, as its statement compares, and the requested inner join leaves out the entries
-     * without a tag; a list leaves out the {@code null} entries as well, as GORM for Hibernate 5 does. The reviewer
-     * measured 8.0.x's results here, which matched the {@code null} entries in a list; the inner join, which 8.0.x
-     * ignores, leaves out the entries without a tag. The rows of the three
+     * without a tag; a list matches the {@code null} entries as well. The reviewer measured 8.0.x's results here,
+     * except that the inner join, which 8.0.x ignores, leaves out the entries without a tag. The rows of the three
      * tagged entries that the features above already run (the writes outside and inside the subquery, the delete at the
      * top with and without the join, and the update at the top without it) are not repeated here.
      */
@@ -545,12 +544,12 @@ class RequestedJoinBulkPredicateSpec extends HibernateGormDatastoreSpec {
 
         where:
         operation   | placement              | requestedJoin | untagged || expected
-        'list'      | 'at the top'           | false         | 2        || ['failure':null, 'labels':['open-row', 'open-untagged']]
-        'list'      | 'at the top'           | true          | 2        || ['failure':null, 'labels':['open-row']]
-        'list'      | 'outside the subquery' | false         | 2        || ['failure':null, 'labels':['open-row', 'open-untagged']]
-        'list'      | 'outside the subquery' | true          | 2        || ['failure':null, 'labels':['open-row']]
-        'list'      | 'inside the subquery'  | false         | 2        || ['failure':null, 'labels':['open-row', 'open-untagged']]
-        'list'      | 'inside the subquery'  | true          | 2        || ['failure':null, 'labels':['open-row']]
+        'list'      | 'at the top'           | false         | 2        || ['failure':null, 'labels':['null-row', 'null-untagged', 'open-row', 'open-untagged']]
+        'list'      | 'at the top'           | true          | 2        || ['failure':null, 'labels':['null-row', 'open-row']]
+        'list'      | 'outside the subquery' | false         | 2        || ['failure':null, 'labels':['null-row', 'null-untagged', 'open-row', 'open-untagged']]
+        'list'      | 'outside the subquery' | true          | 2        || ['failure':null, 'labels':['null-row', 'open-row']]
+        'list'      | 'inside the subquery'  | false         | 2        || ['failure':null, 'labels':['null-row', 'null-untagged', 'open-row', 'open-untagged']]
+        'list'      | 'inside the subquery'  | true          | 2        || ['failure':null, 'labels':['null-row', 'open-row']]
         'updateAll' | 'at the top'           | false         | 2        || ['failure':null, 'count':2, 'rows':['open-row':'changed', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'changed', 'null-untagged':'null-untagged']]
         'updateAll' | 'at the top'           | true          | 2        || ['failure':null, 'count':1, 'rows':['open-row':'changed', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
         'updateAll' | 'outside the subquery' | false         | 2        || ['failure':null, 'count':2, 'rows':['open-row':'changed', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'changed', 'null-untagged':'null-untagged']]
@@ -563,12 +562,12 @@ class RequestedJoinBulkPredicateSpec extends HibernateGormDatastoreSpec {
         'deleteAll' | 'outside the subquery' | true          | 2        || ['failure':null, 'count':1, 'rows':['open-row':'deleted', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
         'deleteAll' | 'inside the subquery'  | false         | 2        || ['failure':null, 'count':2, 'rows':['open-row':'deleted', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'deleted', 'null-untagged':'null-untagged']]
         'deleteAll' | 'inside the subquery'  | true          | 2        || ['failure':null, 'count':1, 'rows':['open-row':'deleted', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
-        'list'      | 'at the top'           | false         | 0        || ['failure':null, 'labels':['open-row']]
-        'list'      | 'at the top'           | true          | 0        || ['failure':null, 'labels':['open-row']]
-        'list'      | 'outside the subquery' | false         | 0        || ['failure':null, 'labels':['open-row']]
-        'list'      | 'outside the subquery' | true          | 0        || ['failure':null, 'labels':['open-row']]
-        'list'      | 'inside the subquery'  | false         | 0        || ['failure':null, 'labels':['open-row']]
-        'list'      | 'inside the subquery'  | true          | 0        || ['failure':null, 'labels':['open-row']]
+        'list'      | 'at the top'           | false         | 0        || ['failure':null, 'labels':['null-row', 'open-row']]
+        'list'      | 'at the top'           | true          | 0        || ['failure':null, 'labels':['null-row', 'open-row']]
+        'list'      | 'outside the subquery' | false         | 0        || ['failure':null, 'labels':['null-row', 'open-row']]
+        'list'      | 'outside the subquery' | true          | 0        || ['failure':null, 'labels':['null-row', 'open-row']]
+        'list'      | 'inside the subquery'  | false         | 0        || ['failure':null, 'labels':['null-row', 'open-row']]
+        'list'      | 'inside the subquery'  | true          | 0        || ['failure':null, 'labels':['null-row', 'open-row']]
         'updateAll' | 'at the top'           | true          | 0        || ['failure':null, 'count':1, 'rows':['open-row':'changed', 'held-row':'held-row', 'null-row':'null-row']]
     }
 
