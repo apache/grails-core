@@ -34,6 +34,7 @@ import grails.web.mapping.UrlMappingInfo
 import org.grails.plugins.web.interceptors.GrailsInterceptorHandlerInterceptorAdapter
 import org.grails.plugins.web.interceptors.InterceptorArtefactHandler
 import org.grails.testing.ParameterizedGrailsUnitTest
+import org.grails.testing.UnitTestBeans
 import org.grails.web.mapping.ForwardUrlMappingInfo
 import org.grails.web.mapping.mvc.UrlMappingsHandlerMapping
 import org.grails.web.util.GrailsApplicationAttributes
@@ -52,7 +53,8 @@ trait InterceptorUnitTest<T> implements ParameterizedGrailsUnitTest<T>, GrailsWe
     @CompileDynamic
     <I extends Interceptor> I mockInterceptor(Class<I> interceptorClass) {
         def artefact = grailsApplication.addArtefact(InterceptorArtefactHandler.TYPE, interceptorClass)
-        defineBeans {
+        // mocked again, as in each feature, the interceptor is a new one from the definition registered before
+        UnitTestBeans.defineMock(this, artefact.propertyName, artefact.clazz) {
             "${artefact.propertyName}"(artefact.clazz) { bean ->
                 bean.autowire = true
             }

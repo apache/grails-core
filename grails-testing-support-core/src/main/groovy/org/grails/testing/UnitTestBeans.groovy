@@ -53,6 +53,9 @@ final class UnitTestBeans {
 
     private static final String BEFORE_TEST_CONFIGURATION = UnitTestBeans.name + '.beforeTestConfiguration'
 
+    /** The attribute of the definition of a bean a unit test trait mocks, naming the class it mocks. */
+    private static final String MOCKED = UnitTestBeans.name + '.mocked'
+
     private UnitTestBeans() {
     }
 
@@ -108,6 +111,33 @@ final class UnitTestBeans {
         } else if (beanFactory.containsSingleton(name) && beanFactory instanceof DefaultSingletonBeanRegistry) {
             ((DefaultSingletonBeanRegistry) beanFactory).destroySingleton(name)
         }
+    }
+
+    /**
+     * Registers the bean of a class a unit test trait mocks, which a test may mock again, as each of its features does
+     * when the trait mocks the class it tests. The first time, whatever is registered under the name is removed, as
+     * {@link #remove} removes it, and the trait's definition registered in its place. When the class is mocked again
+     * under the name, the definition is kept and its singleton destroyed instead, so the test gets a new bean, as it
+     * would from a new definition, without the context having to allow a bean definition to be overridden. Either way
+     * the singletons are then created, as {@link GrailsUnitTest#defineBeans(Closure)} creates them.
+     *
+     * @param test the test
+     * @param name the name of the bean
+     * @param type the class mocked
+     * @param beans the definition of the bean, in the bean builder DSL
+     */
+    static void defineMock(GrailsUnitTest test, String name, Class<?> type, Closure beans) {
+        ConfigurableListableBeanFactory beanFactory = test.applicationContext.beanFactory
+        if (beanFactory.containsBeanDefinition(name) && beanFactory.getBeanDefinition(name).getAttribute(MOCKED) == type.name) {
+            if (beanFactory.containsSingleton(name) && beanFactory instanceof DefaultSingletonBeanRegistry) {
+                ((DefaultSingletonBeanRegistry) beanFactory).destroySingleton(name)
+            }
+            beanFactory.preInstantiateSingletons()
+            return
+        }
+        remove(beanFactory, name)
+        test.defineBeans(beans)
+        beanFactory.getBeanDefinition(name).setAttribute(MOCKED, type.name)
     }
 
     /**
