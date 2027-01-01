@@ -1150,21 +1150,59 @@ class PluginDiscoverySpec extends Specification {
         discovery.pluginsInTopologicalOrder.empty
     }
 
-    def 'a plugin depending on an evicted plugin still loads, the evicting plugin standing in for it'() {
-        given: 'a plugin, a dependent of it, and a plugin that evicts it'
+    def 'a plugin depending on an evicted plugin still loads after its active replacement regardless of registration order'() {
+        given: 'a plugin, a dependent of it, and a replacement whose name sorts after the dependent'
         def gcl = new GroovyClassLoader()
-        def classes = dependencyAndDependent('Replaced', 'NeedsReplaced', '', gcl) + gcl.parseClass('''
-            @grails.plugins.metadata.GrailsPluginDescriptor(evict = ['replaced'])
-            class ReplacementGrailsPlugin extends grails.plugins.Plugin { }
-        ''')
-        def discovery = directDiscovery(classes)
+        def legacy = gcl.parseClass('@grails.plugins.metadata.GrailsPluginDescriptor class LegacyGrailsPlugin extends grails.plugins.Plugin { }')
+        def dependent = gcl.parseClass("""
+            @grails.plugins.metadata.GrailsPluginDescriptor(dependsOn = ['legacy'])
+            class DependentGrailsPlugin extends grails.plugins.Plugin { }
+        """)
+        def replacement = gcl.parseClass("""
+            @grails.plugins.metadata.GrailsPluginDescriptor(evict = ['legacy'])
+            class ZeeReplacementGrailsPlugin extends grails.plugins.Plugin { }
+        """)
+
+        when: 'discovered in all registration orders'
+        def orders = [
+                [dependent, legacy, replacement],
+                [replacement, legacy, dependent],
+                [legacy, dependent, replacement]
+        ].collect { List<Class<?>> input ->
+            def discovery = directDiscovery(input)
+            discovery.init(new StandardEnvironment())
+            assert !discovery.hasPlugin('legacy')
+            discovery.pluginsInTopologicalOrder*.name
+        }
+
+        then: 'the active replacement consistently precedes its dependent in topological order'
+        orders == [['zeeReplacement', 'dependent']] * 3
+    }
+
+    def 'when multiple active plugins evict the same dependency, a dependent is ordered after all of them'() {
+        given: 'two active replacements both evicting legacy and a dependent whose name sorts before both'
+        def gcl = new GroovyClassLoader()
+        def legacy = gcl.parseClass('@grails.plugins.metadata.GrailsPluginDescriptor class MultiLegacyGrailsPlugin extends grails.plugins.Plugin { }')
+        def dependent = gcl.parseClass("""
+            @grails.plugins.metadata.GrailsPluginDescriptor(dependsOn = ['multiLegacy'])
+            class AlphaMultiDependentGrailsPlugin extends grails.plugins.Plugin { }
+        """)
+        def replacementOne = gcl.parseClass("""
+            @grails.plugins.metadata.GrailsPluginDescriptor(evict = ['multiLegacy'])
+            class MiddleReplacementGrailsPlugin extends grails.plugins.Plugin { }
+        """)
+        def replacementTwo = gcl.parseClass("""
+            @grails.plugins.metadata.GrailsPluginDescriptor(evict = ['multiLegacy'])
+            class ZetaReplacementGrailsPlugin extends grails.plugins.Plugin { }
+        """)
+        def discovery = directDiscovery(dependent, legacy, replacementTwo, replacementOne)
 
         when:
         discovery.init(new StandardEnvironment())
 
-        then: 'the evicted plugin is gone, and the plugin that needed it is loaded with its replacement'
-        discovery.pluginsInTopologicalOrder*.name as Set == ['needsReplaced', 'replacement'] as Set
-        !discovery.hasPlugin('replaced')
+        then:
+        discovery.pluginsInTopologicalOrder*.name == ['middleReplacement', 'zetaReplacement', 'alphaMultiDependent']
+        !discovery.hasPlugin('multiLegacy')
     }
 
     def 'discovery puts the plugins in one order, a plugin after the plugins it depends on and those its after names'() {

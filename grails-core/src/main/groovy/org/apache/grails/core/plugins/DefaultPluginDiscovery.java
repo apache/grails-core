@@ -92,6 +92,7 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
     protected Map<String, PluginInfo> filteredOutPlugins;
     protected Map<String, PluginInfo> environmentExcludedPlugins;
     protected Map<String, PluginInfo> evictedPlugins;
+    protected Map<String, Set<String>> evictedBy;
     protected Map<String, String> conditionExcludedReasons;
     protected List<ExcludedPlugin> excludedPlugins;
     protected Set<String> excludedAutoConfigurations;
@@ -244,6 +245,7 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         filteredOutPlugins = new HashMap<>();
         environmentExcludedPlugins = new HashMap<>();
         evictedPlugins = new LinkedHashMap<>();
+        evictedBy = new LinkedHashMap<>();
         conditionExcludedReasons = new LinkedHashMap<>();
         excludedPlugins = new ArrayList<>();
         excludedAutoConfigurations = new LinkedHashSet<>();
@@ -352,9 +354,10 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         }
 
         Map<String, List<String>> capabilityProviders = buildCapabilityProviders();
+        Map<String, Set<String>> evictionReplacements = resolveActiveEvictionReplacements();
         try {
             orderedPlugins = GrailsPluginSorter.sort(plugins.values(), PluginInfo::getName,
-                    plugin -> expandAfter(plugin.getDefinition(), capabilityProviders),
+                    plugin -> expandAfter(plugin.getDefinition(), capabilityProviders, evictionReplacements),
                     plugin -> expandBefore(plugin.getDefinition(), capabilityProviders));
         }
         catch (PluginException e) {
@@ -493,11 +496,14 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         for (Map.Entry<PluginInfo, String[]> entry : evictions.entrySet()) {
             PluginInfo evictor = entry.getKey();
             for (var name : entry.getValue()) {
-                var evicted = plugins.remove(PluginUtils.normalizePluginName(name));
+                String normalized = PluginUtils.normalizePluginName(name);
+                var evicted = plugins.remove(normalized);
                 if (evicted != null) {
                     evictedAny = true;
                     appliedEvictors.add(evictor.getName());
                     evictedPlugins.putIfAbsent(evicted.getName(), evicted);
+                    evictedBy.computeIfAbsent(evicted.getName(), ignored -> new LinkedHashSet<>())
+                            .add(evictor.getName());
                     excludedPlugins.add(new ExcludedPlugin(
                             evicted.getName(),
                             evicted.getPluginClass().getName(),
@@ -508,6 +514,11 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
                     if (LOG.isInfoEnabled()) {
                         LOG.info("Grails plug-in {} was evicted by {}", evicted, evictor);
                     }
+                }
+                else if (evictedPlugins.containsKey(normalized)) {
+                    appliedEvictors.add(evictor.getName());
+                    evictedBy.computeIfAbsent(normalized, ignored -> new LinkedHashSet<>())
+                            .add(evictor.getName());
                 }
             }
         }
@@ -663,9 +674,58 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         return providers;
     }
 
-    private static List<String> expandAfter(PluginDefinition definition, Map<String, List<String>> capabilityProviders) {
+    private Map<String, Set<String>> resolveActiveEvictionReplacements() {
+        if (evictedBy == null || evictedBy.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Set<String>> resolved = new LinkedHashMap<>();
+        for (String evictedName : evictedBy.keySet()) {
+            Set<String> active = new LinkedHashSet<>();
+            collectActiveReplacements(evictedName, active, new HashSet<>());
+            if (!active.isEmpty()) {
+                resolved.put(evictedName, Collections.unmodifiableSet(active));
+            }
+        }
+        return resolved;
+    }
+
+    private void collectActiveReplacements(String evictedName, Set<String> active, Set<String> visited) {
+        if (!visited.add(evictedName)) {
+            return;
+        }
+        Set<String> evictors = evictedBy.get(evictedName);
+        if (evictors == null) {
+            return;
+        }
+        for (String evictor : evictors) {
+            if (plugins.containsKey(evictor)) {
+                active.add(evictor);
+            }
+            else if (evictedBy.containsKey(evictor)) {
+                collectActiveReplacements(evictor, active, visited);
+            }
+        }
+    }
+
+    private static List<String> expandAfter(
+            PluginDefinition definition,
+            Map<String, List<String>> capabilityProviders,
+            Map<String, Set<String>> evictionReplacements) {
         Set<String> expanded = new LinkedHashSet<>();
-        for (String ref : definition.getOrderedAfter()) {
+        for (String dep : definition.getDependsOn().keySet()) {
+            Set<String> replacements = evictionReplacements.get(dep);
+            if (replacements != null) {
+                for (String replacement : replacements) {
+                    if (!replacement.equals(definition.getPluginName())) {
+                        expanded.add(replacement);
+                    }
+                }
+            }
+            else {
+                expanded.add(dep);
+            }
+        }
+        for (String ref : definition.getAfter()) {
             addOrderRef(expanded, ref, definition.getPluginName(), capabilityProviders);
         }
         for (String requiredCap : definition.getRequires()) {
