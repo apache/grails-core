@@ -1938,7 +1938,39 @@ The beans of GSP, of REST rendering and of the Spring Security UI plugin no long
 
 * The tag libraries are created once every singleton of the application context exists, or when a tag is first looked up if that comes sooner, rather than while the GSP template engine is created. A tag library that cannot be created still stops the application from starting, and a tag library reloaded during development is created again at once.
 * A renderer bean that extends `AbstractLinkingRenderer`, such as a `HalJsonRenderer`, or that is a `JsonRenderer`, looks up the `rendererRegistry` bean the first time its `getRendererRegistry()` is called, unless it was given a registry with `setRendererRegistry`, rather than being given the registry as it is created.
-* `DefaultErrorsStrategy` and `DefaultPropertiesStrategy` of the Spring Security UI plugin look up the `springSecurityUiService` bean the first time they need it, unless they were given a service with `setSpringSecurityUiService`, rather than being given the service as they are created. An application that declares its own subclass of either as `uiErrorsStrategy` or `uiPropertiesStrategy` now gets the service without wiring it.
+* The `uiErrorsStrategy` and `uiPropertiesStrategy` beans of the Spring Security UI plugin, which `SpringSecurityUiService` is given, handle errors and properties themselves rather than calling the service (see <<upgradingSpringSecurityUiStrategies,The Default Error and Property Strategies of Spring Security UI No Longer Call the Service>>).
+
+[[upgradingSpringSecurityUiStrategies]]
+==== The Default Error and Property Strategies of Spring Security UI No Longer Call the Service
+
+The default error handling of the Spring Security UI plugin, which logs the problem, discards the domain class instance and marks the transaction rollback-only, and its default property handling, which maps names such as `username` to the property names the security configuration sets, moved from `SpringSecurityUiService` to `DefaultErrorsStrategy` and `DefaultPropertiesStrategy`, the classes of the `uiErrorsStrategy` and `uiPropertiesStrategy` beans. These two strategies called the service, which is itself given them, so the beans depended on one another in a cycle, and an application that disallows circular references could not start. They no longer need the service. Hence:
+
+* The plugin's controllers, tag library, interceptor and service handle errors and properties through the `uiErrorsStrategy` and `uiPropertiesStrategy` beans, as before. With the plugin's own strategy beans they are handled as before.
+* A subclass of `SpringSecurityUiService` that overrides one of the service's `ErrorsStrategy` or `PropertiesStrategy` methods, such as `handleException`, `handleValidationErrors`, `getProperty` or `setProperties`, or a method these use, such as `rollbackAndDiscard` or `beanErrors`, no longer changes how the plugin handles errors and properties: the plugin's strategy beans called these methods of the service, and now handle errors and properties themselves.
+* These methods of `SpringSecurityUiService` still handle errors and properties the default way, with the class mappings of the `uiPropertiesStrategy` bean. Its `ErrorsStrategy` methods call no strategy bean, and its `PropertiesStrategy` methods none but the `uiErrorsStrategy` bean, with a property `setProperties` cannot set. A strategy of the application's own that hands a call to the `springSecurityUiService` bean therefore has it handled the default way, as before, without being called back, and the service can be its own `uiErrorsStrategy` or `uiPropertiesStrategy` in an application that allows circular references. One difference: the service's `getProperty` maps the name it is given, or each part of a dotted one, the way `DefaultPropertiesStrategy` does, where it called the `paramNameToPropertyName` method of the `uiPropertiesStrategy` bean.
+* An application's own `uiErrorsStrategy` or `uiPropertiesStrategy` bean replaces the plugin's, as before. A bean of a subclass of `DefaultErrorsStrategy` is given the `messageSource` bean, and a bean of a subclass of `DefaultPropertiesStrategy` the `grailsApplication` and `uiErrorsStrategy` beans, without wiring. The `springSecurityUiService` property of both classes is deprecated and no longer used.
+* When `DefaultPropertiesStrategy` cannot set a property, the `source` it passes to the `uiErrorsStrategy` is the properties strategy, where it was the service.
+* The default strategies log under the `grails.plugin.springsecurity.ui.SpringSecurityUiService` logger, as the service did.
+
+===== Required Actions
+
+An application that changes the error or property handling by overriding these methods in a subclass of `SpringSecurityUiService` moves the overrides to a subclass of `DefaultErrorsStrategy` or `DefaultPropertiesStrategy` and registers that class under the name `uiErrorsStrategy` or `uiPropertiesStrategy` in `grails-app/conf/spring/resources.groovy`, as xref:security#ui-strategy-classes[Strategy classes] shows. A call to `super` in a moved method still gets the default handling. A strategy that needs other beans, such as `springSecurityService`, is given them in its definition, as any bean of `resources.groovy` is:
+
+[source,groovy]
+.grails-app/conf/spring/resources.groovy
+----
+import com.example.AppErrorsStrategy
+
+beans = {
+    uiErrorsStrategy(AppErrorsStrategy) {
+        springSecurityService = ref('springSecurityService')
+    }
+}
+----
+
+Code that reads the `springSecurityUiService` property of the plugin's `uiErrorsStrategy` or `uiPropertiesStrategy` bean gets `null`, and uses the `springSecurityUiService` bean instead. A strategy bean of the application's own that reads the property is still given the service in its definition, as in Grails 8.
+
+None for other applications.
 
 ==== The Documentation Engine Is Published Without a Template
 
