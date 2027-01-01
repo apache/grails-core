@@ -225,16 +225,13 @@ trait GrailsUnitTest {
      * {@link #doWithSpring()} or {@link #beanRegistrar()}.</p>
      *
      * <p>Because Spring parses an importing test class itself as a configuration source (as in Spring
-     * Boot), three limits apply when a test carries {@code @Import}: (1) Spring processes
+     * Boot), two limits apply when a test carries {@code @Import}: (1) Spring processes
      * {@code @ComponentScan}, {@code @PropertySource} and {@code @ImportResource} declared on any
      * importing test class, and annotating the test with {@code @Component} or a meta-annotated
      * stereotype such as {@code @Configuration} also lets Spring discover its nested
-     * {@code @Configuration} classes even when this method excludes them; (2) a directly imported
-     * {@code ImportBeanDefinitionRegistrar} or {@code BeanRegistrar} runs before Grails removes the
-     * temporary test-class bean definition, so an importing test class should not implement a
-     * collaborator interface checked by such a registrar; and (3) the test class, its non-JDK
-     * superclasses and its implemented interfaces/traits must have compiled {@code .class} resources
-     * on the classpath (in-memory {@code GroovyClassLoader} specs or interfaces without
+     * {@code @Configuration} classes even when this method excludes them; and (2) the test class, its
+     * non-JDK superclasses and its implemented interfaces/traits must have compiled {@code .class}
+     * resources on the classpath (in-memory {@code GroovyClassLoader} specs or interfaces without
      * {@code .class} resources are refused with {@code IllegalStateException}).</p>
      *
      * @since 8.0

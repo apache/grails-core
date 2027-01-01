@@ -31,6 +31,7 @@ import org.codehaus.groovy.control.CompilerConfiguration
 import org.springframework.aop.scope.ScopedProxyUtils
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
+import org.springframework.beans.factory.ListableBeanFactory
 import org.springframework.beans.factory.annotation.AnnotatedGenericBeanDefinition
 import org.springframework.beans.factory.config.BeanDefinition
 import org.springframework.beans.factory.config.BeanDefinitionHolder
@@ -2336,5 +2337,56 @@ class PreExistingBeanNameGeneratorPreservedSpec extends Specification {
         'RuntimeBeanReference by type'  | new RuntimeBeanReference(DistinctiveCustomBeanNameGenerator)
         'inline RootBeanDefinition'     | new RootBeanDefinition(DistinctiveCustomBeanNameGenerator)
         'inline BeanDefinitionHolder'   | new BeanDefinitionHolder(new RootBeanDefinition(DistinctiveCustomBeanNameGenerator), 'inlineGeneratorHolder')
+    }
+}
+
+class DefaultSpecCollaborator implements SpecCollaborator {
+}
+
+class CollaboratorFallbackRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
+        if (((ListableBeanFactory) registry).getBeanNamesForType(SpecCollaborator).length == 0) {
+            registry.registerBeanDefinition('fallbackCollaborator', new RootBeanDefinition(DefaultSpecCollaborator))
+        }
+    }
+}
+
+@Import(CollaboratorFallbackRegistrar)
+class DirectRegistrarDoesNotSeePlainImportingSpecSpec extends Specification implements GrailsUnitTest, SpecCollaborator {
+
+    void "a directly imported ImportBeanDefinitionRegistrar does not see the importing spec as a collaborator"() {
+        expect:
+        applicationContext.getBean('fallbackCollaborator') instanceof DefaultSpecCollaborator
+        applicationContext.getBeanNamesForType(SpecCollaborator) == ['fallbackCollaborator'] as String[]
+    }
+}
+
+@Component('namedCollaboratorSpec')
+@Scope(value = 'singleton', proxyMode = ScopedProxyMode.TARGET_CLASS)
+@Import(CollaboratorFallbackRegistrar)
+class DirectRegistrarDoesNotSeeNamedScopedImportingSpecSpec extends Specification implements GrailsUnitTest, SpecCollaborator {
+
+    void "a directly imported ImportBeanDefinitionRegistrar does not see a named TARGET_CLASS scoped importing spec as a collaborator"() {
+        expect:
+        applicationContext.getBean('fallbackCollaborator') instanceof DefaultSpecCollaborator
+        applicationContext.getBeanNamesForType(SpecCollaborator) == ['fallbackCollaborator'] as String[]
+        !applicationContext.beanFactory.containsBeanDefinition('namedCollaboratorSpec')
+        !applicationContext.beanFactory.containsBeanDefinition(ScopedProxyUtils.getTargetBeanName('namedCollaboratorSpec'))
+    }
+}
+
+@Component('namedInterfacesCollaboratorSpec')
+@Scope(value = 'singleton', proxyMode = ScopedProxyMode.INTERFACES)
+@Import(CollaboratorFallbackRegistrar)
+class DirectRegistrarDoesNotSeeInterfacesScopedImportingSpecSpec extends Specification implements GrailsUnitTest, SpecCollaborator {
+
+    void "a directly imported ImportBeanDefinitionRegistrar does not see a named INTERFACES scoped importing spec as a collaborator"() {
+        expect:
+        applicationContext.getBean('fallbackCollaborator') instanceof DefaultSpecCollaborator
+        applicationContext.getBeanNamesForType(SpecCollaborator) == ['fallbackCollaborator'] as String[]
+        !applicationContext.beanFactory.containsBeanDefinition('namedInterfacesCollaboratorSpec')
+        !applicationContext.beanFactory.containsBeanDefinition(ScopedProxyUtils.getTargetBeanName('namedInterfacesCollaboratorSpec'))
     }
 }
