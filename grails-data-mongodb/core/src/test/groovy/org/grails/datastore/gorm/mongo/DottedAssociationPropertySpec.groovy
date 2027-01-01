@@ -34,7 +34,9 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
 
     void setupSpec() {
         manager.domainClasses.addAll([DottedMember, DottedTeam, DottedFace, DottedNose, DottedOwner, DottedDog, DottedHolder, DottedRoot, DottedChild, DottedScalar,
-                DottedTarget, DottedReferrer, DottedRoster])
+                DottedTarget, DottedReferrer, DottedRoster,
+                DottedPrice, DottedTicket, DottedScalarReferrer, DottedMovedReferrer, DottedShelf, DottedRefShelf, DottedBox, DottedPiece, DottedLid, DottedSwap,
+                DottedMovedRoster])
     }
 
     private void seed() {
@@ -291,6 +293,72 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
         property << ['team.name', 'teamKey.0', 'teamKey.name']
     }
 
+    @Unroll
+    void 'a dotted name is refused when nothing stored at that key has such a field: #property of #entity.simpleName'() {
+        when:
+        entity.createCriteria().count { eq(property, 'x') }
+
+        then:
+        UnsupportedOperationException error = thrown()
+        error.message.contains(property)
+
+        where:
+        entity              | property
+        DottedTicket        | 'price.$currency'
+        DottedTicket        | 'refPrice.$currency'
+        DottedScalarReferrer | 'ref.$id'
+        DottedScalarReferrer | 'ref.$ref'
+        DottedMovedReferrer | 'ref.$id'
+        DottedShelf         | 'targets.$id'
+        DottedBox           | 'pieces.$id'
+        DottedBox           | 'pieces.0'
+        DottedBox           | 'lid.$id'
+        DottedMovedRoster   | 'teams.0'
+    }
+
+    void 'a detached write on a part of a reference that a scalar association does not store changes nothing'() {
+        given:
+        DottedTarget red = new DottedTarget(name: 'red').save(failOnError: true)
+        new DottedScalarReferrer(name: 'Ann', ref: red).save(flush: true, failOnError: true)
+        manager.session.clear()
+
+        when:
+        new DetachedCriteria(DottedScalarReferrer).build { ne('ref.$id', red.id) }.deleteAll()
+
+        then:
+        thrown(UnsupportedOperationException)
+
+        when:
+        new DetachedCriteria(DottedScalarReferrer).build { ne('ref.$id', red.id) }.updateAll(name: 'changed')
+
+        then:
+        thrown(UnsupportedOperationException)
+
+        and:
+        DottedScalarReferrer.list()*.name == ['Ann']
+    }
+
+    void 'the parts of the references in a collection are reached'() {
+        given:
+        DottedTarget red = new DottedTarget(name: 'red').save(failOnError: true)
+        new DottedRefShelf(label: 'East', targets: [red]).save(flush: true, failOnError: true)
+        manager.session.clear()
+
+        expect:
+        DottedRefShelf.createCriteria().count { eq('targets.$id', red.id) } == 1
+    }
+
+    void 'a reference stored under the name of another association is reached'() {
+        given: 'the association ref is stored as refKey, and the reference other as ref'
+        DottedTarget red = new DottedTarget(name: 'red').save(failOnError: true)
+        DottedTarget blue = new DottedTarget(name: 'blue').save(failOnError: true)
+        new DottedSwap(label: 'East', ref: blue, other: red).save(flush: true, failOnError: true)
+        manager.session.clear()
+
+        expect:
+        DottedSwap.createCriteria().count { eq('ref.$id', red.id) } == 1
+    }
+
     void 'the association block is still refused'() {
         given:
         seed()
@@ -474,5 +542,128 @@ class DottedRoster {
     static mapping = {
         team field: 'teamKey'
         teams field: 'team'
+    }
+}
+
+@Entity
+class DottedPrice {
+
+    String $currency
+
+    static mapping = {
+        '$currency' field: 'currency'
+    }
+}
+
+@Entity
+class DottedTicket {
+
+    String name
+    DottedPrice price
+    DottedPrice refPrice
+
+    static mapping = {
+        refPrice reference: true
+    }
+    static constraints = {
+        price nullable: true
+        refPrice nullable: true
+    }
+}
+
+@Entity
+class DottedScalarReferrer {
+
+    String name
+    DottedTarget ref
+}
+
+@Entity
+class DottedMovedReferrer {
+
+    String name
+    DottedTarget ref
+
+    static mapping = {
+        ref reference: true, field: 'refKey'
+    }
+}
+
+@Entity
+class DottedShelf {
+
+    String label
+
+    static hasMany = [targets: DottedTarget]
+}
+
+@Entity
+class DottedRefShelf {
+
+    String label
+
+    static hasMany = [targets: DottedTarget]
+    static mapping = {
+        targets reference: true
+    }
+}
+
+@Entity
+class DottedBox {
+
+    String label
+
+    static hasMany = [pieces: DottedPiece]
+    static hasOne = [lid: DottedLid]
+    static constraints = {
+        lid nullable: true
+    }
+}
+
+@Entity
+class DottedPiece {
+
+    String sourceId
+    String name
+
+    static belongsTo = [box: DottedBox]
+    static mapping = {
+        sourceId field: '$id'
+        name field: '0'
+    }
+}
+
+@Entity
+class DottedLid {
+
+    String sourceId
+
+    static belongsTo = [box: DottedBox]
+    static mapping = {
+        sourceId field: '$id'
+    }
+}
+
+@Entity
+class DottedSwap {
+
+    String label
+    DottedTarget ref
+    DottedTarget other
+
+    static mapping = {
+        ref field: 'refKey'
+        other field: 'ref', reference: true
+    }
+}
+
+@Entity
+class DottedMovedRoster {
+
+    String label
+
+    static hasMany = [teams: DottedTeam]
+    static mapping = {
+        teams field: 'crew'
     }
 }
