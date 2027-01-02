@@ -102,6 +102,9 @@ public class DefaultUrlMappingsHolder implements UrlMappings {
     private final PathMatcher pathMatcher = new AntPathMatcher();
     private final AtomicInteger initCounter = new AtomicInteger();
 
+    private UrlMappingsIndex index = UrlMappingsIndex.empty();
+    private volatile UrlMappingsIndex.Routes routes;
+
     public DefaultUrlMappingsHolder(List<UrlMapping> mappings) {
         this(mappings, null, false);
     }
@@ -130,6 +133,10 @@ public class DefaultUrlMappingsHolder implements UrlMappings {
         return newMappings;
     }
 
+    void setIndex(UrlMappingsIndex index) {
+        this.index = index;
+    }
+
     public void initialize() {
         sortMappings();
 
@@ -145,6 +152,7 @@ public class DefaultUrlMappingsHolder implements UrlMappings {
         }
 
         mappings = urlMappings.toArray(new UrlMapping[urlMappings.size()]);
+        routes = index.bind(mappings);
 
         for (UrlMapping mapping : mappings) {
             String mappingName = mapping.getMappingName();
@@ -510,7 +518,7 @@ public class DefaultUrlMappingsHolder implements UrlMappings {
 
         final boolean debugEnabled = LOG.isDebugEnabled();
         final int uriSlashCount = RegexUrlMapping.countSlashes(uri);
-        for (UrlMapping mapping : mappings) {
+        for (UrlMapping mapping : routes.candidates(uri)) {
             if (debugEnabled) {
                 LOG.debug("Attempting to match URI [{}] with pattern [{}]", uri, mapping.getUrlData().getUrlPattern());
             }
@@ -539,7 +547,7 @@ public class DefaultUrlMappingsHolder implements UrlMappings {
             matchingUrls = new ArrayList<>();
             final boolean debugEnabled = LOG.isDebugEnabled();
             final int uriSlashCount = RegexUrlMapping.countSlashes(uri);
-            for (UrlMapping mapping : mappings) {
+            for (UrlMapping mapping : routes.candidates(uri)) {
                 if (debugEnabled) {
                     LOG.debug("Attempting to match URI [{}] with pattern [{}]", uri, mapping.getUrlData().getUrlPattern());
                 }
@@ -594,7 +602,7 @@ public class DefaultUrlMappingsHolder implements UrlMappings {
             boolean anyVersion = version != null && version.equals(UrlMapping.ANY_VERSION);
             final boolean debugEnabled = LOG.isDebugEnabled();
             final int uriSlashCount = RegexUrlMapping.countSlashes(uri);
-            for (UrlMapping mapping : mappings) {
+            for (UrlMapping mapping : routes.candidates(uri)) {
                 if (debugEnabled) {
                     LOG.debug("Attempting to match URI [{}] with pattern [{}]", uri, mapping.getUrlData().getUrlPattern());
                 }

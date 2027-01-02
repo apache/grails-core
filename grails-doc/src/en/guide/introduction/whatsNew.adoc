@@ -105,6 +105,12 @@ static mappings = {
 
 See xref:theWebLayer#mappingHTTP[Mapping to HTTP methods].
 
+==== URL Mapping Index
+
+Starting with Grails 9.0, the Grails Gradle plugins index literal URL mappings in applications and plugins.
+When matching a request, Grails can skip indexed paths that cannot match while preserving the order of all remaining routes.
+See xref:theWebLayer#buildTimeUrlMappingIndex[Build-time URL Mapping Index].
+
 ==== JSON Dates and Times Render as Spring Boot Renders Them
 
 `render ... as JSON`, `respond` and JSON views now write `Date`, `Calendar`, `TimeZone`, the `java.sql` date types,

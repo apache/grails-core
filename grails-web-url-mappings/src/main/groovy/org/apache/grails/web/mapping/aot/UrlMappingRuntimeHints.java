@@ -65,6 +65,8 @@ public class UrlMappingRuntimeHints implements RuntimeHintsRegistrar {
      */
     private static final String ACTION_RETURN_VALUES = "org.grails.web.mapping.mvc.ActionReturnValues";
 
+    private static final String URL_MAPPINGS_INDEX_LOCATION = "META-INF/grails/url-mappings.index";
+
     @Override
     public void registerHints(RuntimeHints hints, @Nullable ClassLoader classLoader) {
         for (String type : DISPATCHED_TYPES) {
@@ -79,5 +81,6 @@ public class UrlMappingRuntimeHints implements RuntimeHintsRegistrar {
                 MemberCategory.ACCESS_DECLARED_FIELDS);
         hints.reflection().registerTypeIfPresent(classLoader, ACTION_RETURN_VALUES,
                 type -> type.withMethod("returnedErrorResponse", List.of(), ExecutableMode.INVOKE));
+        hints.resources().registerPattern(URL_MAPPINGS_INDEX_LOCATION);
     }
 }
