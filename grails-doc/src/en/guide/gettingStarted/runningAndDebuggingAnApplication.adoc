@@ -208,7 +208,7 @@ $ curl -H 'Accept: application/json' http://localhost:8080/__grails/startup
        "startMillis": 3310, "endMillis": 7015, "millis": 3705}
     ],
     "waits": [
-      {"thread": "main", "description": "Mapping the domain classes", "tasks": [1],
+      {"thread": "main", "bean": "hibernateDatastore", "description": "Mapping the domain classes", "tasks": [1],
        "running": false, "startMillis": 2810, "endMillis": 3020, "millis": 210}
     ],
     "threads": 3,
@@ -263,7 +263,7 @@ The report does not need the progress page, so it is served wherever the applica
 
 An application starts sooner when some of the work of its start runs on other threads while the thread that starts it goes on. Spring creates the beans marked for background initialization, such as those declared with `@Bean(bootstrap = Bean.Bootstrap.BACKGROUND)`, on the executor the application context has under the name `bootstrapExecutor`; GORM for Hibernate, with `grails.gorm.hibernate.asyncBootstrap`, maps the domain classes on a thread of its own and builds each session factory on another; Grails, with `grails.groovy.metaClassWarmup`, creates the metaclasses of the artefact classes on a few threads of their own (see <<metaClassWarmup,Creating the Metaclasses of the Artefacts in the Background>>); and an application or plugin can hand work of its own to another thread and report it, as described in <<startupProgressOwnCode>>.
 
-A signed-in progress page, and the startup report, show that work in a section of its own. It has a lane for the thread that starts the application, with the stages of the start, and a lane for each other thread, with the tasks and beans it ran, all against one time scale from the moment the start began. A task that is still running is striped and one that failed is red, with its exception in the list below the lanes. A hatched bar is a wait: the time a thread spent waiting for another thread's work before it could go on.
+A signed-in progress page, and the startup report, show that work in a section of its own. It has a lane for the thread that starts the application, with the stages of the start, and a lane for each other thread, with the tasks and beans it ran, all against one time scale from the moment the start began. A task that is still running is striped and one that failed is red, with its exception in the list below the lanes. A hatched bar is a wait: the time a thread spent waiting for another thread's work before it could go on. The list names, for each wait, the bean the waiting thread was creating when it began to wait, so a wait that comes from deep inside the creation of a bean, such as a scheduler whose creation begins a transaction and so needs the session factory, is traced to that bean.
 
 The waits tell whether running the work in parallel made the start any quicker. Work the start never waited for took nothing from the time it took to start; work the start waited for saved only the part of it that ran before the wait began. The line above the lanes adds up the time the other threads spent on their work and the time the start spent waiting for it.
 
@@ -282,7 +282,7 @@ In the JSON report, the work and the waits are under `parallel`:
 |The work done on other threads, in the order it began: each task reported from another thread, which is also in the top-level `tasks` under the same `id`, and each bean created on another thread. Each has the fields of an entry of the top-level `tasks`, with a `kind` of `TASK` or, for a bean, `BEAN` and the bean's name as its `description`; a bean has no items.
 
 |`waits`
-|Each wait of one thread for another thread's work, in the order it began, with the waiting `thread`, the `description` of what it waited for, the `id` of each piece of work it waited for in `tasks`, the `id` of the `waiter`, the work the waiting thread was itself doing, when there was one, whether it is still `running`, `startMillis`, `endMillis` once it is over, and `millis`.
+|Each wait of one thread for another thread's work, in the order it began, with the waiting `thread`, the `description` of what it waited for, the `id` of each piece of work it waited for in `tasks`, the `id` of the `waiter`, the work the waiting thread was itself doing, when there was one, the `bean` the waiting thread was creating when it began to wait, when it was creating one, whether it is still `running`, `startMillis`, `endMillis` once it is over, and `millis`. When the thread was creating a bean because another bean needs it, `bean` names the bean it was creating at that moment, not the one that needs it.
 
 |`threads`
 |How many other threads did work.

@@ -395,12 +395,26 @@ final class StartupProgressApplicationStartup implements ApplicationStartup {
     }
 
     /**
-     * A thread waiting for another's task, reported with {@link grails.boot.StartupWait}. The time it waits while creating a bean
-     * is no part of the time the bean took to create.
+     * The bean the calling thread is creating, the innermost when it creates one for another, or {@code null} when it
+     * creates none.
+     */
+    private String currentBean() {
+        for (BeanCreationStep bean = creating.get(); bean != null; bean = bean.enclosing) {
+            if (bean.beanName != null) {
+                return bean.beanName;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A thread waiting for another's task, reported with {@link grails.boot.StartupWait}, with the bean the thread was
+     * creating when it began to wait. The time it waits while creating a bean is no part of the time the bean took to
+     * create.
      */
     private final class WaitStep extends ForwardingStep {
 
-        private final StartupProgress.Wait wait = progress.waitStarted(currentWork());
+        private final StartupProgress.Wait wait = progress.waitStarted(currentWork(), currentBean());
 
         WaitStep(StartupStep step) {
             super(step);

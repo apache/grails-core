@@ -863,7 +863,9 @@ each session factory with `grails.gorm.hibernate.asyncBootstrap`, the beans Spri
 bootstrap executor, and the tasks applications and plugins report from threads of their own. They also show how long
 the start waited for that work, which is what tells whether running it in parallel made the start any quicker, and
 the JSON report has all of it under `parallel`. A thread that waits for another thread's task reports the wait with
-the new `grails.boot.StartupWait`, and a task that fails says so with `StartupTask.failed`. See
+the new `grails.boot.StartupWait`, and a task that fails says so with `StartupTask.failed`. Each wait names the bean
+the waiting thread was creating when it began to wait, which traces a wait from deep inside the creation of a bean,
+such as a scheduler that needs the session factory, to that bean. See
 <<startupProgressParallel,Work Running in Parallel>>.
 
 ==== Finding Query-Heavy Pages with query-tail

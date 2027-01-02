@@ -61,6 +61,7 @@ import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.DependsOn
+import org.springframework.context.annotation.Lazy
 import org.springframework.context.annotation.Scope
 import org.springframework.context.event.ContextRefreshedEvent
 import org.springframework.context.support.DefaultLifecycleProcessor
@@ -992,9 +993,10 @@ class StartupProgressSpec extends Specification {
         warming.endMillis >= warming.startMillis
         loading.startMillis >= warming.endMillis
 
-        and: 'the starting thread is waiting for the work still running, while creating a bean of its own'
+        and: 'the starting thread is waiting for the work still running, while creating a bean of its own, which the wait names'
         Map waiting = parallel.waits[0]
         waiting.thread == 'startup-progress-spec'
+        waiting.bean == 'parallelWorkWaiter'
         waiting.description == 'Loading reference data'
         waiting.tasks == [loading.id]
         waiting.running == true
@@ -1046,6 +1048,7 @@ class StartupProgressSpec extends Specification {
         waited.millis >= 250
         waited.endMillis >= done.endMillis
         waited.tasks == [done.id]
+        waited.bean == 'parallelWorkWaiter'
         report.parallel.threads == 2
         report.parallel.waitedMillis == waited.millis
         report.parallel.backgroundMillis >= done.millis
@@ -1055,6 +1058,33 @@ class StartupProgressSpec extends Specification {
 
         and: 'the report page shows it'
         request('/__grails/startup', HTML).body.contains('id="parallel"')
+    }
+
+    void 'names the bean a thread was creating when it began to wait, and no bean for a wait outside the creation of one'() {
+        given: 'a bean another bean needs, which waits for work of another thread while it is created, and a startup hook that waits too'
+        Gates.waitingBeans = true
+        Gates.beanCreation = new CountDownLatch(1)
+
+        when: 'the application starts with the report, a browser signs in while it starts, and the application finishes starting'
+        startSignedIn('grails.startup.progress.enabled': true, 'grails.startup.progress.endpoint.enabled': true)
+        Gates.beanCreation.countDown()
+        runner.join(30_000)
+        Map report = request('/__grails/startup', 'application/json').json()
+        List<Map> waits = report.parallel.waits.findAll { it.description == 'Building the search index' }
+
+        then: 'the wait names the bean being created when it began, the one another bean needed, not that other bean'
+        runFailure == null
+        waits*.thread == ['startup-progress-spec', 'startup-progress-spec']
+        waits[0].bean == 'searchIndexReader'
+
+        and: 'the wait of the startup hook, which creates no bean, names none'
+        !waits[1].containsKey('bean')
+
+        when: 'someone who has not signed in asks for the report'
+        cookie = null
+
+        then: 'they are told of neither'
+        !request('/__grails/startup', 'application/json').json().containsKey('parallel')
     }
 
     void 'shows the threads of grails.groovy.metaClassWarmup creating the metaclasses of the artefact classes, with a count of the classes each did'() {
@@ -1113,6 +1143,9 @@ class StartupProgressSpec extends Specification {
         waited.millis >= 250
         waited.endMillis == created.endMillis
         report.parallel.waitedMillis >= waited.millis
+
+        and: 'no bean is named as waiting for them, since the start waits for them once it has created its own'
+        !waited.containsKey('bean')
 
         and: 'it is counted among the beans created, and said to be created on its thread'
         report.beansCreated == report.beansExpected
@@ -1409,6 +1442,7 @@ class StartupProgressSpec extends Specification {
         static volatile boolean parallelWork
         static volatile CountDownLatch referenceData
         static volatile CountDownLatch backgroundBean
+        static volatile boolean waitingBeans
 
         static void reset(int applicationPort) {
             port = applicationPort
@@ -1425,6 +1459,19 @@ class StartupProgressSpec extends Specification {
             parallelWork = false
             referenceData = new CountDownLatch(0)
             backgroundBean = new CountDownLatch(0)
+            waitingBeans = false
+        }
+
+        /** Builds a search index on a thread of its own, as a startup task, and waits for it. */
+        static void buildSearchIndex(ApplicationContext applicationContext) {
+            Thread indexer = Thread.start('search-indexer') {
+                try (StartupTask task = StartupTask.start(applicationContext, 'Building the search index', -1)) {
+                    Thread.sleep(50)
+                }
+            }
+            try (StartupWait wait = StartupWait.start(applicationContext, 'Building the search index')) {
+                indexer.join(30_000)
+            }
         }
 
         static void openAll() {
@@ -1458,6 +1505,10 @@ class StartupProgressSpec extends Specification {
                         task.endItem()
                     }
                 }
+            }
+            if (Gates.waitingBeans) {
+                // a wait of the starting thread while it creates no bean
+                Gates.buildSearchIndex(event.applicationContext)
             }
             Gates.await(Gates.startupHook)
             if (Gates.startupHookFailure) {
@@ -1586,6 +1637,22 @@ class StartupProgressSpec extends Specification {
             new ParallelWorkWaiter()
         }
 
+        /** Needs the search index reader, which is created for it. */
+        @Bean
+        SearchIndexUser searchIndexUser(SearchIndexReader searchIndexReader) {
+            new SearchIndexUser()
+        }
+
+        /** Created only for the bean that needs it, and waits for the search index while it is created. */
+        @Bean
+        @Lazy
+        SearchIndexReader searchIndexReader(ApplicationContext applicationContext) {
+            if (Gates.waitingBeans) {
+                Gates.buildSearchIndex(applicationContext)
+            }
+            new SearchIndexReader()
+        }
+
         /** Created whenever it is asked for, which the test does once the application has started. */
         @Bean
         @Scope('prototype')
@@ -1613,6 +1680,12 @@ class StartupProgressSpec extends Specification {
     }
 
     static class ParallelWorkWaiter {
+    }
+
+    static class SearchIndexUser {
+    }
+
+    static class SearchIndexReader {
     }
 
     static class BackgroundBean {

@@ -232,9 +232,11 @@ final class StartupProgress {
      *
      * @param waiter the work the calling thread is doing while it waits, or {@code null} when it does none that is
      *               recorded
+     * @param bean the bean the calling thread is creating while it waits, the innermost when it creates one for
+     *             another, or {@code null} when it creates none
      */
-    Wait waitStarted(Work waiter) {
-        Wait wait = new Wait(Thread.currentThread().getName(), isStartingThread(), waiter, System.nanoTime());
+    Wait waitStarted(Work waiter, String bean) {
+        Wait wait = new Wait(Thread.currentThread().getName(), isStartingThread(), waiter, bean, System.nanoTime());
         if (waits.size() < WAIT_LIMIT) {
             waits.add(wait);
         }
@@ -277,7 +279,7 @@ final class StartupProgress {
         }
         long start = awaited.isEmpty() ? lastEnd : Math.max(idleSince, firstStart);
         if (lastEnd - start >= TimeUnit.MILLISECONDS.toNanos(1) && waits.size() < WAIT_LIMIT) {
-            Wait wait = new Wait(startingThread.getName(), true, null, start);
+            Wait wait = new Wait(startingThread.getName(), true, null, null, start);
             wait.described(BACKGROUND_BEANS);
             wait.awaited = List.copyOf(awaited);
             wait.endNanos = lastEnd;
@@ -529,6 +531,9 @@ final class StartupProgress {
             member(json, "thread").append(string(wait.thread)).append(',');
             if (wait.waiter != null) {
                 member(json, "waiter").append(wait.waiter.id).append(',');
+            }
+            if (wait.bean != null) {
+                member(json, "bean").append(string(wait.bean)).append(',');
             }
             member(json, "description").append(string(description)).append(',');
             member(json, "tasks").append('[');
@@ -807,23 +812,25 @@ final class StartupProgress {
     }
 
     /**
-     * A thread waiting for another's task: which thread, the work it was doing, what it waited for and for how
-     * long.
+     * A thread waiting for another's task: which thread, the work it was doing and the bean it was creating, what it
+     * waited for and for how long.
      */
     static final class Wait {
 
         private final String thread;
         private final boolean byStartingThread;
         private final Work waiter;
+        private final String bean;
         private final long startNanos;
         private volatile String description;
         private volatile List<Work> awaited;
         private volatile long endNanos;
 
-        private Wait(String thread, boolean byStartingThread, Work waiter, long startNanos) {
+        private Wait(String thread, boolean byStartingThread, Work waiter, String bean, long startNanos) {
             this.thread = thread;
             this.byStartingThread = byStartingThread;
             this.waiter = waiter;
+            this.bean = bean;
             this.startNanos = startNanos;
         }
 

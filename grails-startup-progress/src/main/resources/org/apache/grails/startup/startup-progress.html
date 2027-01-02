@@ -431,9 +431,9 @@ td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
         work.concat(waits).forEach(function (item) {
             total = Math.max(total, item.startMillis + item.millis);
         });
-        var named = {};
+        var known = {};
         work.concat(status.tasks || []).forEach(function (item) {
-            named[item.id] = item.kind === 'BEAN' ? 'the bean ' + item.description : item.description;
+            known[item.id] = item;
         });
 
         var lanes = [];
@@ -467,7 +467,8 @@ td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
         waits.forEach(function (wait) {
             lane(wait.thread).waits.push({
                 startMillis: wait.startMillis, millis: wait.millis, label: wait.description, className: 'seg wait',
-                title: 'Waiting for ' + wait.description + ', ' + duration(wait.millis) + (wait.running ? ' so far' : '')
+                title: 'Waiting for ' + wait.description + (wait.bean ? ' while creating ' + wait.bean : '') + ', ' +
+                    duration(wait.millis) + (wait.running ? ' so far' : '')
             });
         });
 
@@ -527,11 +528,21 @@ td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
         waits.forEach(function (wait) {
             var row = rowsBody.insertRow();
             var awaited = (wait.tasks || []).map(function (id) {
-                return named[id];
+                var item = known[id];
+                return item && (item.kind === 'BEAN' ? 'the bean ' + item.description : item.description);
             }).filter(Boolean);
-            row.insertCell().textContent = (wait.running ? 'Waiting for ' : 'Waited for ') +
-                (awaited.length === 1 ? awaited[0] : wait.description) +
-                (wait.waiter && named[wait.waiter] ? ', while ' + named[wait.waiter] : '');
+            var what = row.insertCell();
+            what.append((wait.running ? 'Waiting for ' : 'Waited for ') + (awaited.length === 1 ? awaited[0] : wait.description));
+            var waiter = wait.waiter ? known[wait.waiter] : null;
+            if (waiter && waiter.kind !== 'BEAN') {
+                what.append(', while ' + waiter.description);
+                if (wait.bean) {
+                    what.append(', creating ', code(wait.bean));
+                }
+            }
+            else if (wait.bean || waiter) {
+                what.append(', while creating ', code(wait.bean || waiter.description));
+            }
             var thread = row.insertCell();
             thread.className = 'thread';
             thread.textContent = wait.thread;
