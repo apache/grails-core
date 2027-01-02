@@ -25,6 +25,7 @@ import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Path;
+import jakarta.persistence.criteria.Root;
 import jakarta.persistence.metamodel.Attribute;
 import jakarta.persistence.metamodel.Attribute.PersistentAttributeType;
 import jakarta.persistence.metamodel.Bindable;
@@ -162,7 +163,11 @@ public class ExpressionResolver {
         if (aliasRegistry.isOwnDefined(name) || aliasRegistry.isOwnRealized(name) || joinTracker.getOwnJoin(name) != null) {
             return null;
         }
-        boolean inherited = aliasRegistry.isDefined(name) || aliasRegistry.hasRealized(name) || joinTracker.getJoin(name) != null;
+        // a name with a dot gives way only to the alias of an enclosing query itself: an alias or join that the
+        // query declares for an association is known to its association blocks
+        boolean inherited = dot < 0 ?
+                aliasRegistry.isDefined(name) || aliasRegistry.hasRealized(name) || joinTracker.getJoin(name) != null :
+                aliasRegistry.hasRealized(name) && aliasRegistry.getRealized(name) instanceof Root<?>;
         return inherited ? getPath(joinTracker.getRoot(), path) : null;
     }
 
