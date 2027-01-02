@@ -25,6 +25,8 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.annotation.Bean
 import org.springframework.context.event.EventListener
 import org.springframework.core.env.MapPropertySource
+import org.springframework.mock.web.MockHttpServletRequest
+import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.web.context.request.RequestContextHolder
 
 import spock.lang.Specification
@@ -34,6 +36,7 @@ import grails.artefact.Controller
 import grails.boot.config.GrailsAutoConfiguration
 import grails.core.GrailsApplication
 import grails.util.Environment
+import grails.util.GrailsWebMockUtil
 import grails.util.Holders
 import grails.web.mapping.LinkGenerator
 import org.apache.grails.core.plugins.DefaultPluginDiscovery
@@ -45,7 +48,7 @@ import org.grails.plugins.CoreGrailsPlugin
  * What an {@code @EventListener} method of a Grails controller does: with Spring's own processor, the listener is
  * registered, and the event creates the controller, outside any request, once for a controller of the default
  * scope and once for each event for a prototype-scoped one; a listener that reads the request fails the event's
- * publication. With {@code grails.spring.eventListeners.preCheck}, the listeners of the controllers are not
+ * publication, or, when a request is bound, reads the request of whichever action published the event. With {@code grails.spring.eventListeners.preCheck}, the listeners of the controllers are not
  * registered by default, and a warning names each; with no artefact type left out, they are registered as Spring
  * registers them.
  */
@@ -119,6 +122,23 @@ class ControllerEventListenerSpec extends Specification {
         how                                                                  | settings
         'with Spring\'s own processor'                                       | [:]
         'with grails.spring.eventListeners.preCheck and no type left out'   | [(PRE_CHECK): 'true', (EXCLUDED): '']
+    }
+
+    void 'a controller that hears an event published while a request is handled reads the parameters of that request'() {
+        given: 'Spring\'s own processor, and the request of another action bound, as when that action publishes the event'
+        start([:])
+        MockHttpServletRequest request = new MockHttpServletRequest()
+        request.addParameter('id', 'of another action')
+        GrailsWebMockUtil.bindMockWebRequest(context, request, new MockHttpServletResponse())
+
+        when:
+        context.publishEvent(new ParamsPing())
+
+        then:
+        ListeningControllers.HEARD*.controller == ['of another action']
+
+        cleanup:
+        RequestContextHolder.resetRequestAttributes()
     }
 
     void 'with grails.spring.eventListeners.preCheck, the listeners of controllers are not registered, and a warning names each'() {
