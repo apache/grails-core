@@ -99,7 +99,7 @@ abstract class AbstractWhereImplementer extends AbstractReadOperationImplementer
             body.addStatement(
                     assignS(queryVar, callX(queryVar, 'build', closureExpression))
             )
-            Expression connectionId = findConnectionId(abstractMethodNode)
+            Expression connectionId = findConnectionId(abstractMethodNode, newMethodNode)
 
             if (connectionId != null) {
                 body.addStatement(

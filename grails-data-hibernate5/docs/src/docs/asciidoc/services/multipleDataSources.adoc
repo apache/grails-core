@@ -85,6 +85,8 @@ When GORM compiles a `@Service` abstract class, the `ServiceTransformation` AST 
 
 This means auto-implemented methods like `get()`, `save()`, `delete()`, `findBy*()`, `countBy*()`, `@Where`-annotated methods, `@Query`-annotated methods, and `DetachedCriteria`-based queries all respect the connection parameter without requiring manual implementations.
 
+A method can have a `@Transactional` or `@ReadOnly` of its own. When that annotation names no connection, the method uses the connection of the service. To use another connection for one method, name it on that method, as in `@ReadOnly(connection = 'archive')`.
+
 ==== Complex Queries Using Domain Static Methods
 
 Auto-implemented Data Service methods cover most query patterns, including dynamic finders with comparators, pagination, and property projections. For queries that require HQL, criteria builders, or aggregate functions, call domain static methods directly. When a domain class declares a non-default datasource in its mapping block, GORM registers its static API under that datasource. Methods like `Book.executeQuery()`, `Book.createCriteria()`, and `Book.withCriteria()` automatically route to the correct datasource:

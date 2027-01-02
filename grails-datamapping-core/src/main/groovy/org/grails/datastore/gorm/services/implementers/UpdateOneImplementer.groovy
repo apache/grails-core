@@ -22,7 +22,7 @@ import groovy.transform.CompileStatic
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.Parameter
-import org.codehaus.groovy.ast.expr.StaticMethodCallExpression
+import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.ast.stmt.Statement
@@ -33,6 +33,7 @@ import org.grails.datastore.mapping.reflect.AstUtils
 
 import static org.codehaus.groovy.ast.tools.GeneralUtils.block
 import static org.codehaus.groovy.ast.tools.GeneralUtils.callX
+import static org.codehaus.groovy.ast.tools.GeneralUtils.castX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.declS
 import static org.codehaus.groovy.ast.tools.GeneralUtils.ifS
 import static org.codehaus.groovy.ast.tools.GeneralUtils.notNullX
@@ -77,7 +78,7 @@ class UpdateOneImplementer extends AbstractSaveImplementer implements SingleResu
     @Override
     void doImplement(ClassNode domainClassNode, MethodNode abstractMethodNode, MethodNode newMethodNode, ClassNode targetClassNode) {
         Parameter[] parameters = newMethodNode.parameters
-        StaticMethodCallExpression lookupCall = callX(domainClassNode, 'get', varX(parameters[0]))
+        Expression lookupCall = castX(domainClassNode.plainNodeReference, callX(findStaticApiForConnectionId(domainClassNode, newMethodNode), 'get', varX(parameters[0])))
         VariableExpression entityVar = varX('$entity', domainClassNode)
 
         BlockStatement body = (BlockStatement) newMethodNode.code
@@ -91,7 +92,7 @@ class UpdateOneImplementer extends AbstractSaveImplementer implements SingleResu
         )
         BlockStatement ifBody = block()
         Parameter[] propertyParameters = Arrays.copyOfRange(parameters, 1, parameters.length)
-        Statement saveStmt = bindParametersAndSave(domainClassNode, abstractMethodNode, propertyParameters, ifBody, entityVar)
+        Statement saveStmt = bindParametersAndSave(domainClassNode, abstractMethodNode, propertyParameters, ifBody, entityVar, findConnectionId(abstractMethodNode, newMethodNode))
         ifBody.addStatement(saveStmt)
         body.addStatement(
             ifS(notNullX(entityVar),

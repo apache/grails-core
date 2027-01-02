@@ -18,12 +18,14 @@
  */
 package grails.gorm.services
 
+import grails.gorm.transactions.ReadOnly
 import grails.gorm.transactions.Transactional
 import org.grails.datastore.gorm.services.Implemented
 import org.grails.datastore.gorm.services.implementers.DeleteImplementer
 import org.grails.datastore.gorm.services.implementers.FindAndDeleteImplementer
 import org.grails.datastore.gorm.services.implementers.FindOneImplementer
 import org.grails.datastore.gorm.services.implementers.SaveImplementer
+import org.grails.datastore.mapping.core.connections.ConnectionSource
 import spock.lang.Specification
 
 /**
@@ -377,4 +379,117 @@ class Gadget {
         thrown(IllegalStateException)
     }
 
+    void 'an annotation of a method that names no connection gets the one of the service'() {
+        when: 'the methods of a service that names a connection have annotations of their own'
+        final service = new GroovyClassLoader().parseClass('''
+import grails.gorm.annotation.Entity
+import grails.gorm.services.Service
+import grails.gorm.transactions.ReadOnly
+import grails.gorm.transactions.Transactional
+
+@Service(Gizmo)
+@Transactional(connection = 'secondary')
+abstract class GizmoService {
+
+    @Transactional(timeout = 5)
+    abstract Gizmo save(Gizmo gizmo)
+
+    @ReadOnly
+    abstract Gizmo get(Serializable id)
+
+    @ReadOnly('third')
+    abstract Gizmo find(Serializable id)
+}
+
+@Entity
+class Gizmo {
+
+    String label
+}
+''')
+        final impl = service.classLoader.loadClass('$GizmoServiceImplementation')
+        final gizmo = service.classLoader.loadClass('Gizmo')
+
+        then: 'the generated methods use the connection of the service and keep their other settings'
+        with(impl.getMethod('save', gizmo).getAnnotation(Transactional)) {
+            connection() == 'secondary'
+            timeout() == 5
+        }
+        impl.getMethod('get', Serializable).getAnnotation(ReadOnly).connection() == 'secondary'
+
+        and: 'a method that names a connection keeps it'
+        with(impl.getMethod('find', Serializable).getAnnotation(ReadOnly)) {
+            value() == 'third'
+            connection() == ConnectionSource.DEFAULT
+        }
+
+        and: 'the annotations of the service itself are unchanged'
+        service.getMethod('save', gizmo).getAnnotation(Transactional).connection() == ConnectionSource.DEFAULT
+    }
+
+    void 'a method that is inherited from an interface gets the connection of the service'() {
+        when:
+        final service = new GroovyClassLoader().parseClass('''
+import grails.gorm.annotation.Entity
+import grails.gorm.services.Service
+import grails.gorm.transactions.Transactional
+
+@Service(Widget)
+@Transactional(connection = 'secondary')
+abstract class WidgetService implements WidgetOperations {
+}
+
+interface WidgetOperations {
+
+    @Transactional
+    Widget save(Widget widget)
+}
+
+@Entity
+class Widget {
+
+    String label
+}
+''')
+        final impl = service.classLoader.loadClass('$WidgetServiceImplementation')
+        final operations = service.classLoader.loadClass('WidgetOperations')
+        final widget = service.classLoader.loadClass('Widget')
+
+        then:
+        impl.getMethod('save', widget).getAnnotation(Transactional).connection() == 'secondary'
+
+        and: 'the annotation of the interface, which other services can implement, is unchanged'
+        operations.getMethod('save', widget).getAnnotation(Transactional).connection() == ConnectionSource.DEFAULT
+    }
+
+    void 'a method for the current tenant keeps the connection of the tenant'() {
+        when:
+        final service = new GroovyClassLoader().parseClass('''
+import grails.gorm.MultiTenant
+import grails.gorm.annotation.Entity
+import grails.gorm.multitenancy.CurrentTenant
+import grails.gorm.services.Service
+import grails.gorm.transactions.Transactional
+
+@Service(Part)
+@CurrentTenant
+@Transactional(connection = 'secondary')
+abstract class PartService {
+
+    @Transactional
+    abstract Part save(Part part)
+}
+
+@Entity
+class Part implements MultiTenant<Part> {
+
+    String label
+}
+''')
+        final impl = service.classLoader.loadClass('$PartServiceImplementation')
+        final part = service.classLoader.loadClass('Part')
+
+        then:
+        impl.getMethod('save', part).getAnnotation(Transactional).connection() == ConnectionSource.DEFAULT
+    }
 }
