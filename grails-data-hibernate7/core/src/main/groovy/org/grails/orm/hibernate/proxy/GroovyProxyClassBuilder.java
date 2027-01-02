@@ -21,6 +21,7 @@ package org.grails.orm.hibernate.proxy;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutionException;
@@ -29,6 +30,10 @@ import java.util.concurrent.FutureTask;
 import groovy.lang.GroovyObject;
 import groovy.lang.MetaClass;
 
+import net.bytebuddy.description.method.MethodDescription;
+import net.bytebuddy.description.type.TypeDefinition;
+import net.bytebuddy.description.type.TypeDescription;
+import net.bytebuddy.dynamic.scaffold.MethodGraph;
 import net.bytebuddy.dynamic.scaffold.subclass.ConstructorStrategy;
 import net.bytebuddy.implementation.MethodCall;
 import org.hibernate.HibernateException;
@@ -166,6 +171,7 @@ public final class GroovyProxyClassBuilder {
                     hibernateProxyClass.getName() + WRAPPER_NAME_SUFFIX,
                     (byteBuddy, namingStrategy) -> byteBuddy
                             .with(namingStrategy)
+                            .with(new WrapperMethodGraph(hibernateProxyClass))
                             .subclass(hibernateProxyClass, ConstructorStrategy.Default.IMITATE_SUPER_CLASS_OPENING)
                             // declared again so Class#getInterfaces() still shows HibernateProxy on the wrapper
                             .implement(hibernateProxyClass.getInterfaces())
@@ -188,6 +194,44 @@ public final class GroovyProxyClassBuilder {
         }
         catch (NoSuchMethodException e) {
             throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * The method graph the wrapper of a stock proxy class is made with: the {@code getMetaClass()} the stock proxy class
+     * declares or inherits, which the wrapper overrides and calls, and nothing else. The wrapper is the one ByteBuddy
+     * makes with its default method graph, which it compiles from every method of the hierarchy of the entity, all of
+     * which the stock proxy class overrides already, to override one of them. Any other type, and a stock proxy class
+     * whose {@code getMetaClass()} answers another type, are compiled with the default method graph.
+     */
+    private static final class WrapperMethodGraph extends MethodGraph.Compiler.AbstractBase {
+
+        private final Class<?> hibernateProxyClass;
+        private final MethodDescription getMetaClass;
+
+        private WrapperMethodGraph(Class<?> hibernateProxyClass) {
+            this.hibernateProxyClass = hibernateProxyClass;
+            this.getMetaClass = getMetaClassOf(hibernateProxyClass);
+        }
+
+        private static MethodDescription getMetaClassOf(Class<?> hibernateProxyClass) {
+            try {
+                Method method = hibernateProxyClass.getMethod("getMetaClass");
+                return method.getReturnType() == MetaClass.class ? new MethodDescription.ForLoadedMethod(method) : null;
+            }
+            catch (NoSuchMethodException e) {
+                return null;
+            }
+        }
+
+        @Override
+        public MethodGraph.Linked compile(TypeDefinition typeDefinition, TypeDescription viewPoint) {
+            TypeDescription.Generic superClass = typeDefinition.getSuperClass();
+            if (getMetaClass == null || superClass == null || !superClass.asErasure().represents(hibernateProxyClass)) {
+                return MethodGraph.Compiler.DEFAULT.compile(typeDefinition, viewPoint);
+            }
+            MethodGraph graph = MethodGraph.Simple.of(List.of(getMetaClass));
+            return new MethodGraph.Linked.Delegation(graph, graph, Map.of());
         }
     }
 

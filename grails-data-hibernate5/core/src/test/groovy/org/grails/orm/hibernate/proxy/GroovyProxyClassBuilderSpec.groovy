@@ -20,6 +20,8 @@ package org.grails.orm.hibernate.proxy
 
 import java.lang.annotation.Retention
 import java.lang.annotation.RetentionPolicy
+import java.lang.reflect.Field
+import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -51,6 +53,19 @@ class GroovyProxyClassBuilderSpec extends Specification {
         HibernateProxy.isAssignableFrom(stock)
         GroovyProxyBuilderEntity.isAssignableFrom(proxyClass)
         proxyClass.getMethod('getMetaClass').declaringClass == proxyClass
+    }
+
+    void "the wrapper declares getMetaClass() and the constructors of the Hibernate proxy class, and nothing else"() {
+        when:
+        Class<?> proxyClass = builder.build('GroovyProxyBuilderEntity', GroovyProxyBuilderEntity, INTERFACES)
+        Class<?> stock = proxyClass.superclass
+
+        then: 'every other method is the one the Hibernate proxy class overrides'
+        List<Method> methods = proxyClass.declaredMethods.findAll { Method method -> !method.synthetic }
+        methods*.name == ['getMetaClass']
+        methods[0].returnType == MetaClass
+        proxyClass.declaredFields.findAll { Field field -> !field.synthetic }.empty
+        proxyClass.declaredConstructors*.parameterTypes*.toList() == stock.declaredConstructors*.parameterTypes*.toList()
     }
 
     void "the wrapper still declares the interfaces of the Hibernate proxy class"() {
