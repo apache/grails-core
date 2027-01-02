@@ -1082,19 +1082,26 @@ In this repository
 
 The root build applies the Grails aggregate plugin (it is inert without the `-P` properties: no JaCoCo agent, no
 recorder, and only the tasks and configurations listed above), so the whole build is one group with the Grails
-conventions, and the example application [`grails-test-examples/test-selection`](../../grails-test-examples/test-selection)
-applies the Grails per-project plugin with framework classes indexed as well as its own. `gradle/functional-test-config.gradle` substitutes the recorder's
-coordinates with the `:grails-testing-support-test-index` project. From the repository root:
+conventions. `gradle/test-selection.settings.gradle`, which `settings.gradle` applies, adds the rest only when the
+build is asked for an index or a selection: with `-Pgrails.test.index` or `-Pgrails.test.selection`, or when
+`selectTests`, `testIndex` or `testSelectionShadowReport` is requested by its full name. Then every JVM project applies
+the Grails per-project plugin (but `:grails-testing-support-test-index`, whose tests stand in for the JaCoCo agent),
+records with the `:grails-testing-support-test-index` project, whose published coordinates do not resolve here, and
+indexes `grails.*`, `org.grails.*` and `org.apache.grails.*`: the framework's own packages, whichever module a test
+runs them in (the derived roots would be `org.apache.*`, every Apache library on the classpath). A build asked for
+neither applies nothing more. The example application
+[`grails-test-examples/test-selection`](../../grails-test-examples/test-selection) applies the per-project plugin
+itself and indexes its own package as well. From the repository root:
 
 ```bash
-./gradlew :grails-test-examples-test-selection:test :grails-test-examples-test-selection:integrationTest -Pgrails.test.index
+# index two modules: their tests run under the JaCoCo agent, and testIndex writes build/test-index.json
+./gradlew :grails-bootstrap:test :grails-core:test -Pgrails.test.index
 
 # the checkout's own uncommitted work would otherwise be part of the change, so list the change explicitly
-echo grails-test-examples/test-selection/grails-app/views/book/_summary.gsp > build/changed.txt
+echo grails-core/src/main/groovy/grails/config/external/WriterFilteringMap.groovy > build/changed.txt
 ./gradlew selectTests -Pgrails.test.index.file=build/test-index.json -Pgrails.test.changedFiles=build/changed.txt
 
-./gradlew :grails-test-examples-test-selection:test :grails-test-examples-test-selection:integrationTest \
-    -Pgrails.test.selection=build/test-selection.json
+./gradlew :grails-bootstrap:test :grails-core:test -Pgrails.test.selection=build/test-selection.json
 ```
 
 Selecting with git in a local clone needs an explicit base: `origin/HEAD` of a clone keeps pointing at whatever the
@@ -1103,8 +1110,9 @@ default branch was when it was cloned. Use `-Pgrails.test.base=origin/8.0.x` (or
 working tree when the index was built from `HEAD`.
 
 The plugin's own tests (`./gradlew :grails-gradle-test-selection:test` in `grails-gradle`) run fixture builds with
-Gradle TestKit and the configuration cache. One of them plants bugs in a small fixture, one at a time, and checks in
-shadow mode that every test class a bug makes fail is inside the selection made for it. Grails' own CI does not use test selection yet.
+Gradle TestKit and the configuration cache. Several of them plant bugs in small fixtures, one at a time, and check in
+shadow mode that every test class a bug makes fail is inside the selection made for it. Grails' own CI does not use test
+selection yet.
 
 When this is published
 ----------------------

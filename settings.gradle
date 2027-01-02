@@ -40,6 +40,7 @@ plugins {
 }
 
 apply from: file('gradle/dependency-analysis.settings.gradle')
+apply from: file('gradle/test-selection.settings.gradle')
 
 def isCI = System.getenv().containsKey('CI')
 def isLocal = !isCI
