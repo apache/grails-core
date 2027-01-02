@@ -302,6 +302,8 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
         QueryTailSessionFactoryObserver queryTail = queryTailFile != null ?
                 new QueryTailSessionFactoryObserver(dataSourceName, queryTailFile) : null;
         final Executor executor = bootstrapExecutor;
+        // without an executor, the session factory is built on this thread, as a startup task of a start that is recorded
+        final boolean recordedBuild = BackgroundStartupSteps.isRecorded(applicationStartup);
         final DataSource backgroundDataSource =
                 getProperties().get(Environment.DATASOURCE) instanceof DataSource ds ? ds : null;
         ClassLoaderService classLoaderService = new ClassLoaderServiceImpl(appClassLoader) {
@@ -322,10 +324,11 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
                     if (queryTail != null) {
                         factories.add(serviceContract.cast(queryTail.getSessionFactoryBuilderFactory()));
                     }
-                    if (executor == null) {
+                    if (executor == null && !recordedBuild) {
                         return factories;
                     }
-                    // Hibernate builds the metadata on this thread and the session factory from it on the executor.
+                    // Hibernate builds the metadata on this thread and the session factory from it on the executor,
+                    // or without one on this thread, as a startup task.
                     @SuppressWarnings("unchecked")
                     Collection<SessionFactoryBuilderFactory> discovered = (Collection<SessionFactoryBuilderFactory>) factories;
                     return Collections.singletonList(serviceContract.cast(BackgroundSessionFactory.builderFactory(

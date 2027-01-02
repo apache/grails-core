@@ -84,6 +84,40 @@ class StartupTaskSpec extends Specification {
                                                                         (StartupTask.THREAD_TAG): Thread.currentThread().name]
     }
 
+    void 'a task that finds out how many items it does once it has begun says so once'() {
+        given:
+        BufferingApplicationStartup recorder = new BufferingApplicationStartup(100)
+
+        when: 'a task started without a total is given one, then another'
+        StartupTask task = StartupTask.start(recorder, 'Running database migrations', -1)
+        task.setTotal(-1)
+        task.setTotal(2)
+        task.setTotal(3)
+        task.startItem('create-book')
+        task.close()
+        task.setTotal(4)
+
+        then: 'its step says how many items it does, as if it had been started with the first total it was given'
+        StartupStep step = recorder.bufferedTimeline.events*.startupStep.find { it.name == StartupTask.TASK_STEP }
+        step.tags*.key == [StartupTask.DESCRIPTION_TAG, StartupTask.THREAD_TAG, StartupTask.TOTAL_TAG]
+        tags(step)[StartupTask.TOTAL_TAG] == '2'
+    }
+
+    void 'a task started with a total keeps it'() {
+        given:
+        BufferingApplicationStartup recorder = new BufferingApplicationStartup(100)
+
+        when:
+        StartupTask task = StartupTask.start(recorder, 'Loading reference data', 2)
+        task.setTotal(5)
+        task.close()
+
+        then:
+        StartupStep step = recorder.bufferedTimeline.events.first().startupStep
+        step.tags*.key == [StartupTask.DESCRIPTION_TAG, StartupTask.THREAD_TAG, StartupTask.TOTAL_TAG]
+        tags(step)[StartupTask.TOTAL_TAG] == '2'
+    }
+
     void 'a task run on another thread than the one starting the application names that thread'() {
         given:
         BufferingApplicationStartup recorder = new BufferingApplicationStartup(100)
@@ -182,7 +216,8 @@ class StartupTaskSpec extends Specification {
         assert context.applicationStartup == ApplicationStartup.DEFAULT
 
         when:
-        StartupTask task = StartupTask.start(context, 'Loading reference data', 1)
+        StartupTask task = StartupTask.start(context, 'Loading reference data', -1)
+        task.setTotal(1)
         task.startItem('countries')
         task.close()
 

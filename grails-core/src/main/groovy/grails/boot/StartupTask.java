@@ -29,8 +29,9 @@ import org.springframework.core.metrics.StartupStep;
  * show how far it has got: the startup progress page and report, or the {@code startup} endpoint of
  * Spring Boot Actuator.
  *
- * <p>A task has a description and, when it is known, the number of items of work it will do. Each item
- * is begun with a name and ended when it is done:</p>
+ * <p>A task has a description and, when it is known, the number of items of work it will do, which a task that
+ * only finds out once it has begun gives with {@link #setTotal(int)}. Each item is begun with a name and ended when it
+ * is done:</p>
  *
  * <pre>
  * try (StartupTask task = StartupTask.start(applicationContext, 'Loading reference data', files.size())) {
@@ -124,6 +125,9 @@ public final class StartupTask implements AutoCloseable {
 
     private boolean closed;
 
+    /** Whether the step says how many items the task will do, which it says once. */
+    private boolean totalled;
+
     private StartupTask(ApplicationStartup startup, String description, int total) {
         this.startup = startup;
         StartupStep taskStep = startup.start(TASK_STEP)
@@ -131,6 +135,7 @@ public final class StartupTask implements AutoCloseable {
                 .tag(THREAD_TAG, Thread.currentThread().getName());
         if (total >= 0) {
             taskStep.tag(TOTAL_TAG, String.valueOf(total));
+            totalled = true;
         }
         this.step = taskStep;
     }
@@ -163,6 +168,23 @@ public final class StartupTask implements AutoCloseable {
      */
     public static boolean isRecorded(ApplicationContext context) {
         return applicationStartup(context) != ApplicationStartup.DEFAULT;
+    }
+
+    /**
+     * Says how many items the task will do, for a task started without a total because it could not be known then,
+     * such as one that finds out what it has to do only once it has begun. The step of the task is tagged with the
+     * total as if the task had been started with it. A task says how many items it will do once: a task started with
+     * a total, or given one already, keeps the one it has, and so does a task that is closed.
+     *
+     * @param total how many items the task will do; a negative number says nothing
+     * @since 10.0
+     */
+    public void setTotal(int total) {
+        if (closed || totalled || total < 0) {
+            return;
+        }
+        totalled = true;
+        step.tag(TOTAL_TAG, String.valueOf(total));
     }
 
     /** Begins the next item of work, ending the one before if it has not been ended. */

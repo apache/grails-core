@@ -241,13 +241,9 @@ public class HibernateConnectionSourceFactory
     }
 
     /**
-     * The executor that builds a session factory in the background: the {@code bootstrapExecutor} bean of the
-     * application context, the executor Spring creates its own background beans with, when the context has one,
-     * and otherwise a daemon thread of its own for each session factory, which ends with the build.
-     */
-    /**
      * The mapping context of the persistent classes: the one being built in the background, when it is built from the
-     * same inputs, otherwise one built here.
+     * same inputs, otherwise one built here, which is recorded as a startup task of the calling thread when the start
+     * of the application context is recorded.
      */
     private HibernateMappingContext createMappingContext(HibernateConnectionSourceSettings settings) {
         BackgroundMappingContext background = backgroundMappingContext;
@@ -258,9 +254,14 @@ public class HibernateConnectionSourceFactory
                 return taken;
             }
         }
-        return new HibernateMappingContext(settings, applicationContext, persistentClasses);
+        return BackgroundMappingContext.build(settings, applicationContext, persistentClasses);
     }
 
+    /**
+     * The executor that builds a session factory in the background: the {@code bootstrapExecutor} bean of the
+     * application context, the executor Spring creates its own background beans with, when the context has one,
+     * and otherwise a daemon thread of its own for each session factory, which ends with the build.
+     */
     private Executor resolveBootstrapExecutor(String name) {
         if (applicationContext != null &&
                 applicationContext.containsBean(BOOTSTRAP_EXECUTOR_BEAN_NAME) &&

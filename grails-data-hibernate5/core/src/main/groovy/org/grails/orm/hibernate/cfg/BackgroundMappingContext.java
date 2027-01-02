@@ -52,7 +52,8 @@ import org.grails.orm.hibernate.connections.HibernateConnectionSourceSettings;
  *
  * <p>When the context object is an application context whose start is recorded, the build is recorded as a startup
  * task of the thread, and a thread that waits for it, to take it or for the thread to end, as a wait for that
- * task.</p>
+ * task. A mapping context the factory builds itself, with {@link #build}, is recorded as the same task, of the
+ * thread that builds it.</p>
  *
  * @since 10.0
  */
@@ -121,6 +122,36 @@ public final class BackgroundMappingContext implements AutoCloseable {
         thread.start();
         LOG.debug("Building the mapping context of {} classes on thread [{}]", classes.length, THREAD_NAME);
         return background;
+    }
+
+    /**
+     * Builds the mapping context of the given classes on the calling thread, as
+     * {@link org.grails.orm.hibernate.connections.HibernateConnectionSourceFactory} builds it when none is built on a
+     * thread of its own, or the one built there is not used. When the context object is an application context whose
+     * start is recorded, the build is recorded as the startup task a build on a thread of its own is, of the calling
+     * thread, and otherwise it costs nothing more than the build.
+     *
+     * @param settings the settings of the default connection source
+     * @param contextObject the object the mapping and constraints closures of the classes are called with, the
+     *                      application context of an application
+     * @param persistentClasses the classes to map
+     * @return the mapping context
+     * @since 10.0
+     */
+    public static HibernateMappingContext build(
+            HibernateConnectionSourceSettings settings,
+            Object contextObject,
+            Class<?>... persistentClasses) {
+        try {
+            return BackgroundStartupSteps.task(BackgroundStartupSteps.of(contextObject), BackgroundStartupSteps.MAPPING,
+                    () -> new HibernateMappingContext(settings, contextObject, persistentClasses));
+        }
+        catch (RuntimeException | Error e) {
+            throw e;
+        }
+        catch (Exception e) {
+            throw new IllegalStateException("Failed to map the domain classes", e);
+        }
     }
 
     /**

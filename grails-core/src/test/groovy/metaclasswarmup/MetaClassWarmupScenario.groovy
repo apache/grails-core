@@ -104,6 +104,7 @@ class MetaClassWarmupScenario {
             case 'failedStart': return failedStart()
             case 'twoApplications': return twoApplications()
             case 'startupSteps': return startupSteps()
+            case 'classesOrder': return classesOrder(variant == 'on')
             default: throw new IllegalArgumentException("Unknown scenario [$scenario]")
         }
     }
@@ -394,6 +395,25 @@ class MetaClassWarmupScenario {
         second.close()
         first.close()
         result.threadsAfterBothClosed = String.valueOf(warmupThreads().size())
+        result
+    }
+
+    /**
+     * When the application class is asked for its classes, among the plugins being made and given the Grails
+     * application: with the setting, the first time is before the plugins are loaded.
+     */
+    private static Map<String, String> classesOrder(boolean warmup) {
+        Map<String, String> result = [:]
+        List<String> events = new CopyOnWriteArrayList<>()
+        MetaClassWarmupApplication.artefactClasses = SERVICES
+        WarmupGate.atPluginConstruction = { -> events << 'pluginMade' }
+        WarmupGate.beforeArtefactsRegistered = { -> events << 'pluginsLoaded' }
+        WarmupGate.atClasses = { -> events << 'classes' }
+        ConfigurableApplicationContext context = startSpringApplication(warmup)
+        result.events = events.join(',')
+        result.firstClassesBeforePluginsLoaded = String.valueOf(events.indexOf('classes') < events.indexOf('pluginsLoaded'))
+        result.pluginsMadeAfterFirstClasses = String.valueOf(events.subList(events.indexOf('classes'), events.size()).count { it == 'pluginMade' })
+        context.close()
         result
     }
 

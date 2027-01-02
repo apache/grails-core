@@ -90,6 +90,8 @@ With this setting enabled, `toString()` on an uninitialized proxy returns `entit
 
 Building the Hibernate `SessionFactory` is the largest single step of starting GORM. It has three parts: GORM first maps the domain classes, reading their `mapping` and `constraints` blocks, GORM and Hibernate then build the mapping metadata from that mapping, and Hibernate finally builds the session factory from the metadata, creating the persisters and their SQL and, depending on `dataSource.dbCreate` (`hibernate.hbm2ddl.auto`), creating, updating or validating the schema. Each part runs on a single thread.
 
+When the start of the application context is recorded, as the Grails startup progress page and the `startup` endpoint of Spring Boot Actuator record it, the first part and the last are each recorded as a startup task of the thread that does it, `Mapping the domain classes` and `Building the session factory of data source [<name>]`, with the setting or without it, and a thread that waits for one of them as waiting for that task. When nothing records the start, nothing is done to record them.
+
 With `grails.gorm.hibernate.asyncBootstrap` the last part runs on another thread while the thread that creates the datastore goes on with the rest of the startup, and in a Grails application so does the first (see <<asyncBootstrapMapping,Mapping the Domain Classes in the Background>>):
 
 [source,yaml]

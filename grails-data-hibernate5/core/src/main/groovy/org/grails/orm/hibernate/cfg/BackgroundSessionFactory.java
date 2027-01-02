@@ -59,7 +59,9 @@ import org.springframework.core.metrics.StartupStep;
  * of one of its methods waits for the build, and throws what the build threw.</p>
  *
  * <p>When the start of the application context is recorded, the build is recorded as a startup task of the thread
- * that runs it, and a thread that waits for it as a wait for that task.</p>
+ * that runs it, and a thread that waits for it as a wait for that task. A configuration without a bootstrap executor
+ * builds its session factory on the calling thread, which {@link #builderFactory} records as the same task when the
+ * start is recorded.</p>
  *
  * @since 10.0
  */
@@ -117,10 +119,12 @@ public final class BackgroundSessionFactory implements InvocationHandler {
     }
 
     /**
-     * Wraps the session factory builder Hibernate would build with in one that builds on the executor.
+     * Wraps the session factory builder Hibernate would build with in one that builds on the executor, or, without
+     * one, on the calling thread, recorded as a startup task.
      *
      * @param discovered the builder factories Hibernate would have asked, at most one of which may return a builder
-     * @param executor runs the build
+     * @param executor runs the build, or {@code null} to build on the calling thread and return the session factory
+     *                 built
      * @param classLoader the context class loader of the build
      * @param dataSourceName the name of the data source of the session factory
      * @param dataSource the data source of the session factory, if known
@@ -315,6 +319,9 @@ public final class BackgroundSessionFactory implements InvocationHandler {
 
         @Override
         public SessionFactory build() {
+            if (executor == null) {
+                return buildRecorded();
+            }
             SessionFactoryOptions options = defaultBuilder.buildSessionFactoryOptions();
             AtomicReference<Thread> buildThread = new AtomicReference<>();
             FutureTask<SessionFactory> build = new FutureTask<>(() -> {
@@ -340,6 +347,19 @@ public final class BackgroundSessionFactory implements InvocationHandler {
                     new Class<?>[] {SessionFactoryImplementor.class, InfrastructureProxy.class},
                     new BackgroundSessionFactory(
                             dataSourceName, metadata, dataSource, options, build, buildThread, startup));
+        }
+
+        /** Builds the session factory on the calling thread, recorded as the task a build on the executor is. */
+        private SessionFactory buildRecorded() {
+            try {
+                return BackgroundStartupSteps.task(
+                        startup, BackgroundStartupSteps.sessionFactory(dataSourceName), () -> delegate().build());
+            } catch (RuntimeException | Error e) {
+                throw e;
+            } catch (Exception e) {
+                throw new IllegalStateException(
+                        "Failed to build the Hibernate SessionFactory of data source [" + dataSourceName + "]", e);
+            }
         }
     }
 }

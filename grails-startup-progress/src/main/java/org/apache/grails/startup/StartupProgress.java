@@ -33,6 +33,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLongArray;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReadWriteLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * The state of one application start, written by the startup steps and run listener callbacks and read, as
@@ -45,6 +48,13 @@ import java.util.concurrent.atomic.AtomicLongArray;
  * thread it ran on, as are the waits of one thread for another's task, so the report can show what ran in
  * parallel with the start and what the start had to wait for. Any thread may record; each record is written
  * by the thread whose work it is, and read by the thread answering a poll.</p>
+ *
+ * <p>What is recorded is the start as Spring Boot times it: nothing is recorded once the application has started,
+ * the moment Spring Boot measures its {@code Started ... in} time to, on any thread. Work under way then, such as a
+ * bean another thread is still creating, is reported as it was at that moment, running, with the time it had taken so
+ * far, and what it does afterwards changes nothing, so the report reads the same however late it is asked for.
+ * Before then, every bean created on another thread than the starting one is work of that thread, whether Spring
+ * creates it in the background or a thread of the application creates it when it first needs it.</p>
  */
 final class StartupProgress {
 
@@ -115,6 +125,15 @@ final class StartupProgress {
     private final AtomicInteger workIds = new AtomicInteger();
     private final Thread startingThread = Thread.currentThread();
 
+    /**
+     * Shared by every change to what is recorded, and held alone to stop recording, so that no change is still being
+     * made, or begins, once the application has started.
+     */
+    private final ReadWriteLock recordingLock = new ReentrantReadWriteLock();
+
+    /** Whether what happens is still recorded, which it is until the application has started. */
+    private volatile boolean recording = true;
+
     private volatile Phase phase = Phase.PREPARING;
     private volatile Phase failedPhase;
     private volatile String activity;
@@ -150,6 +169,35 @@ final class StartupProgress {
         return phase != Phase.READY;
     }
 
+    /** Whether what happens is still recorded, which it is until the application has started. */
+    boolean isRecording() {
+        return recording && phase != Phase.READY;
+    }
+
+    /**
+     * Makes a change to what is recorded, unless the application has started, and says whether it was made. A
+     * change made here is complete before the application is said to have started, and none is made after.
+     */
+    private boolean record(Runnable change) {
+        Lock lock = recordingLock.readLock();
+        lock.lock();
+        try {
+            if (!recording) {
+                return false;
+            }
+            change.run();
+            return true;
+        }
+        finally {
+            lock.unlock();
+        }
+    }
+
+    /** The moment the times of work still under way are measured to: now, or once the application has started, then. */
+    private long measuredTo(long now) {
+        return recording ? now : startedNanos;
+    }
+
     void loadingDefinitions() {
         advanceTo(Phase.LOADING_DEFINITIONS);
     }
@@ -181,26 +229,29 @@ final class StartupProgress {
     }
 
     /**
-     * Records a created bean with the time spent creating it, not counting the beans created on its behalf nor
-     * the time spent waiting for the work of other threads.
+     * Records a created bean with the time spent creating it, not counting the beans created on its behalf, the
+     * tasks run while it was created, which are reported with times of their own, nor the time spent waiting for the
+     * work of other threads.
      *
      * @param thread the thread that created it
      */
     void beanCreated(String beanName, long durationNanos, String thread) {
-        Set<String> expected = expectedBeans;
-        if (createdBeans.add(beanName) && expected != null && expected.contains(beanName)) {
-            createdExpectedBeans.incrementAndGet();
-        }
-        synchronized (slowestBeans) {
-            if (slowestBeans.size() < SLOWEST_BEAN_LIMIT || durationNanos > slowestBeans.get(slowestBeans.size() - 1).nanos) {
-                slowestBeans.removeIf(timing -> timing.name.equals(beanName));
-                slowestBeans.add(new BeanTiming(beanName, durationNanos, thread));
-                slowestBeans.sort(Comparator.comparingLong(BeanTiming::nanos).reversed());
-                if (slowestBeans.size() > SLOWEST_BEAN_LIMIT) {
-                    slowestBeans.remove(slowestBeans.size() - 1);
+        record(() -> {
+            Set<String> expected = expectedBeans;
+            if (createdBeans.add(beanName) && expected != null && expected.contains(beanName)) {
+                createdExpectedBeans.incrementAndGet();
+            }
+            synchronized (slowestBeans) {
+                if (slowestBeans.size() < SLOWEST_BEAN_LIMIT || durationNanos > slowestBeans.get(slowestBeans.size() - 1).nanos) {
+                    slowestBeans.removeIf(timing -> timing.name.equals(beanName));
+                    slowestBeans.add(new BeanTiming(beanName, durationNanos, thread));
+                    slowestBeans.sort(Comparator.comparingLong(BeanTiming::nanos).reversed());
+                    if (slowestBeans.size() > SLOWEST_BEAN_LIMIT) {
+                        slowestBeans.remove(slowestBeans.size() - 1);
+                    }
                 }
             }
-        }
+        });
     }
 
     /**
@@ -209,9 +260,11 @@ final class StartupProgress {
      */
     Work taskStarted() {
         Work task = new Work(workIds.incrementAndGet(), Kind.TASK, !isStartingThread());
-        if (tasks.size() < TASK_LIMIT) {
-            tasks.add(task);
-        }
+        record(() -> {
+            if (tasks.size() < TASK_LIMIT) {
+                tasks.add(task);
+            }
+        });
         return task;
     }
 
@@ -221,9 +274,11 @@ final class StartupProgress {
      */
     Work backgroundBeanStarted() {
         Work bean = new Work(workIds.incrementAndGet(), Kind.BEAN, true);
-        if (backgroundBeans.size() < BACKGROUND_BEAN_LIMIT) {
-            backgroundBeans.add(bean);
-        }
+        record(() -> {
+            if (backgroundBeans.size() < BACKGROUND_BEAN_LIMIT) {
+                backgroundBeans.add(bean);
+            }
+        });
         return bean;
     }
 
@@ -232,12 +287,16 @@ final class StartupProgress {
      *
      * @param waiter the work the calling thread is doing while it waits, or {@code null} when it does none that is
      *               recorded
+     * @param bean the bean the calling thread is creating while it waits, the innermost when it creates one for
+     *             another, or {@code null} when it creates none
      */
-    Wait waitStarted(Work waiter) {
-        Wait wait = new Wait(Thread.currentThread().getName(), isStartingThread(), waiter, System.nanoTime());
-        if (waits.size() < WAIT_LIMIT) {
-            waits.add(wait);
-        }
+    Wait waitStarted(Work waiter, String bean) {
+        Wait wait = new Wait(Thread.currentThread().getName(), isStartingThread(), waiter, bean, System.nanoTime());
+        record(() -> {
+            if (waits.size() < WAIT_LIMIT) {
+                waits.add(wait);
+            }
+        });
         return wait;
     }
 
@@ -259,6 +318,10 @@ final class StartupProgress {
         if (idleSince == 0 || backgroundBeans.isEmpty()) {
             return;
         }
+        record(() -> recordBackgroundBeansWait(idleSince));
+    }
+
+    private void recordBackgroundBeansWait(long idleSince) {
         startingThreadIdleSince = 0;
         List<Work> awaited = new ArrayList<>();
         long firstStart = Long.MAX_VALUE;
@@ -277,8 +340,8 @@ final class StartupProgress {
         }
         long start = awaited.isEmpty() ? lastEnd : Math.max(idleSince, firstStart);
         if (lastEnd - start >= TimeUnit.MILLISECONDS.toNanos(1) && waits.size() < WAIT_LIMIT) {
-            Wait wait = new Wait(startingThread.getName(), true, null, start);
-            wait.described(BACKGROUND_BEANS);
+            Wait wait = new Wait(startingThread.getName(), true, null, null, start);
+            wait.description = BACKGROUND_BEANS;
             wait.awaited = List.copyOf(awaited);
             wait.endNanos = lastEnd;
             waits.add(wait);
@@ -297,11 +360,20 @@ final class StartupProgress {
 
     /**
      * Records that the application has started, which is the moment Spring Boot measures the time it
-     * reports the application started in to, before the application runners run.
+     * reports the application started in to, before the application runners run, and stops recording: it waits for
+     * a change being made to what is recorded, and no change is made from then on.
      */
     void started() {
-        if (startedNanos == 0) {
-            startedNanos = System.nanoTime();
+        Lock lock = recordingLock.writeLock();
+        lock.lock();
+        try {
+            if (startedNanos == 0) {
+                startedNanos = System.nanoTime();
+            }
+            recording = false;
+        }
+        finally {
+            lock.unlock();
         }
     }
 
@@ -386,7 +458,7 @@ final class StartupProgress {
     }
 
     private String toJson(Phase current, boolean showDetails, boolean signInForDetails) {
-        long now = System.nanoTime();
+        long now = measuredTo(System.nanoTime());
         StringBuilder json = new StringBuilder(512).append('{');
         member(json, "runId").append(string(runId)).append(',');
         member(json, "application").append(string(applicationName)).append(',');
@@ -529,6 +601,9 @@ final class StartupProgress {
             member(json, "thread").append(string(wait.thread)).append(',');
             if (wait.waiter != null) {
                 member(json, "waiter").append(wait.waiter.id).append(',');
+            }
+            if (wait.bean != null) {
+                member(json, "bean").append(string(wait.bean)).append(',');
             }
             member(json, "description").append(string(description)).append(',');
             member(json, "tasks").append('[');
@@ -740,9 +815,10 @@ final class StartupProgress {
     /**
      * A piece of work recorded: a task reported with {@link grails.boot.StartupTask}, with what it does, how many
      * items it will do, how many it has done and the one it is doing, or a bean created on another thread than the
-     * starting one; with the thread it runs on, and once it has ended, whether it failed.
+     * starting one; with the thread it runs on, and once it has ended, whether it failed. What it does once the
+     * application has started is not recorded.
      */
-    static final class Work {
+    final class Work {
 
         private final int id;
         private final Kind kind;
@@ -767,25 +843,30 @@ final class StartupProgress {
         }
 
         void described(String value) {
-            description = value;
+            record(() -> description = value);
         }
 
         void totalled(String value) {
+            int parsed;
             try {
-                total = Integer.parseInt(value);
+                parsed = Integer.parseInt(value);
             }
             catch (NumberFormatException ex) {
-                total = -1;
+                parsed = -1;
             }
+            int counted = parsed;
+            record(() -> total = counted);
         }
 
         void itemStarted(String name) {
-            item = name;
+            record(() -> item = name);
         }
 
         void itemEnded() {
-            completed.incrementAndGet();
-            item = null;
+            record(() -> {
+                completed.incrementAndGet();
+                item = null;
+            });
         }
 
         /**
@@ -793,49 +874,51 @@ final class StartupProgress {
          * could not be created, as the class's {@code toString()}.
          */
         void failedWith(String type) {
-            exception = type != null && type.startsWith("class ") ? type.substring("class ".length()) : type;
+            String name = type != null && type.startsWith("class ") ? type.substring("class ".length()) : type;
+            record(() -> exception = name);
         }
 
         void failureMessage(String value) {
-            message = value;
+            record(() -> message = value);
         }
 
         void ended() {
-            item = null;
-            endNanos = System.nanoTime();
+            record(() -> {
+                item = null;
+                endNanos = System.nanoTime();
+            });
         }
     }
 
     /**
-     * A thread waiting for another's task: which thread, the work it was doing, what it waited for and for how
-     * long.
+     * A thread waiting for another's task: which thread, the work it was doing and the bean it was creating, what it
+     * waited for and for how long. What it does once the application has started is not recorded.
      */
-    static final class Wait {
+    final class Wait {
 
         private final String thread;
         private final boolean byStartingThread;
         private final Work waiter;
+        private final String bean;
         private final long startNanos;
         private volatile String description;
         private volatile List<Work> awaited;
         private volatile long endNanos;
 
-        private Wait(String thread, boolean byStartingThread, Work waiter, long startNanos) {
+        private Wait(String thread, boolean byStartingThread, Work waiter, String bean, long startNanos) {
             this.thread = thread;
             this.byStartingThread = byStartingThread;
             this.waiter = waiter;
+            this.bean = bean;
             this.startNanos = startNanos;
         }
 
         void described(String value) {
-            description = value;
+            record(() -> description = value);
         }
 
-        /** Ends the wait, and returns how long it lasted. */
-        long ended() {
-            long end = System.nanoTime();
-            endNanos = end;
-            return end - startNanos;
+        void ended() {
+            record(() -> endNanos = System.nanoTime());
         }
     }
 

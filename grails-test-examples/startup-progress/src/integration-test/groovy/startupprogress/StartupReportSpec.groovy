@@ -54,37 +54,12 @@ class StartupReportSpec extends Specification {
     }
 
     void 'the report has, as data, the work other threads did while the application started and the start waiting for it'() {
-        given: 'a price cache that takes longer to warm than the rest of the start takes to reach BootStrap'
-        int port = freePort()
-        Throwable failure = null
-
-        when: 'the application starts on a thread of its own, with the report and its details'
-        Thread runner = Thread.start('startup-progress-app') {
-            try {
-                context = GrailsApp.run(Application,
-                        "--server.port=${port}".toString(),
-                        '--grails.startup.progress.endpoint.enabled=true',
-                        '--grails.startup.progress.showDetails=true',
-                        '--startup.demo.delay.priceCache=8s')
-            }
-            catch (Throwable ex) {
-                failure = ex
-            }
-        }
-        runner.join(TimeUnit.MINUTES.toMillis(2))
-
-        and: 'the report is read as data by a client signed in with the address in the log'
-        String address = (log.toString('UTF-8') =~ /Startup report is at (\S+)/)[0][1] as String
-        URI signIn = URI.create(address)
-        Map signedIn = request(port, "${signIn.rawPath}?${signIn.rawQuery}", 'text/html', null)
-        String cookie = (signedIn.setCookie as String).split(';')[0]
-        Map report = new JsonSlurper().parseText(request(port, REPORT_PATH, 'application/json', cookie).body as String) as Map
+        when: 'the application starts with a price cache that takes longer to warm than the rest of the start takes to reach BootStrap'
+        Map report = startAndReadReport('--startup.demo.delay.priceCache=8s')
         Map parallel = report.parallel as Map
         List<Map> work = parallel.tasks as List<Map>
 
         then: 'the application started, and the report names the thread that started it'
-        failure == null
-        signedIn.status == 302
         report.phase == 'READY'
         parallel.startingThread == 'startup-progress-app'
 
@@ -126,12 +101,67 @@ class StartupReportSpec extends Specification {
         Map initializing = (report.phases as List<Map>).find { it.name == 'INITIALIZING' }
         warming.endMillis <= initializing.startMillis || waits.any { it.tasks == [warming.id] }
 
+        and: 'a wait names the bean the start was creating when it began, and BootStrap, which creates none, names none'
+        waits.findAll { it.description == 'Mapping the domain classes' }.every { it.bean == 'hibernateDatastore' }
+        waits.findAll { it.tasks == [warming.id] }.every { !it.containsKey('bean') }
+
         and: 'the tasks of the starting thread are listed as they always were'
         Map seeding = (report.tasks as List<Map>).find { it.description == 'Seeding the catalog' }
         seeding.completed == 3
         seeding.total == 3
         seeding.running == false
         seeding.thread == parallel.startingThread
+    }
+
+    void 'without grails.gorm.hibernate.asyncBootstrap the report has the mapping and the build of the session factory as tasks of the starting thread'() {
+        when: 'the application starts with the setting turned off'
+        Map report = startAndReadReport('--grails.gorm.hibernate.asyncBootstrap=false')
+        Map parallel = report.parallel as Map
+        List<Map> tasks = report.tasks as List<Map>
+        Map mapping = tasks.find { it.description == 'Mapping the domain classes' }
+        Map sessionFactory = tasks.find { it.description == 'Building the session factory of data source [default]' }
+
+        then: 'the domain classes were mapped, then the session factory built, on the thread that started the application'
+        report.phase == 'READY'
+        [mapping, sessionFactory].every { Map task ->
+            task.thread == parallel.startingThread && task.status == 'DONE' && task.total == -1 && task.completed == 0
+        }
+        sessionFactory.startMillis >= mapping.endMillis
+
+        and: 'neither is work of another thread, and the start waited for neither'
+        !(parallel.tasks as List<Map>).any { it.id in [mapping.id, sessionFactory.id] }
+        !(parallel.waits as List<Map>).any { it.description in [mapping.description, sessionFactory.description] }
+
+        and: 'the work the application hands to other threads of its own still runs on them'
+        (parallel.tasks as List<Map>).find { it.description == 'Warming the price cache' }.thread == 'price-cache-warmer'
+    }
+
+    /**
+     * Starts the application on a thread of its own, with the report and its details and the given arguments, and
+     * reads the report as data once it is ready, as a client signed in with the address in the log.
+     */
+    private Map startAndReadReport(String... arguments) {
+        int port = freePort()
+        Throwable failure = null
+        Thread runner = Thread.start('startup-progress-app') {
+            try {
+                context = GrailsApp.run(Application, ([
+                        "--server.port=${port}".toString(),
+                        '--grails.startup.progress.endpoint.enabled=true',
+                        '--grails.startup.progress.showDetails=true'] + (arguments as List<String>)) as String[])
+            }
+            catch (Throwable ex) {
+                failure = ex
+            }
+        }
+        runner.join(TimeUnit.MINUTES.toMillis(2))
+        assert failure == null
+        String address = (log.toString('UTF-8') =~ /Startup report is at (\S+)/)[0][1] as String
+        URI signIn = URI.create(address)
+        Map signedIn = request(port, "${signIn.rawPath}?${signIn.rawQuery}", 'text/html', null)
+        assert signedIn.status == 302
+        String cookie = (signedIn.setCookie as String).split(';')[0]
+        new JsonSlurper().parseText(request(port, REPORT_PATH, 'application/json', cookie).body as String) as Map
     }
 
     private static Map request(int port, String path, String accept, String cookie) {
