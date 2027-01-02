@@ -469,7 +469,7 @@ With the setting, the Hibernate plugin maps the domain classes on a thread of it
 
 ===== Required Actions
 
-None. An application that turns the setting on makes sure that the `mapping` and `constraints` blocks of its domain classes, and the closures of `grails.gorm.default.mapping` and `grails.gorm.default.constraints`, do not look up beans of the application context: with the setting they run before the application context has created its beans.
+None. An application that turns the setting on makes sure that the `mapping` and `constraints` blocks of its domain classes, and the closures of `grails.gorm.default.mapping` and `grails.gorm.default.constraints`, do not look up beans of the application context: with the setting they run before the application context has created its beans. An application whose blocks do look up beans leaves the setting off.
 
 [[upgradingStartupProgressParallel]]
 ==== 23. The Startup Progress Shows the Work of Other Threads
