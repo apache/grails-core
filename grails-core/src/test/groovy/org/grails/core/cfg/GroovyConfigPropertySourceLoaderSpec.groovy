@@ -81,6 +81,54 @@ environments {
         'runtime.groovy'     | 'spring.config.activate.on-profile' | "spring.config.activate.'on-profile' = 'prod'"
     }
 
+    void '#fileName is evaluated once when no runtime file is beside it'() {
+        given:
+        String evaluations = "groovy.config.evaluations.${UUID.randomUUID()}"
+        File configFile = new File(configDirectory, fileName)
+        configFile.text = countEvaluations(evaluations) + "sample.message = 'loaded'"
+
+        when:
+        def sources = new GroovyConfigPropertySourceLoader().load(fileName, new FileSystemResource(configFile))
+
+        then:
+        Integer.getInteger(evaluations) == 1
+        new PropertySourcesConfig(sources.first()).getProperty('sample.message') == 'loaded'
+
+        where:
+        fileName << ['application.groovy', 'application-dev.groovy', 'plugin.groovy', 'runtime.groovy', 'custom.groovy']
+    }
+
+    void '#runtimeFileName is evaluated once and merged over #fileName'() {
+        given:
+        String applicationEvaluations = "groovy.config.evaluations.${UUID.randomUUID()}"
+        String runtimeEvaluations = "groovy.config.evaluations.${UUID.randomUUID()}"
+        File applicationFile = new File(configDirectory, fileName)
+        applicationFile.text = countEvaluations(applicationEvaluations) + """
+sample.message = 'application'
+sample.applicationOnly = 'application'
+"""
+        new File(configDirectory, runtimeFileName).text = countEvaluations(runtimeEvaluations) + """
+sample.message = 'runtime'
+sample.runtimeOnly = 'runtime'
+"""
+
+        when:
+        def sources = new GroovyConfigPropertySourceLoader().load(fileName, new FileSystemResource(applicationFile))
+        def config = new PropertySourcesConfig(sources.first())
+
+        then:
+        Integer.getInteger(applicationEvaluations) == 1
+        Integer.getInteger(runtimeEvaluations) == 1
+        config.getProperty('sample.message') == 'runtime'
+        config.getProperty('sample.applicationOnly') == 'application'
+        config.getProperty('sample.runtimeOnly') == 'runtime'
+
+        where:
+        fileName                 | runtimeFileName
+        'application.groovy'     | 'runtime.groovy'
+        'application-dev.groovy' | 'runtime-dev.groovy'
+    }
+
     void "test loading multiple configuration files"() {
         setup:
         Resource inputStreamWithDsl = new FileSystemResource(getClass().getClassLoader().getResource("test-application.groovy").getFile())
@@ -102,6 +150,10 @@ environments {
         config.getProperty("foo.bar", String.class) == "test"
         config.getProperty("userHomeVar", String.class)
 
+    }
+
+    private static String countEvaluations(String counter) {
+        "System.setProperty('${counter}', String.valueOf(Integer.getInteger('${counter}', 0) + 1))\n"
     }
 
 }
