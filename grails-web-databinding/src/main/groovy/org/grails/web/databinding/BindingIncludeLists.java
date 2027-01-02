@@ -43,6 +43,7 @@ import grails.core.GrailsApplication;
 import grails.util.Environment;
 import grails.util.Holders;
 import org.grails.config.NavigableMap;
+import org.grails.databinding.FieldLookups;
 
 /**
  * The properties data binding binds on a type: the include list Grails generates for a domain class
@@ -442,20 +443,12 @@ public final class BindingIncludeLists {
 
     /** A public field of the class or of the nearest superclass that declares it. */
     private static Field getPublicField(final Class objectClass, final String fieldName) {
-        try {
-            return objectClass.getField(fieldName);
-        } catch (NoSuchFieldException ignored) {
-            return null;
-        }
+        return FieldLookups.publicField(objectClass, fieldName);
     }
 
     private static Field getPublicDeclaredField(final Class objectClass, final String fieldName) {
-        try {
-            final Field field = objectClass.getDeclaredField(fieldName);
-            return Modifier.isPublic(field.getModifiers()) ? field : null;
-        } catch (NoSuchFieldException ignored) {
-            return null;
-        }
+        final Field field = FieldLookups.declaredField(objectClass, fieldName);
+        return field != null && Modifier.isPublic(field.getModifiers()) ? field : null;
     }
 
     /**
