@@ -509,3 +509,35 @@ Such a change log failed with a `MissingMethodException` before. A change log th
 ===== Required Actions
 
 None.
+
+[[upgradingCustomMetaClassLookup]]
+==== 25. Groovy No Longer Looks for Custom Metaclasses While an Application Runs
+
+Each time Groovy creates the metaclass of a class, it first looks for a custom metaclass that replaces the standard one: a class named `groovy.runtime.metaclass.<class name>MetaClass`, such as `groovy.runtime.metaclass.com.example.BookMetaClass` for `com.example.Book`. Almost no application has one, so almost every lookup finds nothing, and a lookup that finds nothing searches every jar and directory of the class path before it gives up. An application creates the metaclasses of thousands of classes as it starts, and in a large application these lookups took a noticeable part of the startup time.
+
+An application now turns the lookup off once it has read its configuration files, and turns it back on when it stops, unless its class path has a `groovy.runtime.metaclass` package. An application with custom metaclasses in its own sources, or in a jar with directory entries, as Gradle and Maven build them, keeps them without a change. The unit tests of an application, which start no application, are not affected.
+
+===== Required Actions
+
+None for most applications. An application whose custom metaclasses are in a jar stored without directory entries, which the check cannot see, keeps the lookup on with the `grails.groovy.customMetaClassLookup` setting:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    groovy:
+        customMetaClassLookup: true
+----
+
+Setting it to `false` turns the lookup off even when the class path has a `groovy.runtime.metaclass` package, for an application that has one without using it.
+
+[[upgradingMacOsWatcherModificationTime]]
+==== 26. On macOS, Reloading Notices a Changed File by Its Modification Time and Size
+
+When an application runs in development mode on macOS with `io.methvin:directory-watcher` on its class path, the watcher that reloads changed source files keeps a value for every file under `grails-app`, `src/main/groovy`, `src/main/java` and the directories plugins watch, and reports a file whose value differs when macOS says something in its directory changed. That value was a hash of the file's content, so the application read every source file once it had started, on the thread that started it, which took about a second in a large application, and again read every file under a directory each time one of them changed. The value is now the file's modification time and size, which one read of the file's attributes gives.
+
+A file written again with the same content, such as a file saved without a change or touched, is now reported as changed and recompiled, as the JDK watch service reports it on Linux and Windows.
+
+===== Required Actions
+
+None. APFS, the file system macOS formats its disks with, keeps modification times to the nanosecond. On a volume whose file system keeps them more coarsely, such as HFS+, which keeps them to the second, an edit that leaves a file's size and its modification time unchanged is not noticed; save the file again.

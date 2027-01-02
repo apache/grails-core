@@ -101,6 +101,11 @@
             "defaultValue": false
         },
         {
+            "name": "grails.groovy.customMetaClassLookup",
+            "type": "java.lang.Boolean",
+            "description": "Whether Groovy looks for a custom metaclass, a class named groovy.runtime.metaclass.<class name>MetaClass, each time it creates the metaclass of a class. Unset, the application turns the lookup off while it runs unless the class path has a groovy.runtime.metaclass package; true keeps the lookup on, as an application whose custom metaclasses are in a jar stored without directory entries needs, and false turns it off whatever the class path has."
+        },
+        {
             "name": "grails.spring.bean.packages",
             "type": "java.util.List<java.lang.String>",
             "description": "List of packages to scan for Spring beans.",

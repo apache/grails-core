@@ -455,6 +455,17 @@ interface Settings {
      */
     String SETTING_SKIP_BOOTSTRAP = 'grails.bootstrap.skip'
     /**
+     * Whether Groovy looks for a custom metaclass, a class named
+     * {@code groovy.runtime.metaclass.<class name>MetaClass}, each time it creates the metaclass of a
+     * class. Unset, the application turns the lookup off while it runs unless the class path has a
+     * {@code groovy.runtime.metaclass} package; {@code true} leaves the lookup on, and {@code false}
+     * turns it off whatever the class path has.
+     *
+     * @since 10.0
+     */
+    String GROOVY_CUSTOM_METACLASS_LOOKUP = 'grails.groovy.customMetaClassLookup'
+
+    /**
      * Whether to load cors configuration via a filter (true) or interceptor(false)
      */
     String SETTING_CORS_FILTER = 'grails.cors.filter'

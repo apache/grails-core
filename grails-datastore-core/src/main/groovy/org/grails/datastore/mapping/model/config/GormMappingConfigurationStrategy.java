@@ -55,8 +55,8 @@ import org.grails.datastore.mapping.model.types.EmbeddedCollection;
 import org.grails.datastore.mapping.model.types.ManyToMany;
 import org.grails.datastore.mapping.model.types.OneToOne;
 import org.grails.datastore.mapping.model.types.ToOne;
+import org.grails.datastore.mapping.reflect.BeanPropertyTypes;
 import org.grails.datastore.mapping.reflect.ClassPropertyFetcher;
-import org.grails.datastore.mapping.reflect.ReflectionUtils;
 
 import static org.grails.datastore.mapping.model.config.GormProperties.BELONGS_TO;
 import static org.grails.datastore.mapping.model.config.GormProperties.EMBEDDED;
@@ -607,7 +607,7 @@ public class GormMappingConfigurationStrategy implements MappingConfigurationStr
         if (!forceUnidirectional(property, mappedBy)) {
             if (relatedClassRelationships != null && !relatedClassRelationships.isEmpty()) {
 
-                PropertyDescriptor[] descriptors = ReflectionUtils.getPropertiesOfType(entity.getJavaClass(), propType);
+                int propertiesOfType = BeanPropertyTypes.countPropertiesAssignableFrom(entity.getJavaClass(), propType);
                 relatedClassPropertyName = findOneToManyThatMatchesType(entity, property, relatedClassRelationships, mappedBy, relatedCpf);
 
                 Object mappedByValue = relatedClassPropertyName != null ? mappedBy.get(relatedClassPropertyName) : null;
@@ -619,7 +619,7 @@ public class GormMappingConfigurationStrategy implements MappingConfigurationStr
 
                     // if there is only one property on many-to-one side of the relationship then
                     // try to establish if it is bidirectional
-                    if (descriptors.length == 1 && isNotMappedToDifferentProperty(property, relatedClassPropertyName, mappedBy)) {
+                    if (propertiesOfType == 1 && isNotMappedToDifferentProperty(property, relatedClassPropertyName, mappedBy)) {
                         if (StringUtils.hasText(relatedClassPropertyName)) {
                             // get the type of the property
                             PropertyDescriptor potentialProperty = relatedCpf.getPropertyDescriptor(relatedClassPropertyName);
@@ -633,7 +633,7 @@ public class GormMappingConfigurationStrategy implements MappingConfigurationStr
                     // if there is more than one property on the many-to-one side then we need to either
                     // find out if there is a mappedBy property or whether a convention is used to decide
                     // on the mapping property
-                    else if (descriptors.length > 1) {
+                    else if (propertiesOfType > 1) {
                         if (mappedBy.containsValue(property.getName())) {
                             for (Object o : mappedBy.keySet()) {
                                 String mappedByPropertyName = (String) o;
