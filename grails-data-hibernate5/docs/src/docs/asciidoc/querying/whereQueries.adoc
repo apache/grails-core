@@ -210,12 +210,12 @@ The following table described how each comparison operator maps onto each criter
 |===
 
 Operator,Criteria Method,Description
-*==*,eqProperty,Equal to
-*!=*,neProperty,Not equal to
-*>*,gtProperty,Greater than
-*<*,ltProperty,Less than
-*>=*,geProperty,Greater than or equal to
-*<=*,leProperty,Less than or equal to
+*`==`*,eqProperty,Equal to
+*`!=`*,neProperty,Not equal to
+*`>`*,gtProperty,Greater than
+*`<`*,ltProperty,Less than
+*`>=`*,geProperty,Greater than or equal to
+*`<=`*,leProperty,Less than or equal to
 |===
 
 
@@ -264,12 +264,12 @@ The following table shows which operator maps onto which criteria method for eac
 |===
 
 Operator,Criteria Method,Description
-*==*,sizeEq,The collection size is equal to
-*!=*,sizeNe,The collection size is not equal to
-*>*,sizeGt,The collection size is greater than
-*<*,sizeLt,The collection size is less than
-*>=*,sizeGe,The collection size is greater than or equal to
-*<=*,sizeLe,The collection size is less than or equal to
+*`==`*,sizeEq,The collection size is equal to
+*`!=`*,sizeNe,The collection size is not equal to
+*`>`*,sizeGt,The collection size is greater than
+*`<`*,sizeLt,The collection size is less than
+*`>=`*,sizeGe,The collection size is greater than or equal to
+*`<=`*,sizeLe,The collection size is less than or equal to
 |===
 
 
