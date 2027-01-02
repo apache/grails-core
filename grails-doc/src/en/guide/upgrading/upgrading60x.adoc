@@ -1685,6 +1685,18 @@ Before 7.0.19, an application using `DISCRIMINATOR` multi-tenancy could start an
 
 In 7.0.19, the datastore rejects the mapping at startup with a `MappingException` that names the domain class and property. No setting restores the previous behavior. Before upgrading, migrate the tenant identifier and its data to a single column with the default column name for the property (for example, `firm_id` for `firmId`).
 
+==== In-memory datastore: `max: 0` returns an empty page
+
+With the GORM in-memory datastore used in unit tests, `Book.findAllByAuthor(author, [offset: 1, max: 0])` could return matching books even though the requested page size was zero (issue https://github.com/apache/grails-core/issues/17570[#17570]). As of Grails 7.0.19 it returns an empty list. If a test needs rows, use a positive `max`, or omit `max` for an unlimited result.
+
+A count query such as `Book.countByAuthor(author, [max: 0])` still returns the total number of matching books. In contrast, `criteria.projections { count() }.list(max: 0)` requests a page of projected rows, so its result is `[]`, not a list containing the total.
+
+With `max: 0`, a `findBy` dynamic finder, a criteria `get` for an instance, and a where-query `find` now return `null` instead of a matching instance. Omit `max: 0` from `findOrCreateBy` and `findOrSaveBy` when the finder should reuse an existing match. Otherwise `findOrCreateBy` returns a new, unsaved instance, and `findOrSaveBy` can persist a second matching row.
+
+A criteria `get` that requests only aggregates still returns their values: for example, `min('age')` and `max('age')` together return the minimum and maximum as a pair. A criteria `list` with the same projections and zero limit returns `[]`.
+
+In in-memory tests, `criteria.max(0).updateAll(...)` and `criteria.max(0).deleteAll()` now affect zero rows, even when rows match. Omit `.max(0)` if the bulk write should affect all matches.
+
 ==== In-memory datastore: a block on an association that is mapped under another key
 
 With the in-memory datastore of GORM, the one that unit tests use, an association block in a criteria query, such as `Owner.createCriteria().list { holder { eq('name', 'h1') } }`, read the association under its property name, so it found no owner when the mapping stored the association under another key, as in `static mapping = { holder key: 'stored_holder' }` (issue https://github.com/apache/grails-core/issues/17112[#17112]). As of Grails 7.0.19 it reads the association under the key of its mapping, as any other property is read.

@@ -1098,6 +1098,14 @@ Before 7.0.19, an application using `DISCRIMINATOR` multi-tenancy could start an
 
 In 7.0.19, the datastore rejects the mapping at startup with a `MappingException` that names the domain class and property. No setting restores the previous behavior. Before upgrading, migrate the tenant identifier and its data to a single column with the default column name for the property (for example, `firm_id` for `firmId`).
 
+## In-memory datastore: `max: 0` returns an empty page
+
+- Check unit tests that use the GORM in-memory datastore. A finder such as `Book.findAllByAuthor(author, [offset: 1, max: 0])` could return books before 7.0.19; now expect an empty list. If the test needs rows, use a positive `max` or omit the limit.
+- To get the total number of matches, use a count query such as `Book.countByAuthor(author, [max: 0])`, which still returns that number. Do not expect the total from `criteria.projections { count() }.list(max: 0)`: it returns an empty page of projected rows.
+- With `max: 0`, expect `null` from a `findBy` dynamic finder, a criteria `get` for an instance, or a where-query `find`. Omit the zero limit from `findOrCreateBy` and `findOrSaveBy` to reuse an existing match: otherwise the former returns a new, unsaved instance and the latter can save a duplicate.
+- A criteria `get` that requests only aggregates still returns the aggregate value or tuple; a `list` with the same projections and zero limit returns `[]`.
+- Check in-memory bulk writes: `updateAll` and `deleteAll` on detached criteria limited by `.max(0)` now affect zero rows. Remove `.max(0)` to apply the write to all matches.
+
 ## In-memory datastore: a block on an association that is mapped under another key
 
 An association block in a criteria query on the in-memory datastore, such as `Owner.createCriteria().list { holder { eq('name', 'h1') } }`, read the association under its property name, so it found no owner when the mapping stored it under another key, as in `static mapping = { holder key: 'stored_holder' }`. As of 7.0.19 it reads it under the key of its mapping, and returns the owners the block matches.
