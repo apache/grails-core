@@ -23,6 +23,12 @@
             "defaultValue": false
         },
         {
+            "name": "grails.plugin.databasemigration.parseChangeLogsInBackground",
+            "type": "java.lang.Boolean",
+            "description": "Whether to parse the changelogs run at startup on a thread of their own while the application starts, from when the datasource is created, rather than in the update on start.",
+            "defaultValue": false
+        },
+        {
             "name": "grails.plugin.databasemigration.updateOnStartFileName",
             "type": "java.lang.String",
             "description": "The changelog file name to run at startup. For named datasources uses `changelog-<name>.groovy`.",

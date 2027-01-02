@@ -36,6 +36,7 @@ There are a few configuration options for the plugin. All configurations are pre
 |updateOnStartDefaultSchema |none |the default schema to use when running auto-migrate on start
 |updateOnStartContexts |none |A comma-delimited list of http://www.liquibase.org/manual/contexts[context] names. If specified, only changesets tagged with one of the context names will be run
 |updateAllOnStart |false |if `true` then changesets from the specified list of names will be run at startup for all dataSources. Useful for Grails Multitenancy with Multiple Databases (same db schema)
+|parseChangeLogsInBackground |`false` |if `true`, the changelogs run at startup are parsed on a thread of their own while the application starts, rather than by the update on start (see <<parseChangeLogsInBackground,Parsing the Change Logs in the Background>>)
 |autoMigrateScripts |['RunApp'] |the scripts when running auto-migrate. Useful to run auto-migrate during test phase with: ['RunApp', 'TestApp']
 |excludeObjects |none |A comma-delimited list of database object names to ignore while performing a dbm-gorm-diff or dbm-generate-gorm-changelog
 |includeObjects |none |A comma-delimited list of database object names to look for while performing a dbm-gorm-diff or dbm-generate-gorm-changelog
