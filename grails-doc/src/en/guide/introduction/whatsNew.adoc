@@ -840,15 +840,57 @@ conditions under which a JVM will decline a cache.
 
 ==== Faster Startup Settings
 
-New settings, each off by default, take work off the thread that starts an application:
-`grails.gorm.hibernate.asyncBootstrap` maps the domain classes and builds the session factories of GORM for
-Hibernate in the background, `grails.groovy.metaClassWarmup` creates the Groovy metaclasses of the artefact classes on
-warm-up threads, `grails.classScan.parallel` reads the class files of the application, to find its artefact classes,
-on threads of their own while the plugins are loaded, `grails.plugin.databasemigration.parseChangeLogsInBackground` parses the change logs of the
-database migration plugin's update on start in the background, and `grails.spring.eventListeners.preCheck` has Spring
-look for `@EventListener` methods only on the beans whose classes declare one, leaving out the listeners of
-controllers by default. See <<deploymentFasterStartup,Faster Startup Settings>> for what each does, when it helps,
-what it asks of the application, and how to check that it is in use.
+New settings, each off by default, take work off the thread that starts an application, so that it is done while the
+start goes on. Each is described in <<deploymentFasterStartup,Faster Startup Settings>>, with when it helps, what it
+asks of the application, and how to check that it is in use.
+
+===== Mapping the Domain Classes and Building the Session Factories in the Background
+
+`grails.gorm.hibernate.asyncBootstrap` has GORM for Hibernate 5 and 7 map the domain classes and build the session
+factory of each data source on threads of their own. It shortens the start of an application whose domain model takes
+long to map, or whose session factories take long to build. See
+<<asyncBootstrap,Mapping the Domain Classes and Building the Session Factories in the Background>>.
+
+===== Creating the Metaclasses of the Artefacts in the Background
+
+`grails.groovy.metaClassWarmup` creates the Groovy metaclasses of the artefact classes on warm-up threads, which the
+thread that starts the application then finds created. It helps an application with thousands of artefact classes. See
+<<metaClassWarmup,Creating the Metaclasses of the Artefacts in the Background>>.
+
+===== Reading the Class Files of the Application in Parallel
+
+`grails.classScan.parallel` reads the class files of the application, to find its artefact classes, on threads of
+their own while the plugins are loaded. It helps an application with thousands of classes in its packages. See
+<<parallelClassScan,Reading the Class Files of the Application in Parallel>>.
+
+===== Parsing the Change Logs in the Background
+
+`grails.plugin.databasemigration.parseChangeLogsInBackground` has the database migration plugin parse the change logs
+of its update on start on a thread of their own from when their data source is created. It helps an application that
+updates its database on start from many Groovy change logs. See
+<<parseChangeLogsInBackground,Parsing the Change Logs in the Background>>.
+
+===== Looking for Event Listeners Only Where There Can Be One
+
+`grails.spring.eventListeners.preCheck` has Spring look for `@EventListener` methods only on the beans whose classes
+declare one, and leaves out the listeners of controllers by default. It helps an application with many controllers,
+services and tag libraries, whose classes Spring otherwise searches method by method. See
+<<eventListenerPreCheck,Looking for Event Listeners Only Where There Can Be One>>.
+
+===== Creating Beans in the Background
+
+The same page describes how to have Spring Framework create a bean that takes long to create, and that nothing needs
+while the start goes on, on the `bootstrapExecutor` while the application creates its other beans, and the startup
+progress page shows these beans in the lane of the thread that created them. See
+<<backgroundInit,Creating Beans in the Background>>.
+
+==== Groovy's Lookup of Custom Metaclasses Is Off While an Application Runs
+
+Each time Groovy creates a metaclass it first looks for a custom one, and each lookup that finds nothing searches the
+whole class path. An application now turns that lookup off while it runs, unless its class path has a
+`groovy.runtime.metaclass` package, which shortens the start of a large application without a setting.
+`grails.groovy.customMetaClassLookup` keeps the lookup on, or turns it off, whatever the class path has. See
+<<builtInOptions,Built-in Properties>> and <<deploymentFasterStartup,Faster Startup Settings>>.
 
 ==== Startup Progress Page
 
@@ -874,10 +916,20 @@ starts, in a lane for each thread next to the stages of the start, and how long 
 tells whether running it in parallel made the start any quicker. The JSON report has it under `parallel`. A thread
 that waits for another thread's task reports the wait with the new `grails.boot.StartupWait`, a task that fails says so
 with `StartupTask.failed`, and a task that knows how many items it will do only once it has begun gives the number
-with `StartupTask.setTotal`. GORM for Hibernate reports the mapping of the domain classes and the build of each
+with `StartupTask.setTotal`. A task started while another is running on the same thread is shown within that one
+(see <<startupProgressOwnCode,Reporting Progress from Your Own Code>>). GORM for Hibernate reports the mapping of the domain classes and the build of each
 session factory as tasks whether or not they run in the background, and the time of a bean in the slowest beans leaves
 out the tasks run while it was created. The task of the database migration plugin spans its whole update on start,
 with the reading of the change logs as a task within it. See <<startupProgressParallel,Work Running in Parallel>>.
+
+==== Groovy Change Logs Can Use Their Own Methods
+
+A Groovy change log of the database migration plugin is a Groovy script, and the methods it declares, and the closures
+it assigns to its variables, can now add elements to the change log from within the `databaseChangeLog` closure, so a
+set of columns or changes that several change sets repeat can be written once. Change logs are also parsed faster,
+which shortens the update on start of an application with many of them. See the Database Migration section of the GORM
+for link:{hibernate7Guide}index.html#databaseMigrationGettingStarted[Hibernate 7] and
+link:{hibernate5Guide}index.html#databaseMigrationGettingStarted[Hibernate 5] guides.
 
 ==== Finding Query-Heavy Pages with query-tail
 
