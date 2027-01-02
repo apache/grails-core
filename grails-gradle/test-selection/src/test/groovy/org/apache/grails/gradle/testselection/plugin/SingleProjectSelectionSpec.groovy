@@ -299,6 +299,12 @@ class SingleProjectSelectionSpec extends TestSelectionFunctionalSpec {
         task.escapes() == ['com.example.AlphaSpec'] as Set
         ShadowReport.load(new File(projectDir, 'build/test-selection-shadow.json')).escapes() == [':test': ['com.example.AlphaSpec'] as Set]
         new File(projectDir, 'build/test-selection-shadow.md').text.contains('- :test com.example.AlphaSpec')
+
+        and: 'each test class that ran has its duration, and the report adds them up'
+        task.durations.keySet() == task.executed
+        task.durations.values().every { Long millis -> millis >= 0L }
+        ShadowReport.load(new File(projectDir, 'build/test-selection-shadow.json')).executedMillis() == task.millis(task.executed)
+        new File(projectDir, 'build/test-selection-shadow.md').text =~ /- :test com\.example\.AlphaSpec \(\d+\.\d s\)/
     }
 
     void 'without a selection nothing changes'() {

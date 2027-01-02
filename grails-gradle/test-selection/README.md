@@ -706,24 +706,28 @@ finalizes the test tasks of its group, so it runs after failures too) writes `bu
 ```
 # Test selection shadow report
 
-- Test classes run: 8 in 2 tasks
-- Outside the selection: 6 (75.0% would not have run)
-- Escapes, failed outside the selection: 1
+- Test classes run: 8 in 2 tasks, 41.2 s
+- Outside the selection: 6 (75.0% would not have run), 29.6 s (71.8% of the time)
+- The selection would have run: 2, 11.6 s
+- Escapes, failed outside the selection: 1, 0.8 s
 - Failed inside the selection: 0
+
+Times are the test classes' own, in the test JVMs: without Gradle, compilation or the start of a JVM, and added up over parallel forks.
 
 ## Escapes
 
-- :app:test com.example.PricingServiceSpec
+- :app:test com.example.PricingServiceSpec (0.8 s)
 
 ## Tasks
 
-| Task | Narrowed | Ran | Would run | Outside | Escapes |
-|---|---|---|---|---|---|
-| :app:integrationTest | yes | 3 | 1 | 2 | 0 |
-| :app:test | yes | 5 | 1 | 4 | 1 |
+| Task | Narrowed | Ran | Would run | Outside | Escapes | Time | Would run, time |
+|---|---|---|---|---|---|---|---|
+| :app:integrationTest | yes | 3 | 1 | 2 | 0 | 36.9 s | 10.4 s |
+| :app:test | yes | 5 | 1 | 4 | 1 | 4.3 s | 1.2 s |
 ```
 
-- **Outside the selection**: test classes that ran but would not have run. Their share is the saving.
+- **Outside the selection**: test classes that ran but would not have run. Their share, of the classes and of their
+  time, is the saving.
 - **Escapes**: test classes outside the selection that failed, failures the selection would have hidden. Each one
   points at a rule that is missing or a dependency coverage cannot see; the changed files of that build are the input
   for a new full-run pattern or another fix.
@@ -731,8 +735,12 @@ finalizes the test tasks of its group, so it runs after failures too) writes `bu
 - **Narrowed** `no`: the selection would have run the whole task anyway (a full selection, or unit tests left whole).
 
 A test class counts as failed when one of its tests fails or the class fails as a whole. Nested classes count as
-their outermost class. The JSON keys are `version` (1), `executed`, `outside`, `escapes`, `failedInside` and `tasks`,
-each task with `taskPath`, `narrowed`, `selected`, `executed`, `failed`, `outside` and `escapes`.
+their outermost class. A test class's time is that of its run in the test JVM, from its start to its end, its setup
+and nested classes included; Gradle, compilation and the start of the JVM are not in it, and the times of parallel
+forks add up, so the total is not the build's wall-clock time. The JSON keys are `version` (1), `executed`, `outside`,
+`escapes`, `failedInside`, `executedMillis`, `wouldRunMillis`, `outsideMillis`, `escapesMillis` and `tasks`, each task
+with `taskPath`, `narrowed`, `selected`, `executed`, `failed`, `outside`, `escapes` and `durations` (test class to
+milliseconds; a result written before it existed has none, and its classes count as no time).
 
 Reporting hooks and CI integration
 ----------------------------------
@@ -746,7 +754,7 @@ never fails the build.
 | `onSelection { TestSelection selection -> }` | the selection, after `selectTests` wrote it | aggregator |
 | `onIndex { TestIndex index -> }` | the index, after `testIndex` wrote it | aggregator |
 | `onTestTask { TestTaskSelection task -> }` | what the selection does to a test task (`taskPath`, `outcome`: `NARROWED`, `SKIPPED`, `FULL` or `SHADOW`, `tests`, `dropped`, `reason`, `describe()`) | the task's project |
-| `onShadowReport { ShadowReport report -> }` | the shadow report (`executedCount()`, `outsideCount()`, `escapeCount()`, `caughtCount()`, `savings()`, `escapes()`) | aggregator |
+| `onShadowReport { ShadowReport report -> }` | the shadow report (`executedCount()`, `outsideCount()`, `escapeCount()`, `caughtCount()`, `savings()`, `escapes()`, and the times in milliseconds `executedMillis()`, `wouldRunMillis()`, `outsideMillis()`, `escapesMillis()`, `timeSavings()`) | aggregator |
 
 A hook is serialized into the configuration cache, so it must not call methods or read properties of the build script
 around it; define what it needs inside it. For example, TeamCity service messages:

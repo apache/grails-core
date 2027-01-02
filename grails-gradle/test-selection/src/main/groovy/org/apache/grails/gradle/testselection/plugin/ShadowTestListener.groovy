@@ -25,8 +25,10 @@ import org.gradle.api.tasks.testing.TestListener
 import org.gradle.api.tasks.testing.TestResult
 
 /**
- * Records, in shadow mode, which test classes a test task ran and which failed, and writes them with what the selection
- * would have run as a {@link ShadowTaskResult} when the task's tests finish, failing or not.
+ * Records, in shadow mode, which test classes a test task ran, which failed and how long each took, and writes them with
+ * what the selection would have run as a {@link ShadowTaskResult} when the task's tests finish, failing or not. A
+ * class's duration is that of its suite; a nested class's suite inside it adds nothing, one that is reported on its own
+ * adds its time to its outermost class.
  */
 @CompileStatic
 class ShadowTestListener implements TestListener {
@@ -37,6 +39,7 @@ class ShadowTestListener implements TestListener {
     private final File output
     private final Set<String> executed = new TreeSet<>()
     private final Set<String> failed = new TreeSet<>()
+    private final Map<String, Long> durations = new TreeMap<>()
 
     ShadowTestListener(String taskPath, boolean narrowed, List<String> selected, File output) {
         this.taskPath = taskPath
@@ -51,6 +54,7 @@ class ShadowTestListener implements TestListener {
             synchronized (this) {
                 executed.clear()
                 failed.clear()
+                durations.clear()
             }
         }
     }
@@ -59,9 +63,14 @@ class ShadowTestListener implements TestListener {
     void afterSuite(TestDescriptor suite, TestResult result) {
         if (suite.parent == null) {
             write()
-        } else if (suite.className && result.resultType == TestResult.ResultType.FAILURE) {
+            return
+        }
+        if (suite.className && result.resultType == TestResult.ResultType.FAILURE) {
             // a class that fails as a whole, in a setup method or a static initializer
             record(suite.className, true)
+        }
+        if (suite.className && !insideOwnClass(suite)) {
+            time(suite.className, result.endTime - result.startTime)
         }
     }
 
@@ -84,9 +93,25 @@ class ShadowTestListener implements TestListener {
         }
     }
 
+    /** Whether a suite around this one is of the same outermost class, whose duration covers it. */
+    private static boolean insideOwnClass(TestDescriptor suite) {
+        String outer = ShadowTaskResult.outermost(suite.className)
+        for (TestDescriptor parent = suite.parent; parent != null; parent = parent.parent) {
+            if (parent.className && ShadowTaskResult.outermost(parent.className) == outer) {
+                return true
+            }
+        }
+        false
+    }
+
+    private synchronized void time(String className, long millis) {
+        String test = ShadowTaskResult.outermost(className)
+        durations.put(test, (durations.get(test) ?: 0L) + Math.max(0L, millis))
+    }
+
     private synchronized void write() {
         ShadowTaskResult result = new ShadowTaskResult(taskPath: taskPath, narrowed: narrowed, selected: new TreeSet<String>(selected),
-                executed: new TreeSet<String>(executed), failed: new TreeSet<String>(failed))
+                executed: new TreeSet<String>(executed), failed: new TreeSet<String>(failed), durations: new TreeMap<String, Long>(durations))
         output.parentFile.mkdirs()
         output.setText(result.toJson(), 'UTF-8')
     }

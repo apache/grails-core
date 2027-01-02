@@ -29,7 +29,9 @@ import groovy.transform.CompileStatic
  *
  * <p><b>Stable format.</b> The JSON {@link #toJson()} writes and {@link #fromJson(String)} reads has the keys
  * {@code version} (currently {@value #VERSION}), {@code executed}, {@code outside}, {@code escapes} (counts of test
- * classes), {@code failedInside}, and {@code tasks}, the {@link ShadowTaskResult} of each task. Keys may be added.</p>
+ * classes), {@code failedInside}, {@code executedMillis}, {@code wouldRunMillis}, {@code outsideMillis},
+ * {@code escapesMillis} (the time of those test classes, in milliseconds), and {@code tasks}, the
+ * {@link ShadowTaskResult} of each task. Keys may be added.</p>
  */
 @CompileStatic
 class ShadowReport implements Serializable {
@@ -66,6 +68,32 @@ class ShadowReport implements Serializable {
         (int) tasks.values().sum(0) { ShadowTaskResult r -> r.caught().size() }
     }
 
+    /** The time of every test class that ran, in milliseconds. */
+    long executedMillis() {
+        (long) tasks.values().sum(0L) { ShadowTaskResult r -> r.millis(r.executed) }
+    }
+
+    /** The time of the test classes the selection would have run, in milliseconds. */
+    long wouldRunMillis() {
+        (long) tasks.values().sum(0L) { ShadowTaskResult r -> r.millis(r.wouldRun()) }
+    }
+
+    /** The time of the test classes the selection would have left out, in milliseconds. */
+    long outsideMillis() {
+        (long) tasks.values().sum(0L) { ShadowTaskResult r -> r.millis(r.outside()) }
+    }
+
+    /** The time of the escapes, in milliseconds. */
+    long escapesMillis() {
+        (long) tasks.values().sum(0L) { ShadowTaskResult r -> r.millis(r.escapes()) }
+    }
+
+    /** The share of the time of the test classes that ran that the selection would have left out, 0 when none was taken. */
+    double timeSavings() {
+        long executed = executedMillis()
+        executed ? outsideMillis() / (double) executed : 0d
+    }
+
     /** The share of the test classes that ran that the selection would have left out, 0 when nothing ran. */
     double savings() {
         int executed = executedCount()
@@ -91,6 +119,10 @@ class ShadowReport implements Serializable {
                 outside: outsideCount(),
                 escapes: escapeCount(),
                 failedInside: caughtCount(),
+                executedMillis: executedMillis(),
+                wouldRunMillis: wouldRunMillis(),
+                outsideMillis: outsideMillis(),
+                escapesMillis: escapesMillis(),
                 tasks: tasks.values().collect { ShadowTaskResult r -> r.toMap() },
         ]))
     }
@@ -99,27 +131,40 @@ class ShadowReport implements Serializable {
     String toMarkdown() {
         StringBuilder md = new StringBuilder()
         md << '# Test selection shadow report\n\n'
-        md << "- Test classes run: ${executedCount()} in ${tasks.size()} tasks\n"
-        md << "- Outside the selection: ${outsideCount()} (${String.format(Locale.ROOT, '%.1f', savings() * 100)}% would not have run)\n"
-        md << "- Escapes, failed outside the selection: ${escapeCount()}\n"
+        md << "- Test classes run: ${executedCount()} in ${tasks.size()} tasks, ${seconds(executedMillis())}\n"
+        md << "- Outside the selection: ${outsideCount()} (${percent(savings())} would not have run), ${seconds(outsideMillis())} " +
+                "(${percent(timeSavings())} of the time)\n"
+        md << "- The selection would have run: ${executedCount() - outsideCount()}, ${seconds(wouldRunMillis())}\n"
+        md << "- Escapes, failed outside the selection: ${escapeCount()}, ${seconds(escapesMillis())}\n"
         md << "- Failed inside the selection: ${caughtCount()}\n"
+        md << '\nTimes are the test classes\' own, in the test JVMs: without Gradle, compilation or the start of a JVM, and added up ' +
+                'over parallel forks.\n'
         Map<String, Set<String>> escapes = escapes()
         if (escapes) {
             md << '\n## Escapes\n\n'
             escapes.each { String taskPath, Set<String> tests ->
-                tests.each { String test -> md << "- ${taskPath} ${test}\n" }
+                tests.each { String test -> md << "- ${taskPath} ${test} (${seconds(tasks[taskPath].millis([test]))})\n" }
             }
         }
         if (tasks) {
             md << '\n## Tasks\n\n'
-            md << '| Task | Narrowed | Ran | Would run | Outside | Escapes |\n'
-            md << '|---|---|---|---|---|---|\n'
+            md << '| Task | Narrowed | Ran | Would run | Outside | Escapes | Time | Would run, time |\n'
+            md << '|---|---|---|---|---|---|---|---|\n'
             tasks.each { String taskPath, ShadowTaskResult r ->
                 String wouldRun = r.narrowed ? String.valueOf(r.executed.size() - r.outside().size()) : 'all'
-                md << "| ${taskPath} | ${r.narrowed ? 'yes' : 'no'} | ${r.executed.size()} | ${wouldRun} | ${r.outside().size()} | ${r.escapes().size()} |\n"
+                md << "| ${taskPath} | ${r.narrowed ? 'yes' : 'no'} | ${r.executed.size()} | ${wouldRun} | ${r.outside().size()} | ${r.escapes().size()} | " +
+                        "${seconds(r.millis(r.executed))} | ${seconds(r.millis(r.wouldRun()))} |\n"
             }
         }
         md.toString()
+    }
+
+    private static String seconds(long millis) {
+        "${String.format(Locale.ROOT, '%.1f', millis / 1000d)} s".toString()
+    }
+
+    private static String percent(double share) {
+        "${String.format(Locale.ROOT, '%.1f', share * 100)}%".toString()
     }
 
     static ShadowReport fromJson(String json) {
