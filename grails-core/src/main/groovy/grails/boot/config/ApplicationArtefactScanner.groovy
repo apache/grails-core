@@ -19,6 +19,7 @@
 package grails.boot.config
 
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 
 import grails.boot.config.tools.ClassPathScanner
 import org.grails.compiler.injection.AbstractGrailsArtefactTransformer
@@ -60,8 +61,21 @@ final class ApplicationArtefactScanner {
      * @return The classes that constitute the Grails application
      */
     static Collection<Class> scanApplicationClasses(Class<?> applicationClass, Collection<String> packageNames) {
+        return withTransformedClasses(applicationClass, new ClassPathScanner().scan(applicationClass, packageNames))
+    }
+
+    /**
+     * The classes a scan of the class files relative to the given application class found, together with the classes
+     * registered by Grails artefact transformations, as {@link #scanApplicationClasses(Class, Collection)} returns them.
+     *
+     * @param applicationClass The application class the class files were scanned relative to
+     * @param scanned The classes the scan of the class files found, in the order of the files
+     * @return The classes that constitute the Grails application
+     */
+    @PackageScope
+    static Collection<Class> withTransformedClasses(Class<?> applicationClass, Collection<Class> scanned) {
         Collection<Class> classes = new HashSet<>()
-        classes.addAll(new ClassPathScanner().scan(applicationClass, packageNames))
+        classes.addAll(scanned)
         classes.addAll(loadTransformedClasses(applicationClass.classLoader))
         return classes
     }

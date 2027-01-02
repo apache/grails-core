@@ -106,6 +106,12 @@
             "description": "Whether Groovy looks for a custom metaclass, a class named groovy.runtime.metaclass.<class name>MetaClass, each time it creates the metaclass of a class. Unset, the application turns the lookup off while it runs unless the class path has a groovy.runtime.metaclass package; true keeps the lookup on, as an application whose custom metaclasses are in a jar stored without directory entries needs, and false turns it off whatever the class path has."
         },
         {
+            "name": "grails.classScan.parallel",
+            "type": "java.lang.Boolean",
+            "description": "Whether the application reads the class files of its packages, to find its artefact classes, on a few threads of their own while it loads its plugins, rather than on the thread that starts it once the plugins are loaded. The threads load the classes they find without initializing them, and stop once the scan is done, or when the application context closes or fails to start.",
+            "defaultValue": false
+        },
+        {
             "name": "grails.groovy.metaClassWarmup",
             "type": "java.lang.Boolean",
             "description": "Whether the application creates the Groovy metaclasses of its artefact classes on a few threads of their own while it starts, so that the thread that starts it finds them created. The threads do not initialize the artefact classes, and stop once the application context is refreshed, or when it closes or fails to start.",

@@ -476,6 +476,16 @@ interface Settings {
     String GROOVY_METACLASS_WARMUP = 'grails.groovy.metaClassWarmup'
 
     /**
+     * Whether an application reads the class files of its packages, to find its artefact classes, on a few threads of
+     * their own while it loads its plugins, rather than on the thread that starts it once the plugins are loaded. The
+     * threads load the classes they find without initializing them, and stop once the scan is done, or when the
+     * application context closes or fails to start. Defaults to {@code false}.
+     *
+     * @since 10.0
+     */
+    String CLASS_SCAN_PARALLEL = 'grails.classScan.parallel'
+
+    /**
      * Whether to load cors configuration via a filter (true) or interceptor(false)
      */
     String SETTING_CORS_FILTER = 'grails.cors.filter'
