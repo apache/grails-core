@@ -5861,7 +5861,8 @@ Up to 8.0.2, a where query that calls a function on a property, such as `upper(n
 * A function compared with `null`, as in `lower(name) == value` with a `null` value, is read as `is null` or `is not null`.
 * A criterion built by hand that names any other function throws an `InvalidDataAccessResourceUsageException`.
 * A `like`, `ilike` or `rlike` on the result of `length`, `second`, `hour`, `minute`, `day`, `month` or `year`, such as `year(created) ==~ '201%'`, throws a message that says the function returns a number. Compare the result with a number, or match a pattern on a text property.
-* `updateAll` and `deleteAll` with a function throw, as before.
+* `updateAll` and `deleteAll` with a function throw, as before. A function inside a subquery that a text property is compared with by `==`, `!=`, `>`, `>=`, `<` or `<=` does not make them throw: they compare the property with the text of the criteria object and not with the results of the subquery, so they can write every row that has a value, or none. Read the value first and compare with it.
+* Hibernate 5 is unchanged, and differs here. A `like` on a numeric function does not throw: `year(created) ==~ '202%'` matches the year as text. A function compared with a `null` value, as in `lower(name) == value`, matches no row. A criterion built by hand can also name another function that the database dialect knows.
 
 ==== A Comparison with a Property That Cannot Be Resolved Is Logged
 
