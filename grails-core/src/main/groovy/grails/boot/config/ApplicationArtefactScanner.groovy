@@ -55,12 +55,17 @@ final class ApplicationArtefactScanner {
      * Scans for application classes in the given packages relative to the given application class,
      * including any classes registered by Grails artefact transformations.
      *
+     * <p>The classes come in the order they were found: those the scan found, in the order of the
+     * classpath and of the paths under it, then those registered by the transformations, in the order
+     * they were registered. Code generated ahead of time writes them down in this order, so the same
+     * build generates the same code.</p>
+     *
      * @param applicationClass The application class to scan relative to
      * @param packageNames The package names to scan
      * @return The classes that constitute the Grails application
      */
     static Collection<Class> scanApplicationClasses(Class<?> applicationClass, Collection<String> packageNames) {
-        Collection<Class> classes = new HashSet<>()
+        Collection<Class> classes = new LinkedHashSet<>()
         classes.addAll(new ClassPathScanner().scan(applicationClass, packageNames))
         classes.addAll(loadTransformedClasses(applicationClass.classLoader))
         return classes
