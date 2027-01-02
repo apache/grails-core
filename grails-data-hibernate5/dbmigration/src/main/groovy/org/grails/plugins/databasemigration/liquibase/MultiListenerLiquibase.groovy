@@ -21,6 +21,8 @@ package org.grails.plugins.databasemigration.liquibase
 import groovy.transform.CompileStatic
 
 import liquibase.Liquibase
+import liquibase.changelog.ChangeLogParameters
+import liquibase.changelog.DatabaseChangeLog
 import liquibase.changelog.visitor.ChangeExecListener
 import liquibase.command.CommandScope
 import liquibase.command.core.UpdateCommandStep
@@ -43,8 +45,36 @@ import liquibase.resource.ResourceAccessor
 @CompileStatic
 class MultiListenerLiquibase extends Liquibase {
 
+    /** The file the change log was read from, when it is built from a change log read already. */
+    private final String parsedChangeLogFile
+
+    /** The parameters the change log was read with, when it is built from a change log read already. */
+    private final ChangeLogParameters parsedParameters
+
     MultiListenerLiquibase(String changeLogFile, ResourceAccessor resourceAccessor, Database database) {
         super(changeLogFile, resourceAccessor, database)
+        parsedChangeLogFile = null
+        parsedParameters = null
+        defaultChangeExecListener.addListener(configuredChangeExecListener(database, resourceAccessor))
+        super.setChangeExecListener(defaultChangeExecListener)
+    }
+
+    /**
+     * Updates from a change log read already, from the given file, which it takes in place of reading the file, as it
+     * takes the change log it has read itself. Its change log parameters are those the change log was read with, so
+     * that a parameter set on it reaches the change sets of the change log, as it does once it has read the change
+     * log itself.
+     *
+     * @param changeLogFile the file the change log was read from
+     * @param changeLog the change log read from it
+     * @param resourceAccessor reads the resources of the update
+     * @param database the database to update
+     * @since 10.0
+     */
+    MultiListenerLiquibase(String changeLogFile, DatabaseChangeLog changeLog, ResourceAccessor resourceAccessor, Database database) {
+        super(changeLog, resourceAccessor, database)
+        parsedChangeLogFile = changeLogFile
+        parsedParameters = changeLog.changeLogParameters
         defaultChangeExecListener.addListener(configuredChangeExecListener(database, resourceAccessor))
         super.setChangeExecListener(defaultChangeExecListener)
     }
@@ -53,6 +83,22 @@ class MultiListenerLiquibase extends Liquibase {
     @Override
     void setChangeExecListener(ChangeExecListener listener) {
         defaultChangeExecListener.addListener(listener)
+    }
+
+    @Override
+    String getChangeLogFile() {
+        parsedChangeLogFile != null ? parsedChangeLogFile : super.getChangeLogFile()
+    }
+
+    @Override
+    ChangeLogParameters getChangeLogParameters() {
+        parsedParameters != null ? parsedParameters : super.getChangeLogParameters()
+    }
+
+    @Override
+    void setChangeLogParameter(String key, Object value) {
+        super.setChangeLogParameter(key, value)
+        parsedParameters?.set(key, value)
     }
 
     /**

@@ -18,17 +18,21 @@
  */
 package org.grails.plugins.databasemigration
 
+import java.util.function.Function
+
 import javax.sql.DataSource
 
 import liquibase.parser.ChangeLogParser
 import liquibase.parser.ChangeLogParserFactory
 
+import org.springframework.aot.AotDetector
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.context.ApplicationContext
 import org.springframework.core.env.Environment
 
 import grails.plugins.Plugin
+import org.grails.plugins.databasemigration.liquibase.BackgroundChangeLog
 import org.grails.plugins.databasemigration.liquibase.GrailsLiquibase
 import org.grails.plugins.databasemigration.liquibase.GrailsLiquibaseFactory
 import org.grails.plugins.databasemigration.liquibase.GroovyChangeLogParser
@@ -36,6 +40,17 @@ import org.grails.plugins.databasemigration.liquibase.GroovyChangeLogParser
 class DatabaseMigrationGrailsPlugin extends Plugin {
 
     static final String CONFIG_MAIN_PREFIX = 'grails.plugin.databasemigration'
+
+    /**
+     * The setting, of a data source updated on start, that reads its change logs on a thread of their own while the
+     * application starts.
+     *
+     * @since 10.0
+     */
+    static final String PARSE_CHANGE_LOGS_IN_BACKGROUND = 'parseChangeLogsInBackground'
+
+    /** Starts reading the change logs in the background, when the setting is on for a data source updated on start. */
+    private BackgroundChangeLogs backgroundChangeLogs
 
     def grailsVersion = '8.0.0-SNAPSHOT > *'
     def pluginExcludes = [
@@ -51,6 +66,12 @@ class DatabaseMigrationGrailsPlugin extends Plugin {
     def license = 'APACHE'
     def scm = [url: 'https://github.com/apache/grails-core']
 
+    /**
+     * Registers the {@code grailsLiquibaseFactory} bean, and, when the {@code parseChangeLogsInBackground} setting is
+     * on for a data source updated on start, a {@link BackgroundChangeLogs} post-processor, which starts reading the
+     * change logs of such a data source on a thread of their own once the data source exists. Nothing is read in the
+     * background while the application is processed ahead of time or runs on what that generated.
+     */
     @Override
     BeanRegistrar beanRegistrar() {
         return { BeanRegistry registry, Environment environment ->
@@ -58,6 +79,16 @@ class DatabaseMigrationGrailsPlugin extends Plugin {
             registry.registerBean('grailsLiquibaseFactory', GrailsLiquibaseFactory) {
                 it.supplier {
                     new GrailsLiquibaseFactory(applicationContext)
+                }
+            }
+            backgroundChangeLogs = newBackgroundChangeLogs()
+            if (backgroundChangeLogs != null) {
+                BackgroundChangeLogs postProcessor = backgroundChangeLogs
+                registry.registerBean(BackgroundChangeLogs.BEAN_NAME, BackgroundChangeLogs) {
+                    it.infrastructure()
+                    it.supplier {
+                        postProcessor
+                    }
                 }
             }
         }
@@ -69,36 +100,94 @@ class DatabaseMigrationGrailsPlugin extends Plugin {
 
         def updateAllOnStart = config.getProperty("${CONFIG_MAIN_PREFIX}.updateAllOnStart", Boolean, false)
 
-        dataSourceNames.each { String dataSourceName ->
-            String configPrefix = isDefaultDataSource(dataSourceName) ? CONFIG_MAIN_PREFIX : "${CONFIG_MAIN_PREFIX}.${dataSourceName}"
-            def skipMainClasses = config.getProperty("${configPrefix}.skipUpdateOnStartMainClasses", List, ['grails.ui.command.GrailsApplicationContextCommandRunner'])
-            if (skipMainClasses.contains(mainClassName)) {
-                return
-            }
-
-            if (!updateAllOnStart) {
-                def updateOnStart = config.getProperty("${configPrefix}.updateOnStart", Boolean, false)
-                if (!updateOnStart) {
+        try {
+            dataSourceNames.each { String dataSourceName ->
+                String configPrefix = updateOnStartPrefix(dataSourceName, mainClassName, updateAllOnStart)
+                if (configPrefix == null) {
                     return
                 }
-            } else {
-                configPrefix = CONFIG_MAIN_PREFIX
-            }
 
-            new DatabaseMigrationTransactionManager(applicationContext, dataSourceName).withTransaction {
-                GrailsLiquibase gl = applicationContext.getBean('grailsLiquibaseFactory', GrailsLiquibase)
-                gl.dataSource = getDataSourceBean(applicationContext, dataSourceName)
-                gl.dropFirst = config.getProperty("${configPrefix}.dropOnStart", Boolean, false)
-                gl.changeLog = config.getProperty("${configPrefix}.updateOnStartFileName", String, isDefaultDataSource(dataSourceName) ? 'changelog.groovy' : "changelog-${dataSourceName}.groovy")
-                gl.contexts = config.getProperty("${configPrefix}.updateOnStartContexts", List, []).join(',')
-                gl.labels = config.getProperty("${configPrefix}.updateOnStartLabels", List, []).join(',')
-                gl.defaultSchema = config.getProperty("${configPrefix}.updateOnStartDefaultSchema", String)
-                gl.databaseChangeLogTableName = config.getProperty("${configPrefix}.databaseChangeLogTableName", String)
-                gl.databaseChangeLogLockTableName = config.getProperty("${configPrefix}.databaseChangeLogLockTableName", String)
-                gl.dataSourceName = getDataSourceName(dataSourceName)
-                gl.afterPropertiesSet()
+                // waited for before the update takes a connection, as the reading holds one until it is done
+                BackgroundChangeLog background = backgroundChangeLogs?.await(dataSourceName)
+                new DatabaseMigrationTransactionManager(applicationContext, dataSourceName).withTransaction {
+                    GrailsLiquibase gl = applicationContext.getBean('grailsLiquibaseFactory', GrailsLiquibase)
+                    gl.dataSource = getDataSourceBean(applicationContext, dataSourceName)
+                    configure(gl, dataSourceName, configPrefix)
+                    if (background != null) {
+                        gl.parsedChangeLog = background.take(gl)
+                    }
+                    gl.afterPropertiesSet()
+                }
             }
         }
+        finally {
+            backgroundChangeLogs?.close()
+        }
+    }
+
+    /**
+     * The prefix of the settings of the update on start of the given data source, or {@code null} when it is not
+     * updated on start.
+     */
+    private String updateOnStartPrefix(String dataSourceName, String mainClassName, Boolean updateAllOnStart) {
+        String configPrefix = isDefaultDataSource(dataSourceName) ? CONFIG_MAIN_PREFIX : "${CONFIG_MAIN_PREFIX}.${dataSourceName}"
+        def skipMainClasses = config.getProperty("${configPrefix}.skipUpdateOnStartMainClasses", List, ['grails.ui.command.GrailsApplicationContextCommandRunner'])
+        if (skipMainClasses.contains(mainClassName)) {
+            return null
+        }
+
+        if (!updateAllOnStart) {
+            def updateOnStart = config.getProperty("${configPrefix}.updateOnStart", Boolean, false)
+            if (!updateOnStart) {
+                return null
+            }
+        } else {
+            configPrefix = CONFIG_MAIN_PREFIX
+        }
+        configPrefix
+    }
+
+    /** Configures the update on start of the given data source, whose data source it has been given. */
+    private void configure(GrailsLiquibase gl, String dataSourceName, String configPrefix) {
+        gl.dropFirst = config.getProperty("${configPrefix}.dropOnStart", Boolean, false)
+        gl.changeLog = config.getProperty("${configPrefix}.updateOnStartFileName", String, isDefaultDataSource(dataSourceName) ? 'changelog.groovy' : "changelog-${dataSourceName}.groovy")
+        gl.contexts = config.getProperty("${configPrefix}.updateOnStartContexts", List, []).join(',')
+        gl.labels = config.getProperty("${configPrefix}.updateOnStartLabels", List, []).join(',')
+        gl.defaultSchema = config.getProperty("${configPrefix}.updateOnStartDefaultSchema", String)
+        gl.databaseChangeLogTableName = config.getProperty("${configPrefix}.databaseChangeLogTableName", String)
+        gl.databaseChangeLogLockTableName = config.getProperty("${configPrefix}.databaseChangeLogLockTableName", String)
+        gl.dataSourceName = getDataSourceName(dataSourceName)
+    }
+
+    /**
+     * The post-processor that reads the change logs of the data sources updated on start whose
+     * {@code parseChangeLogsInBackground} setting is on, or {@code null} when there is none, or the application is
+     * processed ahead of time or runs on what that generated.
+     */
+    private BackgroundChangeLogs newBackgroundChangeLogs() {
+        def updateAllOnStart = config.getProperty("${CONFIG_MAIN_PREFIX}.updateAllOnStart", Boolean, false)
+        Set<String> names = dataSourceNames
+        boolean anyInBackground = names.any { String dataSourceName ->
+            String configPrefix = updateAllOnStart || isDefaultDataSource(dataSourceName) ? CONFIG_MAIN_PREFIX : "${CONFIG_MAIN_PREFIX}.${dataSourceName}"
+            config.getProperty("${configPrefix}.${PARSE_CHANGE_LOGS_IN_BACKGROUND}", Boolean, false)
+        }
+        if (!anyInBackground || AotDetector.useGeneratedArtifacts() || Boolean.getBoolean('spring.aot.processing')) {
+            return null
+        }
+        def mainClassName = deduceApplicationMainClassName()
+        Map<String, Function<DataSource, GrailsLiquibase>> updates = [:]
+        names.each { String dataSourceName ->
+            String configPrefix = updateOnStartPrefix(dataSourceName, mainClassName, updateAllOnStart)
+            if (configPrefix != null && config.getProperty("${configPrefix}.${PARSE_CHANGE_LOGS_IN_BACKGROUND}", Boolean, false)) {
+                updates.put(dataSourceName, { DataSource dataSource ->
+                    GrailsLiquibase gl = new GrailsLiquibase(applicationContext)
+                    gl.dataSource = dataSource
+                    configure(gl, dataSourceName, configPrefix)
+                    gl
+                } as Function<DataSource, GrailsLiquibase>)
+            }
+        }
+        updates ? new BackgroundChangeLogs(applicationContext, Thread.currentThread().contextClassLoader, updates) : null
     }
 
     private def getDataSourceBean(ApplicationContext applicationContext, String dataSourceName) {
