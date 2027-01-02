@@ -74,6 +74,8 @@ With the database migration plugin, the optional `grails.plugin.databasemigratio
 
 The optional `grails.spring.eventListeners.preCheck` setting, off by default, leaves out of Spring's search for `@EventListener` methods the beans whose classes declare none, and by default does not register the listeners of controllers, logging a warning for each. Before turning it on, move any `@EventListener` method of a controller to a service, or set `grails.spring.eventListeners.excludedArtefactTypes: []` to keep it registered.
 
+The optional `grails.classScan.parallel` setting, off by default, reads the class files of the application's packages, and loads its artefact classes, on a few threads of their own while the application loads its plugins; the application registers the same artefacts in the same order. The threads do not initialize the classes, but reading their annotations initializes the enums named in the annotations' values, and the `Application` class is asked for its `packageNames()`, `packages()` and `limitScanningToApplication()` before the plugins are loaded. Before turning it on, check that no such enum has a static initializer that needs a class of the application whose own static initializer needs the enum, and that none of those methods of the `Application` class needs a plugin to have been loaded.
+
 Verify these before touching application code:
 
 - The application is on the last Grails 9 release, builds, and passes its tests there.

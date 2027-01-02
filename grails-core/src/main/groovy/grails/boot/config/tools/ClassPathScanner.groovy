@@ -215,19 +215,49 @@ class ClassPathScanner {
     }
 
     private void scanUsingPattern(ResourcePatternResolver resourcePatternResolver, String pattern, ClassLoader classLoader, Closure<Boolean> annotationFilter, Set<Class> classes) {
-        def resources = resourcePatternResolver.getResources(pattern)
+        readClasses(resourcePatternResolver.getResources(pattern), classLoader, annotationFilter, classes)
+    }
 
+    /**
+     * Reads the class files a package pattern matched and loads, in the order of the files, the classes whose
+     * annotations the filter accepts, leaving out the {@link #isExcluded(Resource) excluded} files.
+     *
+     * @param resources The class files the pattern matched
+     * @param classLoader The class loader to load the classes with
+     * @param annotationFilter The filter, given the name of each annotation of a class
+     * @param classes The classes found so far, to add the classes to
+     * @since 10.0
+     */
+    protected void readClasses(Resource[] resources, ClassLoader classLoader, Closure<Boolean> annotationFilter, Set<Class> classes) {
         def factory = new SimpleMetadataReaderFactory(classLoader)
         for (Resource res in resources) {
             // ignore closures / inner classes
             if (!isExcluded(res)) {
-                def reader = factory.getMetadataReader(res)
-                def metadata = reader.annotationMetadata
-                if (metadata.annotationTypes.any(annotationFilter)) {
-                    classes << classLoader.loadClass(reader.classMetadata.className)
+                Class found = readClass(factory, res, classLoader, annotationFilter)
+                if (found != null) {
+                    classes << found
                 }
             }
         }
+    }
+
+    /**
+     * Reads one class file and loads its class when the filter accepts one of its annotations.
+     *
+     * @param factory The factory of the readers of the class files
+     * @param resource The class file
+     * @param classLoader The class loader to load the class with
+     * @param annotationFilter The filter, given the name of each annotation of the class
+     * @return The class, or {@code null} when the filter accepts none of its annotations
+     * @since 10.0
+     */
+    protected Class readClass(SimpleMetadataReaderFactory factory, Resource resource, ClassLoader classLoader, Closure<Boolean> annotationFilter) {
+        def reader = factory.getMetadataReader(resource)
+        def metadata = reader.annotationMetadata
+        if (metadata.annotationTypes.any(annotationFilter)) {
+            return classLoader.loadClass(reader.classMetadata.className)
+        }
+        return null
     }
 
     @CompileStatic

@@ -94,9 +94,12 @@ import org.grails.spring.RuntimeSpringConfiguration;
  * same logic {@link GrailsAutoConfiguration#classes()} uses; an application {@code GrailsApp} did not
  * start has its sources read from the context instead.
  *
- * <p>With {@link grails.config.Settings#GROOVY_METACLASS_WARMUP}, the application classes are found before the
- * plugins are loaded, and the Groovy metaclasses of the artefact classes are created on a few threads of their own
- * while this phase goes on (see {@link MetaClassWarmup}).
+ * <p>With {@link grails.config.Settings#GROOVY_METACLASS_WARMUP}, the Groovy metaclasses of the artefact classes are
+ * created on a few threads of their own while this phase goes on (see {@link MetaClassWarmup}), and the application
+ * classes are found before the plugins are loaded, unless they are found as below. With
+ * {@link grails.config.Settings#CLASS_SCAN_PARALLEL}, the class files of the application are read on a few threads of
+ * their own while the plugins are loaded (see {@link ParallelClassScan}), and the application classes are found when
+ * that is done, once the plugins are loaded, as without either setting.
  *
  * <p>Once complete, the {@code grailsApplication} and {@code pluginManager} singletons are promoted to
  * the bean factory together with the {@link #EARLY_REGISTRATION_COMPLETE_BEAN_NAME} marker, so
@@ -186,13 +189,22 @@ public class GrailsEarlyPluginRegistrationPostProcessor
         // success path leaves it set and resets on refresh via the listener added at the end.
         Environment.setInitializing(true);
         try {
-            // with the metaclass warm-up, the application classes are found first, so that their metaclasses are
-            // created on the warm-up's threads while the plugins are loaded
+            // with the metaclass warm-up, its threads create the metaclasses of the application classes while the
+            // plugins are loaded
             List<Class<?>> applicationClasses = null;
             MetaClassWarmup metaClassWarmup = null;
             if (MetaClassWarmup.isEnabled(applicationContext)) {
+                metaClassWarmup = MetaClassWarmup.start(applicationContext);
+            }
+            // with the parallel class scan, the class files are read on threads of their own while the plugins are
+            // loaded, and the warm-up is given each class as it is found
+            ParallelClassScan classScan = null;
+            if (ParallelClassScan.isEnabled(applicationContext)) {
+                classScan = ParallelClassScan.start(applicationContext, applicationSources, metaClassWarmup);
+            }
+            if (metaClassWarmup != null && classScan == null) {
                 applicationClasses = scanApplicationClasses(applicationSources);
-                metaClassWarmup = MetaClassWarmup.start(applicationContext, applicationClasses);
+                metaClassWarmup.completeApplicationClasses(applicationClasses);
             }
 
             DefaultGrailsApplication grailsApplication = new DefaultGrailsApplication();
@@ -214,6 +226,9 @@ public class GrailsEarlyPluginRegistrationPostProcessor
             pluginManager.registerProvidedArtefacts(grailsApplication);
             if (applicationClasses == null) {
                 applicationClasses = scanApplicationClasses(applicationSources);
+                if (metaClassWarmup != null) {
+                    metaClassWarmup.completeApplicationClasses(applicationClasses);
+                }
             }
             for (Class<?> applicationClass : applicationClasses) {
                 grailsApplication.addArtefact(applicationClass);

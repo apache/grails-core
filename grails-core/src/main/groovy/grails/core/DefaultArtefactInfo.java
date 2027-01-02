@@ -21,21 +21,30 @@ package grails.core;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedList;
+import java.util.LinkedHashSet;
 import java.util.Map;
 
 /**
  * Mutable holder of artefact info.
+ *
+ * <p>A map this hands out never changes: the classes added after it was handed out go into a copy. A map that has not
+ * been handed out since the last class was added is added to as it is, so that adding the classes of an application
+ * one after the other does not copy the maps of the classes added before each one, nor look through the classes added
+ * before for the one it replaces.</p>
  *
  * @author Marc Palmer (marc@anyware.co.uk)
  * @author Graeme Rocher
  */
 public class DefaultArtefactInfo implements ArtefactInfo {
 
-    private LinkedList<GrailsClass> grailsClasses = new LinkedList<>();
+    private final LinkedHashSet<GrailsClass> grailsClasses = new LinkedHashSet<>();
     private Class<?>[] classes;
-    private Map<String, GrailsClass> grailsClassesByName = new LinkedHashMap<>();
-    private Map<String, Class<?>> classesByName = new LinkedHashMap<>();
+    private LinkedHashMap<String, GrailsClass> grailsClassesByName = new LinkedHashMap<>();
+    private LinkedHashMap<String, Class<?>> classesByName = new LinkedHashMap<>();
+    /** The unmodifiable view of {@link #grailsClassesByName} handed out since the last add, if any. */
+    private volatile Map<String, GrailsClass> grailsClassesByNameView;
+    /** The unmodifiable view of {@link #classesByName} handed out since the last add, if any. */
+    private volatile Map<String, Class<?>> classesByNameView;
     private Map<String, GrailsClass> logicalPropertyNameToClassMap = new HashMap<>();
     @SuppressWarnings("rawtypes")
     public Map handlerData = new HashMap();
@@ -51,8 +60,14 @@ public class DefaultArtefactInfo implements ArtefactInfo {
     }
 
     private void addGrailsClassInternal(GrailsClass artefactClass, boolean atStart) {
-        grailsClassesByName = new LinkedHashMap<>(grailsClassesByName);
-        classesByName = new LinkedHashMap<>(classesByName);
+        if (grailsClassesByNameView != null) {
+            grailsClassesByName = new LinkedHashMap<>(grailsClassesByName);
+            grailsClassesByNameView = null;
+        }
+        if (classesByNameView != null) {
+            classesByName = new LinkedHashMap<>(classesByName);
+            classesByNameView = null;
+        }
 
         Class<?> actualClass = artefactClass.getClazz();
         boolean addToGrailsClasses = true;
@@ -61,7 +76,9 @@ public class DefaultArtefactInfo implements ArtefactInfo {
         }
         if (addToGrailsClasses) {
             GrailsClass oldVersion = grailsClassesByName.put(actualClass.getName(), artefactClass);
-            grailsClasses.remove(oldVersion);
+            if (oldVersion != null) {
+                grailsClasses.remove(oldVersion);
+            }
         }
         classesByName.put(actualClass.getName(), actualClass);
         logicalPropertyNameToClassMap.put(artefactClass.getLogicalPropertyName(), artefactClass);
@@ -80,9 +97,6 @@ public class DefaultArtefactInfo implements ArtefactInfo {
      * Refresh the arrays generated from the maps.
      */
     public synchronized void updateComplete() {
-        grailsClassesByName = Collections.unmodifiableMap(grailsClassesByName);
-        classesByName = Collections.unmodifiableMap(classesByName);
-
         grailsClassesArray = grailsClasses.toArray(new GrailsClass[grailsClasses.size()]);
         // Make classes array
         classes = classesByName.values().toArray(new Class[classesByName.size()]);
@@ -97,22 +111,42 @@ public class DefaultArtefactInfo implements ArtefactInfo {
     }
 
     public Map<String, Class<?>> getClassesByName() {
-        return classesByName;
+        Map<String, Class<?>> view = classesByNameView;
+        if (view == null) {
+            synchronized (this) {
+                view = classesByNameView;
+                if (view == null) {
+                    view = Collections.unmodifiableMap(classesByName);
+                    classesByNameView = view;
+                }
+            }
+        }
+        return view;
     }
 
     public Map<String, GrailsClass> getGrailsClassesByName() {
-        return grailsClassesByName;
+        Map<String, GrailsClass> view = grailsClassesByNameView;
+        if (view == null) {
+            synchronized (this) {
+                view = grailsClassesByNameView;
+                if (view == null) {
+                    view = Collections.unmodifiableMap(grailsClassesByName);
+                    grailsClassesByNameView = view;
+                }
+            }
+        }
+        return view;
     }
 
     public GrailsClass getGrailsClass(String name) {
-        return grailsClassesByName.get(name);
+        return getGrailsClassesByName().get(name);
     }
 
     public GrailsClass getGrailsClassByLogicalPropertyName(String logicalName) {
         return logicalPropertyNameToClassMap.get(logicalName);
     }
 
-    public void addOverridableGrailsClass(GrailsClass artefactGrailsClass) {
+    public synchronized void addOverridableGrailsClass(GrailsClass artefactGrailsClass) {
         addGrailsClassInternal(artefactGrailsClass, true);
     }
 }

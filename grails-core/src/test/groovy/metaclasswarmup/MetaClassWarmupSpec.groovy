@@ -44,6 +44,7 @@ class MetaClassWarmupSpec extends Specification {
         probe.threadsBeforeArtefactsRegistered == '0'
         probe.createdOnWarmupThreads == '0'
         probe.serviceMetaClassesBy == 'main'
+        probe.actionLevelInitializedBy == 'main'
         probe.threadsAfterStart == '0'
         probe.dynamicMethod == 'added by a plugin'
         probe.bookMetaClass == 'ExpandoMetaClass'
@@ -71,9 +72,13 @@ class MetaClassWarmupSpec extends Specification {
         and: 'the domain classes after the others, since the starting thread needs them last'
         probe.domainClassesAfterTheOthers == 'true'
 
-        and: 'no artefact class was initialized by the warm-up: only the enum an annotation names'
-        probe.initializedBeforeStartingThreadAsked ==~ /WarmupLevel@grails-metaclass-warmup-1/
+        and: 'the services and controllers, whose static properties the starting thread reads as it registers them, before the classes no handler claims'
+        probe.registeredArtefactsBeforeTheOtherClasses == 'true'
+
+        and: 'no artefact class was initialized by the warm-up: only the enums the annotations of a class and of the actions of a controller name'
+        probe.initializedBeforeStartingThreadAsked ==~ /WarmupLevel@grails-metaclass-warmup-1,WarmupActionLevel@grails-metaclass-warmup-1/
         probe.enumOfAnnotationInitializedBy == 'warmup'
+        probe.actionLevelInitializedBy == 'warmup'
         probe.servicesInitializedBy == 'starting'
 
         and: 'a method a plugin adds to a class whose metaclass the warm-up created is there'

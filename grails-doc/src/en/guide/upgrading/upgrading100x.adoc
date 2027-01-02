@@ -565,9 +565,9 @@ The setting is off by default. With it, the metaclasses the application created 
 
 ===== Required Actions
 
-None. An application that turns the setting on checks that no enum named in the value of an annotation of an artefact class, or of one of its methods, has a static initializer that needs a class of the application whose own static initializer needs the enum: with the setting, such an enum is initialized on another thread than the one that starts the application.
+None. An application that turns the setting on checks that no enum named in the value of an annotation of an artefact class, or of a public method of one of its services, controllers, tag libraries or other classes named as artefacts, has a static initializer that needs a class of the application whose own static initializer needs the enum: with the setting, such an enum is initialized on another thread than the one that starts the application.
 
-With the setting, the application also calls the `classes()` method of its `Application` class, and with it the `packageNames()` and `packages()` methods the inherited `classes()` calls, earlier than without it: before it loads its plugins, rather than once the plugins are loaded and the artefact classes they provide are registered. An application class that overrides one of these methods with code that needs a plugin to have been loaded, or something a plugin sets up as it loads, leaves the setting off.
+With the setting, the application also calls the `classes()` method of its `Application` class, and with it the `packageNames()` and `packages()` methods the inherited `classes()` calls, earlier than without it: before it loads its plugins, rather than once the plugins are loaded and the artefact classes they provide are registered. With `grails.classScan.parallel` as well, only `packageNames()` and `packages()` are called that early (see <<upgradingParallelClassScan,An Application Can Read Its Class Files in Parallel>>). An application class that overrides one of these methods with code that needs a plugin to have been loaded, or something a plugin sets up as it loads, leaves the setting off.
 
 [[upgradingBindableWithUnresolvedConstraints]]
 ==== 28. Data Binding Leaves Out What Is Constrained `bindable: false` When Other Constraints of the Class Cannot Be Applied
@@ -663,3 +663,33 @@ The setting is off by default. With it, the listeners of every bean other than a
 ===== Required Actions
 
 None, unless the application turns the setting on and a controller declares an `@EventListener` method. Such a listener is then no longer registered, and the application logs a warning that names it. Move the listener to a service or another bean: an event a controller listens to creates the controller when it is not yet created, outside any request unless the event is published while one is handled, and a listener that reads the request with none bound fails the publication of the event. To keep it where it is, set `grails.spring.eventListeners.excludedArtefactTypes` to `[]`, or declare a `grails.boot.config.EventListenerBeanFilter` bean that registers it.
+
+[[upgradingArtefactInfoMaps]]
+==== 35. The Maps of an Artefact Type Are No Longer Copied for Each Artefact Registered
+
+`DefaultArtefactInfo`, which keeps the artefacts of one type for the `GrailsApplication`, copied its maps of the artefacts by name each time an artefact was registered, so the time an application took to register its artefacts grew with the square of their number. It now copies them only once one of them has been handed out, so that a map handed out still never changes, and registering the artefacts one after the other takes time in proportion to their number. The artefacts, their order and the maps are those it kept before.
+
+===== Required Actions
+
+None. The maps `getGrailsClassesByName()` and `getClassesByName()` return cannot be changed, as `ArtefactInfo` describes them, also right after an artefact is added and before `updateComplete()` is called, when they could be changed before.
+
+[[upgradingParallelClassScan]]
+==== 36. An Application Can Read Its Class Files in Parallel (Optional)
+
+An application can read the class files of its packages, to find its artefact classes, on a few threads of their own while it loads its plugins:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    classScan:
+        parallel: true
+----
+
+The setting is off by default. With it, the class files the application read, and the classes it loaded, one after the other once its plugins were loaded are read and loaded on those threads, and the application is given what they found when it asks its `Application` class for its classes, in the same order as it would have found it. It registers the same artefacts, in the same order, as without the setting. See <<parallelClassScan,Reading the Class Files of the Application in Parallel>> for when the setting helps, when the application reads its class files itself instead, and how the startup progress page shows the threads.
+
+===== Required Actions
+
+None. With the setting, the application calls the `packageNames()` and `packages()` methods of its `Application` class, and its `limitScanningToApplication()` method, before it loads its plugins, rather than once they are loaded. An application class that overrides one of these methods with code that needs a plugin to have been loaded, or something a plugin sets up as it loads, leaves the setting off.
+
+An application that turns the setting on also checks that no enum named in the value of an annotation of one of its classes, or of their methods, has a static initializer that needs a class of the application whose own static initializer needs the enum: reading the annotations initializes such an enum, and with the setting it is read on another thread than the one that starts the application.
