@@ -105,6 +105,11 @@ static mappings = {
 
 See xref:theWebLayer#mappingHTTP[Mapping to HTTP methods].
 
+==== Application Artefact Index
+
+In Grails 9.0, `./gradlew bootJar -Pgrails.artefactIndex=true` packages a list of annotated application classes so startup can skip scanning the application JAR.
+See xref:conf#application-artefact-index[Indexing application artefacts for startup] for the supported packaging and runtime options.
+
 ==== JSON Dates and Times Render as Spring Boot Renders Them
 
 `render ... as JSON`, `respond` and JSON views now write `Date`, `Calendar`, `TimeZone`, the `java.sql` date types,

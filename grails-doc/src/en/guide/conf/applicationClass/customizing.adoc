@@ -38,6 +38,30 @@ class Application extends GrailsAutoConfiguration {
 ----
 
 
+[id=application-artefact-index]
+==== Indexing application artefacts for startup
+
+For a Grails application packaged as an executable JAR, you can move discovery of annotated application classes to the build.
+Enable indexing for a single build with:
+
+[source,bash]
+----
+./gradlew bootJar -Pgrails.artefactIndex=true
+----
+
+To enable it for every build, add `grails.artefactIndex=true` to `gradle.properties`.
+The build reads compiled classes from the main source set and packages the index in the executable JAR.
+Adding, changing or removing a compiled class causes Gradle to update the index on the next build.
+Leave indexing off if your packaging process adds or replaces application classes outside that source set.
+
+At startup Grails reads the index instead of inspecting each class file.
+Your application's `packageNames()` selection still applies.
+Running with `bootRun`, scanning dependencies with `limitScanningToApplication()` set to `false`, and using Spring AOT's generated artefact list keep their existing behavior.
+
+A missing, truncated or unreadable index or a class that cannot be loaded causes Grails to scan the application as usual.
+To force scanning without rebuilding, start the JVM with `-Dgrails.artefactIndex.disabled=true`.
+For diagnostics, enable DEBUG logging for `grails.boot.config` to see whether Grails used the index and how many classes it selected.
+
 === Registering Additional Beans
 
 
