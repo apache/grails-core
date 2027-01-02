@@ -113,13 +113,14 @@ class MetaClassWarmupScenario {
     private static Map<String, String> off() {
         Map<String, String> result = [:]
         RecordingHandle handle = RecordingHandle.install(SERVICES + DOMAIN_CLASSES)
-        MetaClassWarmupApplication.artefactClasses = SERVICES + DOMAIN_CLASSES
+        MetaClassWarmupApplication.artefactClasses = SERVICES + DOMAIN_CLASSES + ([WarmupShelfController] as List<Class>)
         WarmupGate.beforeArtefactsRegistered = { -> result.threadsBeforeArtefactsRegistered = String.valueOf(warmupThreads().size()) }
         WarmupGate.atDynamicMethods = { -> addDynamicMethod() }
         ConfigurableApplicationContext context = startSpringApplication(false)
         result.threadsAfterStart = String.valueOf(warmupThreads().size())
         result.createdOnWarmupThreads = String.valueOf(handle.all().count { Creation c -> c.thread.startsWith(WARMUP_THREAD) })
         result.serviceMetaClassesBy = handle.threadsOf(SERVICES).join(',')
+        result.actionLevelInitializedBy = WarmupRecorder.initializedBy('WarmupActionLevel')
         result.dynamicMethod = dynamicMethodResult()
         result.bookMetaClass = GroovySystem.metaClassRegistry.getMetaClass(WarmupBookService).getClass().simpleName
         context.close()
@@ -133,12 +134,16 @@ class MetaClassWarmupScenario {
     private static Map<String, String> gated(String how) {
         Map<String, String> result = [:]
         List<Class> fixtures = SERVICES + DOMAIN_CLASSES
-        RecordingHandle handle = RecordingHandle.install(fixtures + [WarmupProvidedThing])
-        MetaClassWarmupApplication.artefactClasses = ([WarmupBook] as List<Class>) + SERVICES + ([WarmupAuthor] as List<Class>)
+        List<Class> others = [WarmupHelper, WarmupShelfController]
+        RecordingHandle handle = RecordingHandle.install(fixtures + others + [WarmupProvidedThing])
+        // the class no handler claims first, so that the order of the list would have the warm-up take it first
+        MetaClassWarmupApplication.artefactClasses = ([WarmupHelper, WarmupBook] as List<Class>) + SERVICES +
+                ([WarmupShelfController, WarmupAuthor] as List<Class>)
         String startingThread = Thread.currentThread().name
         String startingGroup = Thread.currentThread().threadGroup.name
         WarmupGate.beforeArtefactsRegistered = { ->
-            result.allCreatedBeforeStartingThreadAsked = String.valueOf(handle.awaitCreated(fixtures, GATE_TIMEOUT_MILLIS))
+            result.allCreatedBeforeStartingThreadAsked = String.valueOf(handle.awaitCreated(fixtures + others, GATE_TIMEOUT_MILLIS) &&
+                    awaitInitialized('WarmupActionLevel', GATE_TIMEOUT_MILLIS))
             result.warmupThreadsBeforeArtefactsRegistered = String.valueOf(warmupThreads().size())
             result.initializedBeforeStartingThreadAsked = WarmupRecorder.INITIALIZED.join(',')
         }
@@ -176,6 +181,10 @@ class MetaClassWarmupScenario {
             System.identityHashCode(GroovySystem.metaClassRegistry.getMetaClass(type)) == handle.creations(type)[0].identity
         })
         result.domainClassesAfterTheOthers = String.valueOf(handle.sequenceOf(DOMAIN_CLASSES).min() > handle.sequenceOf(SERVICES).max())
+        result.registeredArtefactsBeforeTheOtherClasses = String.valueOf(
+                handle.sequenceOf(SERVICES + ([WarmupShelfController] as List<Class>)).max() < handle.sequenceOf([WarmupHelper]).min())
+        result.actionLevelInitializedBy = WarmupRecorder.initializedBy('WarmupActionLevel')?.startsWith(WARMUP_THREAD) ? 'warmup' :
+                WarmupRecorder.initializedBy('WarmupActionLevel')
         result.servicesInitializedBy = ['WarmupBookService', 'WarmupAuthorService', 'WarmupCircularOneService', 'WarmupCircularTwoService']
                 .collect { String name -> WarmupRecorder.initializedBy(name) == starterName ? 'starting' : WarmupRecorder.initializedBy(name) }
                 .unique().join(',')
@@ -486,6 +495,18 @@ class MetaClassWarmupScenario {
             Holders.clear()
             Environment.setInitializing(false)
         }
+    }
+
+    /** Waits until the static initializer of the given fixture has run, and tells whether it has. */
+    private static boolean awaitInitialized(String what, long timeoutMillis) {
+        long deadline = System.currentTimeMillis() + timeoutMillis
+        while (WarmupRecorder.initializedBy(what) == null) {
+            if (System.currentTimeMillis() > deadline) {
+                return false
+            }
+            Thread.sleep(5)
+        }
+        true
     }
 
     static List<Thread> warmupThreads() {

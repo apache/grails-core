@@ -18,12 +18,14 @@
  */
 package grails.boot.config;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Queue;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -53,19 +55,22 @@ import org.grails.core.artefact.DomainClassArtefactHandler;
  * application starts, when {@link Settings#GROOVY_METACLASS_WARMUP} is set, so that the thread that starts the
  * application finds them created when it reads the artefacts' static properties and maps the domain classes.
  *
- * <p>The plugin lifecycle starts it as soon as it knows the application's artefact classes, before it loads the
- * plugins, and adds the artefact classes the plugins provide once it has loaded them. The threads take the classes
- * in the order the starting thread needs them: those the plugins provide first, then the application's, with its
- * domain classes last, since the starting thread does not create their metaclasses until it maps them. Nothing ever
- * waits for the threads to get through the classes: a metaclass the starting thread needs first, it creates
- * itself, as Groovy's registry creates the metaclass of a class once, whichever thread asks for it first, and hands
- * every other thread that asks the same one.</p>
+ * <p>The plugin lifecycle starts it before it loads the plugins, gives it the application's artefact classes as they
+ * are found, and the artefact classes the plugins provide once it has loaded them. The threads take the classes in the
+ * order the starting thread needs them: those the plugins provide first, then the application's classes named as the
+ * artefacts whose static properties it reads as it registers them, such as its services and controllers, then the
+ * application's other classes, with its domain classes last, since the starting thread does not create their
+ * metaclasses until it maps them. Nothing ever waits for the threads to get through the classes: a metaclass the starting thread needs
+ * first, it creates itself, as Groovy's registry creates the metaclass of a class once, whichever thread asks for it
+ * first, and hands every other thread that asks the same one.</p>
  *
  * <p>Creating a metaclass loads and links the class, its superclasses and interfaces and the types their methods
  * and fields name, and introspects the class as a bean, but does not initialize the class, or any of those: no
- * static initializer of an artefact class runs on these threads. Reading the annotations of the class and of its
- * methods does initialize the enum types named in the annotations' values, as it does on whichever thread creates
- * the metaclass, and so does introspecting a class that has an explicit {@code BeanInfo} class. A class whose
+ * static initializer of an artefact class runs on these threads. For the application's classes named as the artefacts
+ * the starting thread registers, the threads also read the annotations of their public methods, which the starting
+ * thread reads to find the actions of a controller or the tags of a tag library. Reading the annotations of the class
+ * and of its methods does initialize the enum types named in the annotations' values, as it does on whichever thread
+ * creates the metaclass, and so does introspecting a class that has an explicit {@code BeanInfo} class. A class whose
  * constructors, methods or fields cannot be read is left to the starting thread, so that Groovy warns of it only when
  * the application needs its metaclass, and a failure to create a metaclass is logged at debug level only: the
  * starting thread meets the same failure when it creates the metaclass, as it would without the warm-up.</p>
@@ -105,6 +110,14 @@ final class MetaClassWarmup implements ApplicationListener<ContextRefreshedEvent
     /** How long an idle thread waits for more classes before it looks again. */
     private static final long IDLE_WAIT_MILLIS = 50;
 
+    /**
+     * The endings of the names of the framework's artefact types whose classes the starting thread reads the static
+     * properties of, and so creates the metaclasses of, as it registers them.
+     */
+    private static final String[] REGISTERED_ARTEFACT_SUFFIXES = {
+        "Service", "Controller", "TagLib", "Codec", "UrlMappings", "Interceptor", "Job", "BootStrap"
+    };
+
     private final ConfigurableApplicationContext applicationContext;
 
     private final ApplicationStartup startup;
@@ -112,6 +125,8 @@ final class MetaClassWarmup implements ApplicationListener<ContextRefreshedEvent
     private final boolean recorded;
 
     private final Queue<Class<?>> provided = new ConcurrentLinkedQueue<>();
+
+    private final Queue<Class<?>> registeredArtefacts = new ConcurrentLinkedQueue<>();
 
     private final Queue<Class<?>> application = new ConcurrentLinkedQueue<>();
 
@@ -125,8 +140,14 @@ final class MetaClassWarmup implements ApplicationListener<ContextRefreshedEvent
 
     private final long startNanos = System.nanoTime();
 
-    /** Whether every class the warm-up is to create the metaclass of has been given to it. */
-    private volatile boolean complete;
+    /** The application classes given so far, so that a class given twice is taken once. */
+    private final Set<Class<?>> applicationGiven = ConcurrentHashMap.newKeySet();
+
+    /** Whether the artefact classes the plugins provide have been given. */
+    private volatile boolean providedComplete;
+
+    /** Whether every application class has been given. */
+    private volatile boolean applicationComplete;
 
     private volatile boolean stopped;
 
@@ -156,17 +177,16 @@ final class MetaClassWarmup implements ApplicationListener<ContextRefreshedEvent
     }
 
     /**
-     * Starts creating the metaclasses of the given application classes, and registers the warm-up with the context
-     * so that it stops once the context is refreshed, or when it closes or fails to start.
+     * Starts the threads, which wait for the classes to create the metaclasses of, and registers the warm-up with the
+     * context so that it stops once the context is refreshed, or when it closes or fails to start.
      *
      * @param applicationContext the context of the application that is starting
-     * @param applicationClasses the application's artefact classes, in the order they are registered
-     * @return the warm-up, to be given the artefact classes the plugins provide, or {@code null} when its threads could
-     *         not be started, in which case the application starts without it
+     * @return the warm-up, to be given the application's artefact classes and the artefact classes the plugins
+     *         provide, or {@code null} when its threads could not be started, in which case the application starts
+     *         without it
      */
-    static MetaClassWarmup start(ConfigurableApplicationContext applicationContext, Collection<? extends Class<?>> applicationClasses) {
+    static MetaClassWarmup start(ConfigurableApplicationContext applicationContext) {
         MetaClassWarmup warmup = new MetaClassWarmup(applicationContext);
-        warmup.application.addAll(applicationClasses);
         ThreadGroup group = Thread.currentThread().getThreadGroup();
         ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
         int count = threadCount();
@@ -191,13 +211,45 @@ final class MetaClassWarmup implements ApplicationListener<ContextRefreshedEvent
             registry.registerDisposableBean(BEAN_NAME, warmup);
         }
         applicationContext.addApplicationListener(warmup);
-        LOG.debug("Creating the metaclasses of {} application classes on {} threads", applicationClasses.size(), count);
+        LOG.debug("Creating the metaclasses of the artefact classes on {} threads", count);
         return warmup;
     }
 
     /**
-     * Gives the warm-up the last of the classes it is to create the metaclasses of: the artefact classes the plugins
-     * provide, which the starting thread registers before the application's, so the threads take them first.
+     * Gives the warm-up one of the application's artefact classes, as it is found. A class given before is left out.
+     *
+     * @param type an artefact class of the application
+     */
+    void addApplicationClass(Class<?> type) {
+        if (stopped || !applicationGiven.add(type)) {
+            return;
+        }
+        if (isRegisteredArtefact(type)) {
+            registeredArtefacts.add(type);
+        }
+        else {
+            application.add(type);
+        }
+        wake();
+    }
+
+    /**
+     * Gives the warm-up the last of the application's artefact classes. Those given before are left out.
+     *
+     * @param applicationClasses the application's artefact classes, in the order they are registered
+     */
+    void completeApplicationClasses(Collection<? extends Class<?>> applicationClasses) {
+        for (Class<?> type : applicationClasses) {
+            addApplicationClass(type);
+        }
+        applicationComplete = true;
+        wake();
+        LOG.debug("Creating the metaclasses of {} application classes", applicationClasses.size());
+    }
+
+    /**
+     * Gives the warm-up the artefact classes the plugins provide, which the starting thread registers before the
+     * application's, so the threads take them before the application's.
      *
      * @param providedClasses the artefact classes the plugins provide, in the order they are registered
      */
@@ -206,7 +258,7 @@ final class MetaClassWarmup implements ApplicationListener<ContextRefreshedEvent
             return;
         }
         provided.addAll(providedClasses);
-        complete = true;
+        providedComplete = true;
         wake();
         LOG.debug("Creating the metaclasses of {} artefact classes the plugins provide", providedClasses.size());
     }
@@ -241,6 +293,7 @@ final class MetaClassWarmup implements ApplicationListener<ContextRefreshedEvent
     void stop() {
         stopped = true;
         provided.clear();
+        registeredArtefacts.clear();
         application.clear();
         domainClasses.clear();
         wake();
@@ -329,6 +382,9 @@ final class MetaClassWarmup implements ApplicationListener<ContextRefreshedEvent
             }
             GroovySystem.getMetaClassRegistry().getMetaClass(type);
             created.incrementAndGet();
+            if (isRegisteredArtefact(type)) {
+                readMethodAnnotations(type);
+            }
             return true;
         }
         catch (VirtualMachineError failure) {
@@ -343,15 +399,20 @@ final class MetaClassWarmup implements ApplicationListener<ContextRefreshedEvent
     }
 
     /**
-     * The next class to create the metaclass of: one the plugins provide, else one of the application's that is not a
-     * domain class, else a domain class. Waits while there is none and more are to come, and returns {@code null} once
-     * there are no more, or the warm-up is stopped.
+     * The next class to create the metaclass of: one the plugins provide, else one of the application's named as an
+     * artefact the starting thread reads the static properties of as it registers it, else another of the
+     * application's that is not a domain class, else a domain class. Waits while there is none and more are to come,
+     * and returns {@code null} once there are no more, or the warm-up is stopped.
      */
     private Class<?> next() throws InterruptedException {
         while (!stopped) {
             // read before the queues: classes given before the last ones were are then seen below
-            boolean allGiven = complete;
+            boolean allGiven = providedComplete && applicationComplete;
             Class<?> type = provided.poll();
+            if (type != null) {
+                return type;
+            }
+            type = registeredArtefacts.poll();
             if (type != null) {
                 return type;
             }
@@ -371,12 +432,22 @@ final class MetaClassWarmup implements ApplicationListener<ContextRefreshedEvent
                 return null;
             }
             synchronized (input) {
-                if (!complete && !stopped) {
+                if (!(providedComplete && applicationComplete) && !stopped) {
                     input.wait(IDLE_WAIT_MILLIS);
                 }
             }
         }
         return null;
+    }
+
+    /**
+     * Reads the annotations of the public methods of an artefact class, which the JDK keeps for each method once read,
+     * so that the starting thread finds them read when it registers the class and looks for its actions or tags.
+     */
+    private static void readMethodAnnotations(Class<?> type) {
+        for (Method method : type.getMethods()) {
+            method.getDeclaredAnnotations();
+        }
     }
 
     /**
@@ -411,6 +482,21 @@ final class MetaClassWarmup implements ApplicationListener<ContextRefreshedEvent
                 readInterfaces(each, read);
             }
         }
+    }
+
+    /**
+     * Whether the class is named as an artefact of a type whose static properties the starting thread reads as it
+     * registers it. The name is only a guess at the type, which decides no more than the order the threads take the
+     * classes in: a class the guess misses is taken with the others.
+     */
+    private static boolean isRegisteredArtefact(Class<?> type) {
+        String name = type.getSimpleName();
+        for (String suffix : REGISTERED_ARTEFACT_SUFFIXES) {
+            if (name.endsWith(suffix) && name.length() > suffix.length()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isDomainClass(Class<?> type) {

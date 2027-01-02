@@ -192,7 +192,10 @@ public class GrailsEarlyPluginRegistrationPostProcessor
             MetaClassWarmup metaClassWarmup = null;
             if (MetaClassWarmup.isEnabled(applicationContext)) {
                 applicationClasses = scanApplicationClasses(applicationSources);
-                metaClassWarmup = MetaClassWarmup.start(applicationContext, applicationClasses);
+                metaClassWarmup = MetaClassWarmup.start(applicationContext);
+                if (metaClassWarmup != null) {
+                    metaClassWarmup.completeApplicationClasses(applicationClasses);
+                }
             }
 
             DefaultGrailsApplication grailsApplication = new DefaultGrailsApplication();
