@@ -217,19 +217,26 @@ class DynamicFinderTextAfterOperatorSpec extends GrailsDataTckSpec {
         TestEntity.countByAgeGreaterThan(0, [sort: 'name']) == 2
     }
 
-    void "a single InRange expression rejects the arguments map that the sort moves to, and Between takes it"() {
+    void "InRange accepts query options for single and compound expressions"() {
         given:
-        new TestEntity(name: 'Ada', age: 30).save(flush: true, failOnError: true)
+        new TestEntity(name: 'Bob', age: 25).save(failOnError: true)
+        new TestEntity(name: 'Ada', age: 30).save(failOnError: true)
+        new TestEntity(name: 'Cara', age: 31).save(flush: true, failOnError: true)
 
-        when:
-        TestEntity.findAllByAgeInRange(18..30, [sort: 'name'])
+        expect: 'the range has the same inclusive bounds as Between and applies sorting'
+        TestEntity.findAllByAgeInRange(18..30, [sort: 'name'])*.name == ['Ada', 'Bob']
+        TestEntity.findAllByAgeInRange(18..30, [sort: 'name', max: 1])*.name == ['Ada']
+        TestEntity.findAllByAgeBetween(18, 30, [sort: 'name'])*.name == ['Ada', 'Bob']
+
+        and: 'a compound finder continues to separate its trailing query options'
+        TestEntity.findAllByAgeInRangeAndName(18..30, 'Bob', [sort: 'name'])*.name == ['Bob']
+
+        when: 'a positional argument precedes the options map'
+        TestEntity.findAllByAgeInRange(18..30, 99, [max: 1])
 
         then:
         IllegalArgumentException e = thrown()
-        e.message.contains("An 'inRange' query requires exactly 1 argument")
-
-        expect:
-        TestEntity.findAllByAgeBetween(18, 30, [sort: 'name'])*.name == ['Ada']
+        e.message.contains('exactly 1 argument')
     }
 }
 

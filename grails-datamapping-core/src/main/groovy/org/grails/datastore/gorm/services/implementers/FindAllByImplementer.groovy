@@ -37,14 +37,11 @@ import org.grails.datastore.gorm.finders.MatchSpec
 import org.grails.datastore.gorm.services.transform.ServiceTransformation
 import org.grails.datastore.mapping.core.Ordered
 
-import static org.codehaus.groovy.ast.ClassHelper.MAP_TYPE
 import static org.codehaus.groovy.ast.tools.GeneralUtils.args
 import static org.codehaus.groovy.ast.tools.GeneralUtils.callX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.castX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.constX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.returnS
-import static org.codehaus.groovy.ast.tools.GeneralUtils.stmt
-import static org.codehaus.groovy.ast.tools.GeneralUtils.varX
 import static org.grails.datastore.mapping.reflect.AstUtils.error
 import static org.grails.datastore.mapping.reflect.AstUtils.findAnnotation
 import static org.grails.datastore.mapping.reflect.AstUtils.hasProperty
@@ -139,19 +136,7 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
         AnnotationNode joinAnn = findAnnotation(abstractMethodNode, Join)
         if (joinAnn != null) {
             def joinMap = mapX((joinAnn.getMember('value').text): constX('join'))
-            if (parameters.length > 0) {
-                if (parameters[-1].name == 'args' && parameters[-1].type == MAP_TYPE) {
-                    body.addStatement(
-                            stmt(callX(varX(parameters[-1]), 'put', args(constX('fetch'), joinMap)))
-                    )
-                }
-                else {
-                    argList.addExpression(mapX(fetch: joinMap))
-                }
-            } else {
-
-                argList.addExpression(mapX(fetch: joinMap))
-            }
+            argList.addExpression(mapX(fetch: joinMap))
         }
         argList
     }

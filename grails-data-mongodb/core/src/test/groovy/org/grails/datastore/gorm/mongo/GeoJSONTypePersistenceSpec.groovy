@@ -20,6 +20,7 @@ package org.grails.datastore.gorm.mongo
 
 import grails.mongodb.geo.Box
 import grails.mongodb.geo.Circle
+import grails.mongodb.geo.Distance
 import grails.mongodb.geo.GeometryCollection
 import grails.mongodb.geo.LineString
 import grails.mongodb.geo.MultiLineString
@@ -198,12 +199,27 @@ class GeoJSONTypePersistenceSpec extends GrailsDataTckSpec<GrailsDataMongoTckMan
         results.size() == 4
         results*.name == ['P2', 'Poly1', 'P1', 'LS1']
 
+        when: "We restrict a dynamic finder to a maximum distance"
+        results = Loc.findAllByShapeNear(Point.valueOf(1, 7), 300000)
+
+        then: "Only nearby results are returned"
+        results*.name == ['P2']
+
         when: "We find points near a given point"
         results = Loc.findAllByShapeNear([$geometry: [type: 'Point', coordinates: [1, 7]]])
 
         then: "The results are correct"
         results.size() == 4
         results*.name == ['P2', 'Poly1', 'P1', 'LS1']
+
+        when: "A native geometry map includes its maximum distance"
+        results = Loc.findAllByShapeNear([
+                $geometry: [type: 'Point', coordinates: [1, 7]],
+                $maxDistance: 300000
+        ])
+
+        then: "The embedded maximum distance is retained"
+        results*.name == ['P2']
 
         when: "We find points near a given point"
         results = Loc.withCriteria {
@@ -223,6 +239,18 @@ class GeoJSONTypePersistenceSpec extends GrailsDataTckSpec<GrailsDataMongoTckMan
         results.size() == 0
     }
 
+    void "Near dynamic finders reject an invalid distance"() {
+        when:
+        Loc."findAllByShape${operator}"(Point.valueOf(1, 7), 'invalid')
+
+        then:
+        IllegalArgumentException exception = thrown()
+        exception.message.contains('Second argument to findBy*Near should either the distance')
+
+        where:
+        operator << ['Near', 'NearSphere']
+    }
+
 
     void "Test nearSphere queries with GeoJSON types"() {
         given: "A geo data model"
@@ -234,6 +262,12 @@ class GeoJSONTypePersistenceSpec extends GrailsDataTckSpec<GrailsDataMongoTckMan
         then: "The results are correct"
         results.size() == 4
         results*.name == ['P2', 'Poly1', 'P1', 'LS1']
+
+        when: "We restrict a spherical dynamic finder with a Distance"
+        results = Loc.findAllByShapeNearSphere(Point.valueOf(1, 7), Distance.valueOf(300000))
+
+        then: "Only nearby results are returned"
+        results*.name == ['P2']
 
         when: "We find points near a given point"
         results = Loc.findAllByShapeNearSphere([$geometry: [type: 'Point', coordinates: [1, 7]]])

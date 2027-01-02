@@ -36,6 +36,7 @@ import org.hibernate.type.TypeResolver;
 
 import grails.orm.HibernateCriteriaBuilder;
 import grails.orm.RlikeExpression;
+import org.grails.datastore.gorm.finders.DynamicFinder.JoinedFinderOptions;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.query.api.QueryArgumentsAware;
 import org.grails.datastore.mapping.query.api.QueryableCriteria;
@@ -101,6 +102,7 @@ public class HibernateQuery extends AbstractHibernateQuery implements QueryArgum
         if (arguments == null || criteria == null) {
             return;
         }
+        joinedFinder = arguments instanceof JoinedFinderOptions;
         if (arguments.get("fetchSize") != null) {
             criteria.setFetchSize(wholeNumber("fetchSize", arguments.get("fetchSize")));
         }

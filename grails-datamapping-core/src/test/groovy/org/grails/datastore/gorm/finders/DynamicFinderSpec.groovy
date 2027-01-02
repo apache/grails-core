@@ -18,6 +18,10 @@
  */
 package org.grails.datastore.gorm.finders
 
+import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingContext
+import org.grails.datastore.mapping.query.Query
+import org.grails.datastore.mapping.query.Restrictions
+
 import spock.lang.Specification
 
 /**
@@ -52,5 +56,68 @@ class DynamicFinderSpec extends Specification {
         "findBy" | "findByTitleAndAuthorAnd"       | 2
         "findBy" | "findByTitleOrAuthorOr"         | 2
         "findBy" | "findByTitleAndAuthorInListAnd" | 2
+    }
+
+    void "a single in-range expression keeps query options separate"() {
+        given:
+        def mappingContext = new KeyValueMappingContext('test')
+        mappingContext.addPersistentEntity(Person)
+        def finder = new FindAllByFinder(mappingContext)
+        def range = 18..30
+        def queryOptions = [sort: 'name']
+
+        when:
+        DynamicFinderInvocation invocation = finder.createFinderInvocation(
+                Person, 'findAllByAgeInRange', null, [range, queryOptions] as Object[])
+
+        then:
+        invocation.expressions*.arguments == [[range]]
+        invocation.arguments == [queryOptions] as Object[]
+    }
+
+    void "a custom expression can override the required argument count"() {
+        given:
+        def mappingContext = new KeyValueMappingContext('test')
+        mappingContext.addPersistentEntity(Person)
+        def finder = new FindAllByFinder(mappingContext) {
+            @Override
+            protected MethodExpression findMethodExpression(Class clazz, String expression) {
+                expression == 'AgeOutside' ? new Outside(clazz, 'age') : super.findMethodExpression(clazz, expression)
+            }
+        }
+        def queryOptions = [sort: 'name']
+
+        when:
+        DynamicFinderInvocation invocation = finder.createFinderInvocation(
+                Person, 'findAllByAgeOutside', null, [18, 30, queryOptions] as Object[])
+
+        then:
+        invocation.expressions*.arguments == [[18, 30]]
+        invocation.arguments == [queryOptions] as Object[]
+    }
+
+    private static class Person {
+        Long id
+        Integer age
+        String name
+    }
+
+    private static class Outside extends MethodExpression {
+
+        Outside(Class<?> targetClass, String propertyName) {
+            super(targetClass, propertyName)
+        }
+
+        @Override
+        int getArgumentsRequired() {
+            2
+        }
+
+        @Override
+        Query.Criterion createCriterion() {
+            Restrictions.disjunction(
+                    Restrictions.lt(propertyName, arguments[0]),
+                    Restrictions.gt(propertyName, arguments[1]))
+        }
     }
 }

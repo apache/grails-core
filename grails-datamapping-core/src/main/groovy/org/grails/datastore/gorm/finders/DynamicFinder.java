@@ -16,6 +16,7 @@ package org.grails.datastore.gorm.finders;
 
 import java.lang.reflect.Constructor;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -365,10 +366,20 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
                 throw new MissingMethodException(methodName, clazz, arguments);
             }
 
+            // A required operand can itself be a map. Only a map after the operands is query options.
+            boolean hasOptions = arguments.length > requiredArguments && arguments[arguments.length - 1] instanceof Map;
+            int operandCount = arguments.length;
+            if (hasOptions) {
+                operandCount--;
+                if (operandCount > requiredArguments && isJoinedFinderOptions(arguments[operandCount - 1], arguments[operandCount])) {
+                    operandCount--;
+                }
+            }
+            Object[] soloArgs = hasOptions ? Arrays.copyOf(arguments, operandCount) : arguments;
+            // Expressions validate all positional arguments, but query options are read only
+            // from the position immediately following the required operands.
             totalRequiredArguments += requiredArguments;
-            Object[] soloArgs = new Object[requiredArguments];
-            System.arraycopy(arguments, 0, soloArgs, 0, requiredArguments);
-            solo = getInitializedExpression(solo, arguments);
+            solo = getInitializedExpression(solo, soloArgs);
             PersistentEntity persistentEntity = mappingContext.getPersistentEntity(clazz.getName());
             try {
                 solo.convertArguments(persistentEntity);
@@ -394,8 +405,33 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
             }
         }
 
+        // A generated @Join finder appends its fetch map after the caller's options, including
+        // services compiled before the runtime upgrade. Do not modify either of the caller's maps.
+        if (remainingArguments.length == 2 && isJoinedFinderOptions(remainingArguments[0], remainingArguments[1])) {
+            remainingArguments = new Object[]{new JoinedFinderOptions((Map) remainingArguments[0], (Map) remainingArguments[1])};
+        }
         return new DynamicFinderInvocation(clazz, methodName, remainingArguments,
                 expressions, additionalCriteria, operatorInUse);
+    }
+
+    private static boolean isJoinedFinderOptions(Object options, Object generated) {
+        return (options == null || options instanceof Map) && generated instanceof Map<?, ?> map && map.size() == 1 &&
+                map.get(ARGUMENT_FETCH) instanceof Map<?, ?> fetch && fetch.size() == 1 && fetch.containsValue("join");
+    }
+
+    /** Options of a data-service finder whose annotated association is to be fetched with the page of results. */
+    public static final class JoinedFinderOptions extends LinkedHashMap<Object, Object> {
+        private JoinedFinderOptions(Map<?, ?> options, Map<?, ?> generated) {
+            if (options != null) {
+                putAll(options);
+            }
+            Map<Object, Object> fetch = new LinkedHashMap<>();
+            if (get(ARGUMENT_FETCH) instanceof Map<?, ?> callerFetch) {
+                fetch.putAll(callerFetch);
+            }
+            fetch.putAll((Map<?, ?>) generated.get(ARGUMENT_FETCH));
+            put(ARGUMENT_FETCH, fetch);
+        }
     }
 
     public Object invoke(final Class clazz, String methodName, Object[] arguments) {

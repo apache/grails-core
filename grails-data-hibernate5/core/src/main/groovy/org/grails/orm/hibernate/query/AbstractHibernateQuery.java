@@ -162,6 +162,7 @@ public abstract class AbstractHibernateQuery extends Query {
      * {@link #loadFetchedCollectionsAfterQuery()}.
      */
     private final Set<String> collectionsLoadedAfterQuery = new LinkedHashSet<>();
+    boolean joinedFinder;
     protected LinkedList<String> aliasStack = new LinkedList<>();
     protected LinkedList<PersistentEntity> entityStack = new LinkedList<>();
     protected LinkedList<Association> associationStack = new LinkedList<>();
@@ -988,6 +989,15 @@ public abstract class AbstractHibernateQuery extends Query {
             requirement.apply(supersededJoinTypes);
         }
         associationRequirements.clear();
+        // A data service requests complete associations, not just the children in the limited SQL rows.
+        if (joinedFinder && criteria instanceof CriteriaImpl root &&
+                (root.getMaxResults() != null || root.getFirstResult() != null && root.getFirstResult() > 0) &&
+                (hibernateProjectionList == null || hibernateProjectionList.isEmpty())) {
+            for (String path : GrailsHibernateUtil.findFetchedCollections(criteria)) {
+                criteria.setFetchMode(path, FetchMode.SELECT);
+                collectionsLoadedAfterQuery.add(path);
+            }
+        }
         for (Map.Entry<String, JoinType> requestedJoin : joinTypes.entrySet()) {
             applyRequestedJoin(requestedJoin.getKey(), requestedJoin.getValue());
         }

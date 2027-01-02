@@ -18,6 +18,9 @@
  */
 package grails.gorm.services
 
+import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.Parameter
+import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.control.MultipleCompilationErrorsException
 import org.grails.datastore.gorm.services.Implemented
 import org.grails.datastore.gorm.services.implementers.DeleteWhereImplementer
@@ -28,6 +31,10 @@ import org.grails.datastore.gorm.services.implementers.FindOnePropertyProjection
 import org.grails.datastore.gorm.services.implementers.UpdateOneImplementer
 import spock.lang.Specification
 
+import static java.lang.reflect.Modifier.PUBLIC
+import static org.codehaus.groovy.ast.ClassHelper.OBJECT_TYPE
+import static org.codehaus.groovy.ast.ClassHelper.STRING_TYPE
+
 /**
  * Covers DSL shapes for {@link org.grails.datastore.gorm.services.implementers.ServiceImplementer}
  * subclasses that are not otherwise exercised by {@link ServiceTransformSpec} or
@@ -35,6 +42,46 @@ import spock.lang.Specification
  * property projections and the {@code findById(id)} shortcut.
  */
 class ServiceImplementerEdgeCaseSpec extends Specification {
+
+    void '#finder dispatches through the protected buildArgs override for #methodName'() {
+        given:
+        def implementer = new GroovyClassLoader().parseClass("""
+import org.codehaus.groovy.ast.MethodNode
+import org.codehaus.groovy.ast.Parameter
+import org.codehaus.groovy.ast.expr.ArgumentListExpression
+import org.codehaus.groovy.ast.stmt.BlockStatement
+import org.grails.datastore.gorm.services.implementers.$finder
+
+class CustomFinder extends $finder {
+    BlockStatement visitedBody
+
+    @Override
+    protected ArgumentListExpression buildArgs(Parameter[] parameters, MethodNode method, BlockStatement body) {
+        visitedBody = body
+        super.buildArgs(parameters, method, body)
+    }
+}
+""").getDeclaredConstructor().newInstance()
+        def domain = new ClassNode('Book', PUBLIC, OBJECT_TYPE)
+        domain.addProperty('title', PUBLIC, STRING_TYPE, null, null, null)
+        def service = new ClassNode('BookService', PUBLIC, OBJECT_TYPE)
+        def target = new ClassNode('BookServiceImpl', PUBLIC, service)
+        def params = [new Parameter(STRING_TYPE, parameterName)] as Parameter[]
+        def method = service.addMethod(methodName, PUBLIC, domain, params, ClassNode.EMPTY_ARRAY, null)
+        def body = new BlockStatement()
+        def generated = target.addMethod(methodName, PUBLIC, domain, params, ClassNode.EMPTY_ARRAY, body)
+
+        when:
+        implementer.implement(domain, method, generated, target)
+
+        then:
+        implementer.visitedBody.is(body)
+
+        where:
+        finder                 | methodName       | parameterName
+        'FindAllByImplementer' | 'findAllByTitle' | 'title'
+        'FindOneByImplementer' | 'findById'       | 'id'
+    }
 
     void 'an update method with a matching id parameter is implemented via UpdateOneImplementer'() {
         when:

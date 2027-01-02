@@ -31,6 +31,7 @@ import groovy.json.JsonGenerator
 import org.grails.datastore.gorm.validation.constraints.eval.DefaultConstraintEvaluator
 import org.grails.datastore.gorm.validation.constraints.registry.DefaultConstraintRegistry
 import org.grails.orm.hibernate.HibernateDatastore
+import org.hibernate.Hibernate
 import org.springframework.context.support.StaticMessageSource
 import spock.lang.AutoCleanup
 import spock.lang.Issue
@@ -399,6 +400,97 @@ class DataServiceSpec extends Specification {
         then:
         product.attributes.isInitialized()
     }
+
+    void 'joined dynamic finder preserves sorting and pagination from a parameter named options'() {
+        given:
+        ProductService productService = datastore.getService(ProductService)
+        new Product(name: 'Banana', type: 'Fruit').addToAttributes(name: 'curved').save(flush: true)
+        new Product(name: 'Apple', type: 'Fruit').addToAttributes(name: 'round').save(flush: true)
+        datastore.currentSession.clear()
+
+        when:
+        List<Product> products = productService.findAllByType('Fruit', [sort: 'name', max: 1].asImmutable())
+
+        then:
+        products*.name == ['Apple']
+        products.first().attributes.isInitialized()
+
+        when: 'the caller has no options'
+        datastore.currentSession.clear()
+        products = productService.findAllByType('Fruit', null)
+
+        then:
+        products.size() == 2
+        products.every { it.attributes.isInitialized() }
+    }
+
+    void 'a single finder reads options immediately after its required operand'() {
+        given:
+        ['Alpha', 'Bravo'].each { new Product(name: it, type: 'Fruit').save(flush: true, failOnError: true) }
+
+        expect:
+        Product.findAllByType('Fruit', [max: 1]).size() == 1
+        Product.findAllByType('Fruit', 99, [max: 1])*.name.sort() == ['Alpha', 'Bravo']
+    }
+
+    void 'joined finder pages parents with complete collections'() {
+        given:
+        ProductService service = datastore.getService(ProductService)
+        ['Bravo', 'Alpha', 'Charlie'].each { name ->
+            Product product = new Product(name: name, type: 'Fruit')
+            (1..3).each { product.addToAttributes(name: "$name-$it") }
+            product.save(flush: true, failOnError: true)
+        }
+        datastore.currentSession.clear()
+
+        when:
+        def products = service.findAllByType('Fruit', [sort: 'name', max: 2].asImmutable())
+
+        then:
+        products*.name == ['Alpha', 'Bravo']
+        products.every { Hibernate.isInitialized(it.attributes) }
+        products.every { p -> p.attributes*.name.sort() == (1..3).collect { "$p.name-$it" } }
+
+        when:
+        datastore.currentSession.clear()
+        products = service.findAllByType('Fruit', [sort: 'name', max: 2, offset: 1])
+
+        then:
+        products*.name == ['Bravo', 'Charlie']
+        products.every { Hibernate.isInitialized(it.attributes) && it.attributes.size() == 3 }
+    }
+
+    void 'joined finder preserves caller fetches and immutable options'() {
+        given:
+        ProductService service = datastore.getService(ProductService)
+        new Product(name: 'Alpha', type: 'Fruit').addToAttributes(name: 'red').addToTags('fresh').save(flush: true)
+        datastore.currentSession.clear()
+        def options = [sort: 'name', max: 1, fetch: [tags: 'join'].asImmutable()].asImmutable()
+
+        when:
+        def products = service.findAllByType('Fruit', options)
+
+        then:
+        products*.name == ['Alpha']
+        Hibernate.isInitialized(products.first().tags)
+        Hibernate.isInitialized(products.first().attributes)
+        options == [sort: 'name', max: 1, fetch: [tags: 'join']]
+    }
+
+    void 'joined finder honors options for #signature'() {
+        given:
+        ProductService service = datastore.getService(ProductService)
+        ['Bravo', 'Alpha', 'Charlie'].each { new Product(name: it, type: 'Fruit').save(flush: true) }
+        datastore.currentSession.clear()
+
+        expect:
+        query(service)*.name == ['Alpha']
+
+        where:
+        signature                        | query
+        'the two-map call emitted by 7.0.x' | { s -> Product.findAllByType('Fruit', [sort: 'name', max: 1].asImmutable(), [fetch: [attributes: 'join']]) }
+        'a concrete map parameter'          | { s -> s.findAllByTypeLike('Fr%', [sort: 'name', max: 1]) }
+    }
 }
 
 interface ProductInfo {
@@ -410,7 +502,7 @@ class Product {
     String name
     String type
 
-    static hasMany = [attributes:Attribute]
+    static hasMany = [attributes:Attribute, tags: String]
 
     static constraints = {
         name blank:false
@@ -449,6 +541,12 @@ interface ProductService {
     List<ProductInfo> findProductInfos(String type)
 
     List<ProductInfo> findAllByTypeLike(String type)
+
+    @Join('attributes')
+    List<Product> findAllByType(String type, Map options)
+
+    @Join('attributes')
+    List<Product> findAllByTypeLike(String type, LinkedHashMap options)
 
     ProductInfo findProductInfo(String name, String type)
 

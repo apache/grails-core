@@ -1417,6 +1417,11 @@ joins with one operator and has the other inside an expression, such as `findAll
 `ageOrTitle`; it is refused now unless the entity has a property of that name. Use only `And` or only `Or`, or a `where`
 query. Finder names without trailing text or a second operator are unchanged.
 
+A finder with a single `InRange` expression now accepts a trailing map of query options. For example,
+`Book.findAllByPagesInRange(18..30, [sort: 'title', max: 1])` returns the first matching book by title
+as a list, including books at either end of the range. Previously the finder rejected the options map
+as a second argument to `InRange`.
+
 ==== More GSP tags HTML-encode the attribute values they write
 
 These tags now HTML-encode the values they write into attributes, as `<g:link>` and `<g:textField>` already did and as these tags already encoded their other attributes:
