@@ -105,7 +105,10 @@ environment `grails run-app` starts in, with reloading on, where bundles stopped
 plugin starts every application task in development unless told otherwise.
 
 The native half is opt-in because it needs a GraalVM toolchain and minutes of CPU. CI runs it at the
-end of the End to End job, against the framework that job publishes.
+end of the End to End job, against the framework that job publishes. It starts the image twice: once
+as the JVM half starts the jar, and once, in `startupSettingsCheckOnNative`, with the faster startup
+settings of the framework that the application can act on turned on, each of which must back off in an
+image with the line it logs at info level, while the image still starts and resolves its bundles.
 
 The native half needs no recorded metadata. Nothing traced by an agent is checked in or generated: the
 image is built from what the framework registers while the code is generated -- finding the plugins,

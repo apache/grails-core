@@ -107,7 +107,45 @@ if (project.hasProperty('nativeTests')) {
         }
     }
 
+    // The settings of the faster startup that hand work of the start to threads of their own, or leave work out, back
+    // off in an image, each with a line at info level that ends with why, and the image starts and resolves its
+    // bundles as without them. Each is named with what is done instead. The application has no GORM and no database
+    // migration, so grails.gorm.hibernate.asyncBootstrap and parseChangeLogsInBackground have nothing to act on here.
+    Map<String, String> startupSettings = [
+            'grails.groovy.metaClassWarmup'        :
+                    'no thread creates the metaclasses of the artefact classes in advance, and each is created when it is first needed',
+            'grails.classScan.parallel'            :
+                    'no thread of its own reads the class files of the application',
+            'grails.spring.eventListeners.preCheck':
+                    'Spring\'s own processor looks for the @EventListener methods of every bean and registers them all, ' +
+                            'those of the artefact types grails.spring.eventListeners.excludedArtefactTypes lists included'
+    ]
+
+    tasks.register('startupSettingsCheckOnNative', Exec) {
+        group = 'verification'
+        description = 'Starts the compiled GraalVM binary with the faster startup settings on, and asserts that each backs off'
+        Provider<RegularFile> binary = tasks.named('nativeCompile').flatMap { it.outputFile }
+        String logFile = layout.buildDirectory.file('startup-settings-check/native-i18n.log').get().asFile.absolutePath
+        List<String> checkArgs = i18nCheckArgs('production') + ["--logging.file.name=${logFile}".toString()] +
+                startupSettings.keySet().collect { String setting -> "--${setting}=true".toString() }
+        inputs.file(binary)
+        doFirst {
+            new File(logFile).delete()
+            commandLine([binary.get().asFile.absolutePath] + checkArgs)
+        }
+        doLast {
+            List<String> lines = new File(logFile).readLines('UTF-8')
+            List<String> missing = startupSettings.collect { String setting, String instead ->
+                "${setting} is on, but ${instead}: the application runs in a native image".toString()
+            }.findAll { String expected -> !lines.any { String line -> line.contains(' INFO ') && line.endsWith(expected) } }
+            if (missing) {
+                throw new GradleException("The image did not log that these settings back off:\n  ${missing.join('\n  ')}\n" +
+                        "It logged:\n${lines.join('\n')}")
+            }
+        }
+    }
+
     tasks.named('check') {
-        dependsOn tasks.named('i18nCheckOnNative')
+        dependsOn tasks.named('i18nCheckOnNative'), tasks.named('startupSettingsCheckOnNative')
     }
 }
