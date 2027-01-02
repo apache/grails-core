@@ -247,6 +247,16 @@ public abstract class AbstractHibernateQuery extends Query {
             Object value = pc.getValue();
             if (value instanceof QueryableCriteria) {
                 setDetachedCriteriaValue((QueryableCriteria) value, pc);
+                try {
+                    final org.hibernate.criterion.Criterion subqueryCriterion = getHibernateCriterionAdapter().toHibernateCriterion(this, criterion, getCurrentAlias());
+                    if (subqueryCriterion != null) {
+                        addToCriteria(subqueryCriterion);
+                    }
+                }
+                finally {
+                    pc.setValue(value);
+                }
+                return;
             } else {
                 if (!(value instanceof DetachedCriteria)) {
                     doTypeConversionIfNeccessary(getEntity(), pc);

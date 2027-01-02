@@ -23,6 +23,8 @@ import grails.gorm.annotation.Entity
 import grails.gorm.hibernate.HibernateEntity
 import org.apache.grails.data.hibernate5.core.GrailsDataHibernate5TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
+import org.grails.datastore.mapping.query.Query
+import spock.lang.Issue
 
 @SuppressWarnings("GrMethodMayBeStatic")
 class DetachCriteriaSubquerySpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
@@ -85,6 +87,69 @@ class DetachCriteriaSubquerySpec extends GrailsDataTckSpec<GrailsDataHibernate5T
         result.size() == 5
     }
 
+    @Issue('https://github.com/apache/grails-core/issues/17573')
+    void "test executing detached notIn criteria multiple times"() {
+        given:
+        Organisation organisation = new Organisation(name: 'A')
+        organisation.addToUsers(email: 'user1@a')
+        organisation.addToUsers(email: 'user2@a')
+        organisation.addToUsers(email: 'user3@a')
+        organisation.save(flush: true)
+        DetachedCriteria<User> criteria = User.where {
+            notIn('id', User.where { email == 'user1@a' }.property('id'))
+        }
+
+        expect:
+        criteria.list()*.email.sort() == ['user2@a', 'user3@a']
+        criteria.list()*.email.sort() == ['user2@a', 'user3@a']
+    }
+
+    void "an executed #comparison subquery can be reused in notIn and inList"() {
+        given:
+        def emails = ['first@a', 'middle@a', 'last@a']
+        emails.each { createUser(it) }
+        def middleId = User.where { email == 'middle@a' }.id()
+        def matching = new DetachedCriteria(User).build { "$comparison"('id', middleId) }
+
+        expect:
+        matching.list()*.email.toSet() == expected.toSet()
+
+        when:
+        def matchingIds = matching.id()
+
+        then:
+        new DetachedCriteria(User).build { notIn('id', matchingIds) }.list()*.email.toSet() == (emails - expected).toSet()
+        new DetachedCriteria(User).build { inList('id', matchingIds) }.list()*.email.toSet() == expected.toSet()
+
+        where:
+        comparison | expected
+        'eq'       | ['middle@a']
+        'ne'       | ['first@a', 'last@a']
+        'gt'       | ['last@a']
+        'ge'       | ['middle@a', 'last@a']
+        'lt'       | ['first@a']
+        'le'       | ['first@a', 'middle@a']
+    }
+
+    void "a scalar subquery with notIn in a disjunction can be executed twice"() {
+        given:
+        createUser('blocked@a')
+        User eligible = createUser('eligible@a')
+        createUser('other@a')
+        def blockedIds = User.where { email == 'blocked@a' }.id()
+        def firstEligibleId = new DetachedCriteria(User).build {
+            or {
+                notIn('id', blockedIds)
+                eq('email', 'featured@a')
+            }
+        }.min('id')
+        def criteria = new DetachedCriteria(User).build { eq('id', firstEligibleId) }
+
+        expect:
+        criteria.list()*.id == [eligible.id]
+        criteria.list()*.id == [eligible.id]
+    }
+
     void "test that detached criteria subquery should create implicit alias instead of using this_"() {
 
         setup:
@@ -113,6 +178,28 @@ class DetachCriteriaSubquerySpec extends GrailsDataTckSpec<GrailsDataHibernate5T
         then:
         noExceptionThrown()
         result.size() == 1
+    }
+
+    void "nested inList subqueries do not repeatedly translate the leaf criteria"() {
+        given:
+        User selected = createUser('selected@a')
+        createUser('other@a')
+        int reads = 0
+        def leaf = new DetachedCriteria<User>(User) {
+            @Override
+            List<Query.Criterion> getCriteria() {
+                reads++
+                super.getCriteria()
+            }
+        }
+        leaf.eq('email', selected.email)
+        leaf.projections { id() }
+        def operand = leaf
+        4.times { operand = new DetachedCriteria(User).inList('id', operand).id() }
+
+        expect:
+        operand.list() == [selected.id]
+        reads <= 2
     }
 
     private User createUser(String email) {

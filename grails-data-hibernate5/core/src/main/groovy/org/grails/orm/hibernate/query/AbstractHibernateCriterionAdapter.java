@@ -579,33 +579,38 @@ public abstract class AbstractHibernateCriterionAdapter {
             Junction conjunction, String alias) {
 
         for (Query.Criterion subCriterion : existing) {
-            if (subCriterion instanceof Query.PropertyCriterion) {
-                Query.PropertyCriterion pc = (Query.PropertyCriterion) subCriterion;
-                if (pc.getValue() instanceof QueryableCriteria) {
-                    pc.setValue(toHibernateDetachedCriteria(hibernateCriteria, (QueryableCriteria<?>) pc.getValue()));
-                }
-                else {
-                    AbstractHibernateQuery.doTypeConversionIfNeccessary(entity, pc);
-                }
-            }
-            CriterionAdaptor criterionAdaptor = criterionAdaptors.get(subCriterion.getClass());
-            if (criterionAdaptor != null) {
-                Criterion c = criterionAdaptor.toHibernateCriterion(hibernateCriteria, subCriterion, alias);
-                if (c != null)
-                    conjunction.add(c);
-            }
-            else if (subCriterion instanceof FunctionCallingCriterion) {
-                Criterion sqlRestriction = hibernateCriteria.getRestrictionForFunctionCall((FunctionCallingCriterion) subCriterion, entity);
-                if (sqlRestriction != null) {
-                    conjunction.add(sqlRestriction);
-                }
+            Criterion criterion = toJunctionCriterion(entity, hibernateCriteria, subCriterion, alias);
+            if (criterion != null) {
+                conjunction.add(criterion);
             }
         }
+    }
+
+    private Criterion toJunctionCriterion(PersistentEntity entity, AbstractHibernateQuery query, Query.Criterion criterion, String alias) {
+        if (criterion instanceof Query.PropertyCriterion pc && !(pc instanceof Query.SubqueryCriterion) &&
+                !(pc.getValue() instanceof QueryableCriteria<?>)) {
+            AbstractHibernateQuery.doTypeConversionIfNeccessary(entity, pc);
+        }
+        if (criterion instanceof FunctionCallingCriterion function) {
+            return query.getRestrictionForFunctionCall(function, entity);
+        }
+        return toHibernateCriterion(query, criterion, alias);
     }
 
     public org.hibernate.criterion.Criterion toHibernateCriterion(AbstractHibernateQuery hibernateQuery, Query.Criterion criterion, String alias) {
         final CriterionAdaptor criterionAdaptor = criterionAdaptors.get(criterion.getClass());
         if (criterionAdaptor != null) {
+            // The In and typed subquery adapters translate the original GORM query themselves.
+            if (criterion instanceof Query.PropertyCriterion pc && !(pc instanceof Query.In) && !(pc instanceof Query.SubqueryCriterion) &&
+                    pc.getValue() instanceof QueryableCriteria<?> subquery) {
+                pc.setValue(toHibernateDetachedCriteria(hibernateQuery, subquery));
+                try {
+                    return criterionAdaptor.toHibernateCriterion(hibernateQuery, pc, alias);
+                }
+                finally {
+                    pc.setValue(subquery);
+                }
+            }
             return criterionAdaptor.toHibernateCriterion(hibernateQuery, criterion, alias);
         }
         return null;
