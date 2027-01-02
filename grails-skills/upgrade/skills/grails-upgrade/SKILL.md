@@ -2140,6 +2140,12 @@ From 8.0.3 Hibernate 7 reads where queries that call a function on a property (`
 - A `like`, `ilike` or `rlike` on a numeric function is rejected: compare with a number.
 - `updateAll` and `deleteAll` with a function throw, as before, except where the function is inside a subquery that a text property is compared with (`==`, `!=`, `>`, `>=`, `<`, `<=`): they compare with the text of the criteria object and can write every row that has a value, or none. Read the value first and compare with it.
 
+## GORM: A Restriction in a Deferred Subquery Is No Longer Dropped
+
+- A deferred criteria (`buildLazy`, or `whereLazy` on Hibernate 7) used as a subquery (`inList`, `exists`, `notExists`, `gtAll`, `notIn`) used to be translated without running its deferred closure, so the restrictions the closure adds were left out. Up to 8.0.2 that happened; from 8.0.3 the closure runs before translation, on Hibernate 5 and Hibernate 7, so the subquery returns only the rows its criteria describe. A query with `inList` or `exists` that returned too many rows because of this now returns fewer, and one with `notIn` or `notExists` that returned too few now returns more.
+- A deferred criteria that two threads used for the first time at once could run its closure twice. It now runs once, under a lock.
+- The time at which the closure runs is unchanged: on the first `add`, dynamic finder or query. A criteria derived before that (`max`, `offset`, `withConnection`, `clone`) carries the closure and runs it on its own first use, and a value the closure reads is read when it first runs.
+
 # After the Upgrade
 
 ## Verification Checklist

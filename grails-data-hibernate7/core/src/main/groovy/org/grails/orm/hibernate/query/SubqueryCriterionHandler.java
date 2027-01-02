@@ -44,7 +44,7 @@ class SubqueryCriterionHandler implements InternalCriterionHandler<Query.Subquer
         HibernateCriteriaBuilder criteriaBuilder = context.getCriteriaBuilder();
         boolean comparedAsStatement = context.isComparedAsStatement();
         Expression<?> propertyPath = fromsByProvider.getFullyQualifiedExpression(c.getProperty());
-        QueryableCriteria<?> qc = c.getValue();
+        QueryableCriteria<?> qc = c.getValue().materializeLazyCriteria();
 
         // If it's a comparison criterion, we expect the subquery to return the same type as the property
         Class<?> expectedType = propertyPath != null ? propertyPath.getJavaType() : qc.getPersistentEntity().getJavaClass();

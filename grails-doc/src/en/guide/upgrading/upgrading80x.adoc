@@ -5853,6 +5853,14 @@ grails:
       blacklistPattern: 'transactionManager_custom'
 ----
 
+==== A Restriction in a Deferred Subquery Is No Longer Dropped
+
+A deferred criteria, one built with `buildLazy`, or with `whereLazy` on Hibernate 7, that is used as a subquery, for example `inList('organisation', Organisation.whereLazy { name == 'A' })` or inside `exists`, `notExists`, `gtAll` or `notIn`, was translated without running its deferred closure, so the restrictions the closure adds were left out and the subquery matched more rows than it was written to: a query with `inList` or `exists` returned too many rows, and one with `notIn` or `notExists` too few (issue https://github.com/apache/grails-core/issues/16814[#16814]). Up to 8.0.2 that happened; from 8.0.3 the closure runs before the subquery is translated, on Hibernate 5 and Hibernate 7, so the subquery restricts as written. A query whose result was wrong because of this now returns the rows its criteria describe.
+
+The same issue fixes a race: a deferred criteria that two threads used for the first time at once could run its closure twice, and add its restrictions and projections twice. The closure now runs once, under a lock.
+
+The time at which the closure runs does not change. It runs on the first `add`, dynamic finder or query, and a criteria derived before that with `max`, `offset`, `withConnection` or `clone` carries the closure and runs it on its own first use. A value the closure reads is read when it first runs, and a change to that value after the first execution does not reach the criteria.
+
 ==== Functions in Where Queries on Hibernate 7
 
 Up to 8.0.2, a where query that calls a function on a property, such as `upper(name) == 'A'` or `year(created) > 2000`, failed on Hibernate 7 with `Unsupported property name criterion`. From 8.0.3 Hibernate 7 reads these queries. The functions are `lower`, `upper`, `trim`, `length`, `second`, `hour`, `minute`, `day`, `month` and `year`.

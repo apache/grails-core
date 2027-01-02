@@ -100,7 +100,8 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
                 criteriaBuilder.lessThanOrEqualTo((Expression<? extends Comparable>) propertyPath, (Expression) context.asExpression(value, propertyPath));
         } else if (pc instanceof Query.In) {
             Object value = pc.getValue();
-            if (value instanceof QueryableCriteria qc) {
+            if (value instanceof QueryableCriteria lazyCriteria) {
+                QueryableCriteria qc = lazyCriteria.materializeLazyCriteria();
                 Class<?> expectedType = propertyPath != null ? propertyPath.getJavaType() : qc.getPersistentEntity().getJavaClass();
 
                 // the statement of an update or a delete compares with the instances of a subquery without a projection
@@ -180,7 +181,8 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
         AbstractQuery<?> criteriaQuery = context.getCriteriaQuery();
         JpaQueryContext fromsByProvider = context.getQueryContext();
         HibernateCriteriaBuilder criteriaBuilder = context.getCriteriaBuilder();
-        if (pc.getValue() instanceof QueryableCriteria qc) {
+        if (pc.getValue() instanceof QueryableCriteria lazyCriteria) {
+            QueryableCriteria qc = lazyCriteria.materializeLazyCriteria();
             Class<?> expectedType = propertyPath != null ? propertyPath.getJavaType() : qc.getPersistentEntity().getJavaClass();
             Subquery<?> subquery = criteriaQuery.subquery(expectedType);
             var creator = context.subqueryCreator(new Query.ProjectionList(), qc);
@@ -232,7 +234,8 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
             // matches no row, also where the criteria negate it
             return comparedAsStatement ? criteriaBuilder.notEqual(propertyPath, (Object) null) : criteriaBuilder.isNotNull(propertyPath);
         }
-        if (value instanceof QueryableCriteria qc) {
+        if (value instanceof QueryableCriteria lazyCriteria) {
+            QueryableCriteria qc = lazyCriteria.materializeLazyCriteria();
             Class<?> expectedType = propertyPath != null ? propertyPath.getJavaType() : qc.getPersistentEntity().getJavaClass();
             Subquery<?> subquery = criteriaQuery.subquery(expectedType);
             var creator = context.subqueryCreator(new Query.ProjectionList(), qc);
@@ -261,8 +264,9 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
      * has no projection. The criteria is not changed.
      */
     @SuppressWarnings("unchecked")
-    static Subquery<?> buildValueSubquery(CriterionContext context, Expression<?> left, QueryableCriteria<?> criteria,
+    static Subquery<?> buildValueSubquery(CriterionContext context, Expression<?> left, QueryableCriteria<?> lazyCriteria,
             String propertyName) {
+        QueryableCriteria<?> criteria = lazyCriteria.materializeLazyCriteria();
         Query.ProjectionList projections = new Query.ProjectionList();
         for (Query.Projection projection : criteria.getProjections()) {
             projections.add(projection);

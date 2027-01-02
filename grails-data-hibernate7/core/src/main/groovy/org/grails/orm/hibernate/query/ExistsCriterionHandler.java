@@ -39,7 +39,7 @@ class ExistsCriterionHandler implements InternalCriterionHandler<Query.Exists> {
         AbstractQuery<?> criteriaQuery = context.getCriteriaQuery();
         JpaQueryContext fromsByProvider = context.getQueryContext();
         HibernateCriteriaBuilder criteriaBuilder = context.getCriteriaBuilder();
-        QueryableCriteria subqueryCriteria = exists.getSubquery();
+        QueryableCriteria subqueryCriteria = exists.getSubquery().materializeLazyCriteria();
         GrailsHibernatePersistentEntity subqueryEntity = (GrailsHibernatePersistentEntity) subqueryCriteria.getPersistentEntity();
         Subquery<?> subquery = criteriaQuery.subquery(subqueryEntity.getJavaClass());
         var creator = context.subqueryCreator(new Query.ProjectionList(), subqueryCriteria);
