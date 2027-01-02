@@ -623,3 +623,23 @@ A `constraints` block of a domain class changed in place by a tool that swaps th
 ===== Required Actions
 
 None. Restart the application after changing the `constraints` block of a domain class through such a tool, as validation already requires.
+
+[[upgradingParseChangeLogsInBackground]]
+==== 33. The Database Migration Plugin Can Parse the Change Logs in the Background (Optional)
+
+The database migration plugin can parse the change logs of a data source it updates on start while the application goes on starting:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    plugin:
+        databasemigration:
+            parseChangeLogsInBackground: true
+----
+
+With the setting, the change logs are parsed on a thread of their own from when the data source they update is created, and the update on start takes them once the application context is refreshed, in place of parsing them on the thread that starts the application, which in an application with many Groovy change logs was most of the time the update took. The update itself still runs on the thread that starts the application, before the `BootStrap` classes, and so do the migration callbacks; a failure of the parsing stops the startup with the exception it stops it with without the setting. The update parses the change logs itself when it cannot tell that it would parse them the same, such as when the application declares its own `grailsLiquibaseFactory` bean. The startup progress page and report show the parsing as a task of its own thread, and how long the start waited for it (see <<startupProgressParallel>>). The setting is off by default. See the Parsing the Change Logs in the Background section of the database migration guide of GORM for link:{hibernate7Guide}index.html#parseChangeLogsInBackground[Hibernate 7] or link:{hibernate5Guide}index.html#parseChangeLogsInBackground[Hibernate 5].
+
+===== Required Actions
+
+None. An application that turns the setting on makes sure that its Groovy change logs do not look up the beans of the application context, nor read, other than as change log parameters, what the application changes while it starts: with the setting, the code of a change log runs while the application context is still creating its beans. With the setting, the change logs are parsed before the migration callbacks run, as they are when the start is recorded, so migration callbacks that set change log parameters for the change logs to be parsed with need the setting left off.
