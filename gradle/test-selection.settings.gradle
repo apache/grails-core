@@ -59,9 +59,21 @@ gradle.lifecycle.beforeProject { Project project ->
         project.extensions.configure('testSelection') { selection ->
             // the recorder's published coordinates do not resolve in this build
             selection.recorder.convention(project.project(':grails-testing-support-test-index'))
-            // the framework's packages, whichever module a test runs them in. The derived roots would include
-            // org.apache.*, which takes in every Apache library on the classpath
-            selection.includes.convention(['grails.*', 'org.grails.*', 'org.apache.grails.*'])
+            // the framework's packages, whichever module a test runs them in, and the project's own package roots,
+            // as the plugin derives them: the test applications' classes are in packages of their own. The roots of
+            // other organisations' namespaces are left out, org.apache.* above all, which takes in every Apache
+            // library on the classpath; the framework's classes there are org.apache.grails.*
+            selection.includes.convention(project.provider {
+                Set<File> resources = project.sourceSets.collectMany { sourceSet -> sourceSet.resources.srcDirs } as Set<File>
+                List<File> sourceDirs = project.sourceSets.collectMany { sourceSet -> sourceSet.allSource.srcDirs }
+                        .findAll { File dir -> !resources.contains(dir) }
+                Class packageRoots = selection.getClass().classLoader.loadClass('org.apache.grails.gradle.testselection.plugin.PackageRoots')
+                List<String> framework = ['grails.*', 'org.grails.*', 'org.apache.grails.*']
+                List<String> own = packageRoots.derive(sourceDirs).findAll { String root ->
+                    !(root in ['org.apache.*', 'org.springframework.*']) && !root.startsWith('grails.') && !root.startsWith('org.grails.')
+                }
+                framework + own
+            })
         }
     }
 }

@@ -1088,8 +1088,10 @@ build is asked for an index or a selection: with `-Pgrails.test.index` or `-Pgra
 `selectTests`, `testIndex` or `testSelectionShadowReport` is requested by its full name. Then every JVM project applies
 the Grails per-project plugin (but `:grails-testing-support-test-index`, whose tests stand in for the JaCoCo agent),
 records with the `:grails-testing-support-test-index` project, whose published coordinates do not resolve here, and
-indexes `grails.*`, `org.grails.*` and `org.apache.grails.*`: the framework's own packages, whichever module a test
-runs them in (the derived roots would be `org.apache.*`, every Apache library on the classpath).
+indexes `grails.*`, `org.grails.*` and `org.apache.grails.*`, the framework's own packages whichever module a test runs
+them in, and the project's own package roots as the plugin derives them, so that the test applications' classes
+(`functionaltests`, `gorm`, `com.example`, ...) are indexed too. The roots of other organisations' namespaces are left
+out: `org.apache.*`, which would take in every Apache library on the classpath, and `org.springframework.*`.
 
 The compile-time code of this build is added to `fullRunPaths`, so a change to it runs everything, with the reason
 every full-run path gives ("build, configuration or resources changed: ..."; see "Compile-time code" under
