@@ -29,6 +29,7 @@ import jakarta.persistence.criteria.JoinType
 import jakarta.persistence.criteria.Root
 import jakarta.persistence.criteria.Predicate
 import org.hibernate.query.criteria.JpaExpression
+import org.grails.datastore.mapping.core.exceptions.ConfigurationException
 import org.hibernate.query.sqm.tree.domain.SqmPath
 import org.hibernate.query.sqm.tree.predicate.SqmComparisonPredicate
 import org.hibernate.query.sqm.tree.predicate.SqmInListPredicate
@@ -36,6 +37,7 @@ import org.hibernate.query.sqm.tree.predicate.SqmJunctionPredicate
 import org.hibernate.query.sqm.tree.select.SqmSubQuery
 import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.query.Query
+import org.grails.datastore.mapping.query.criteria.FunctionCallingCriterion
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity
 import org.grails.orm.hibernate.query.HibernateAlias
 import org.grails.orm.hibernate.query.JpaQueryContext
@@ -740,6 +742,84 @@ class PredicateGeneratorSpec extends HibernateGormDatastoreSpec {
             return predicate.predicates.collectMany { comparedPaths(it) }
         }
         predicate instanceof SqmComparisonPredicate ? [predicate.leftHandExpression as SqmPath] : []
+    }
+
+    def "test getPredicates with FunctionCallingCriterion for string functions"() {
+        given:
+        List criteria = [
+            new FunctionCallingCriterion("upper", new Query.Equals("firstName", "BOB")),
+            new FunctionCallingCriterion("lower", new Query.Like("lastName", "smith%")),
+            new FunctionCallingCriterion("upper", new Query.ILike("lastName", "smith%")),
+            new FunctionCallingCriterion("lower", new Query.RLike("lastName", "^smith.*")),
+            new FunctionCallingCriterion("trim", new Query.NotEquals("firstName", "Alice")),
+            new FunctionCallingCriterion("length", new Query.GreaterThan("firstName", 3)),
+            new FunctionCallingCriterion("length", new Query.GreaterThanEquals("firstName", 3)),
+            new FunctionCallingCriterion("length", new Query.LessThan("firstName", 10)),
+            new FunctionCallingCriterion("length", new Query.LessThanEquals("firstName", "10")),
+            new FunctionCallingCriterion("upper", new Query.Equals("firstName", 123))
+        ]
+
+        when:
+        def predicates = predicateGenerator.getPredicates(query, root, criteria, fromProvider, personEntity)
+
+        then:
+        predicates.length == 10
+    }
+
+    def "test getPredicates with FunctionCallingCriterion throws on unsupported wrapped criterion"() {
+        given:
+        List criteria = [new FunctionCallingCriterion("upper", new Query.Between("firstName", "A", "Z"))]
+
+        when:
+        predicateGenerator.getPredicates(query, root, criteria, fromProvider, personEntity)
+
+        then:
+        thrown(UnsupportedOperationException)
+    }
+
+    def "test getPredicates with FunctionCallingCriterion throws on invalid property"() {
+        given:
+        List criteria = [new FunctionCallingCriterion("upper", new Query.Equals("nonExistent", "BOB"))]
+
+        when:
+        predicateGenerator.getPredicates(query, root, criteria, fromProvider, personEntity)
+
+        then:
+        thrown(ConfigurationException)
+    }
+
+    def "test getPredicates with FunctionCallingCriterion throws when function is on value"() {
+        given:
+        List criteria = [new FunctionCallingCriterion("firstName", "upper", new Query.Equals("firstName", "BOB"), true)]
+
+        when:
+        predicateGenerator.getPredicates(query, root, criteria, fromProvider, personEntity)
+
+        then:
+        thrown(UnsupportedOperationException)
+    }
+
+    def "test getPredicates with FunctionCallingCriterion handles null Equals, null NotEquals, and subquery In"() {
+        given:
+        def subCriteria = new DetachedCriteria(PredicateGeneratorSpecPerson).build {
+            projections {
+                property('firstName')
+            }
+            eq('lastName', 'Smith')
+        }
+        List criteria = [
+            new FunctionCallingCriterion("upper", new Query.Equals("firstName", null)),
+            new FunctionCallingCriterion("upper", new Query.NotEquals("firstName", null)),
+            new FunctionCallingCriterion("lower", new Query.In("firstName", subCriteria)),
+            new FunctionCallingCriterion("upper", new Query.Equals("firstName", subCriteria)),
+            new FunctionCallingCriterion("upper", new Query.NotEquals("firstName", subCriteria))
+        ]
+
+        when:
+        def predicates = predicateGenerator.getPredicates(query, root, criteria, fromProvider, personEntity)
+
+        then:
+        predicates.length == 5
     }
 }
 
