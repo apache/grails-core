@@ -48,6 +48,9 @@ dependencies {
 
     testRuntimeOnly 'org.neo4j.test:neo4j-harness'
     testImplementation 'org.spockframework:spock-core'
+    testImplementation 'org.springframework:spring-jdbc'
+    testRuntimeOnly 'org.springframework.boot:spring-boot-jdbc'
+    testRuntimeOnly 'com.h2database:h2'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
