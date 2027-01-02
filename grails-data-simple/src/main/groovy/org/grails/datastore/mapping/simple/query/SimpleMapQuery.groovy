@@ -184,6 +184,9 @@ class SimpleMapQuery extends Query {
     /** Set while evaluating a block that holds another block: it reads associations by name, as before. */
     private boolean blockHoldsBlocks
 
+    /** Set while evaluating a block that holds another block, or a criterion that no block handler evaluates: eq and ne compare as before. */
+    private boolean blockComparesAsBefore
+
     def associationQueryHandlers = [
         (AssociationQuery): { allEntities, Association association, AssociationQuery aq ->
             Query.Junction queryCriteria = aq.criteria
@@ -228,8 +231,8 @@ class SimpleMapQuery extends Query {
         },
         (Query.Equals): { allEntities, Association association, Query.Equals eq, Closure function = {it} ->
             queryAssociation(allEntities, association) {
-                final value = subqueryIfNecessary(eq)
-                function(resolveIfEmbedded(eq.property, it)) == value
+                final value = identifierIfEntity(association, eq.property, subqueryIfNecessary(eq))
+                identifierIfEntity(association, eq.property, function(resolveIfEmbedded(eq.property, it))) == value
             }
         },
         (Query.IsNull): { allEntities, Association association, Query.IsNull eq, Closure function = {it} ->
@@ -239,8 +242,8 @@ class SimpleMapQuery extends Query {
         },
         (Query.NotEquals): { allEntities, Association association, Query.NotEquals eq , Closure function = {it} ->
             queryAssociation(allEntities, association) {
-                final value = subqueryIfNecessary(eq)
-                function(resolveIfEmbedded(eq.property, it)) != value
+                final value = identifierIfEntity(association, eq.property, subqueryIfNecessary(eq))
+                identifierIfEntity(association, eq.property, function(resolveIfEmbedded(eq.property, it))) != value
             }
         },
         (Query.IsNotNull): { allEntities, Association association, Query.IsNotNull eq , Closure function = {it} ->
@@ -327,6 +330,28 @@ class SimpleMapQuery extends Query {
         mapped?.getKey() != null ? mapped.getKey() : property.name
     }
 
+    /**
+     * The identifier of a value that is an entity or a proxy. Any other value is returned as it is, and so is a value
+     * without an identifier, such as a persistent collection, which the proxy factory takes for a proxy, and every
+     * value of a property that the entity a block is on embeds.
+     *
+     * In a block that holds another block, the inner block included, in a block that holds a criterion without a
+     * block handler, and in a block on a to-many association, every value is returned as it is, so eq and ne compare
+     * as before: the matches of an inner block are not traced back to the owners, a criterion without a handler is
+     * left out of the result, and each criterion of a block on a to-many association is answered for any element of
+     * the collection.
+     */
+    private identifierIfEntity(Association association, String propertyName, value) {
+        if (blockComparesAsBefore || !(association instanceof ToOne)) {
+            return value
+        }
+        if (association.associatedEntity.getPropertyByName(propertyName) instanceof Embedded) {
+            return value
+        }
+        final id = resolveIdIfEntity(value)
+        id == null ? value : id
+    }
+
     protected queryAssociationList(allEntities, Association association, Closure callable) {
         allEntities.findAll {
             def indexer = entityPersister.getAssociationIndexer(it.value, association)
@@ -354,6 +379,13 @@ class SimpleMapQuery extends Query {
     private static boolean holdsBlocks(Query.Junction junction) {
         junction.criteria.any { criterion ->
             criterion instanceof AssociationQuery || (criterion instanceof Query.Junction && holdsBlocks((Query.Junction) criterion))
+        }
+    }
+
+    /** Whether a block holds a criterion that {@link #executeAssociationSubQuery} leaves out: one without a block handler. */
+    private boolean holdsCriteriaWithoutHandler(Query.Junction junction) {
+        junction.criteria.any { criterion ->
+            criterion instanceof Query.Junction ? holdsCriteriaWithoutHandler((Query.Junction) criterion) : !associationQueryHandlers.containsKey(criterion.getClass())
         }
     }
 
@@ -391,11 +423,13 @@ class SimpleMapQuery extends Query {
             // an entity found through a nested block cannot be traced back to its owner, so such a block
             // reads no association under a mapped key: that would return owners which do not match
             blockHoldsBlocks = holdsBlocks(queryCriteria)
+            blockComparesAsBefore = blockHoldsBlocks || holdsCriteriaWithoutHandler(queryCriteria)
             try {
                 return executeAssociationSubQuery(datastore[family], aq.association.associatedEntity, queryCriteria, property)
             }
             finally {
                 blockHoldsBlocks = false
+                blockComparesAsBefore = false
             }
         },
         (Query.EqualsAll): { Query.EqualsAll equalsAll, PersistentProperty property, Closure function=null, boolean onValue = false ->
