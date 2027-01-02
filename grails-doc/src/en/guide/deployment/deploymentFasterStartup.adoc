@@ -46,7 +46,7 @@ An application does most of the work of its start on one thread, the thread that
 |The change logs of the update on start are parsed on a thread of their own from when their data source is created.
 |===
 
-Grails also leaves out some work of every start without a setting, such as Groovy's lookup of custom metaclasses. `grails.groovy.customMetaClassLookup`, listed in <<builtInOptions,Built-in Properties>>, only keeps that lookup on for an application that needs it.
+Without any setting, Grails also leaves out some work of every start, such as Groovy's lookup of custom metaclasses. `grails.groovy.customMetaClassLookup`, listed in <<builtInOptions,Built-in Properties>>, only keeps that lookup on for an application that needs it.
 
 === Choosing What to Turn On
 
@@ -121,7 +121,7 @@ beans = {
 
 ==== When It Helps
 
-A bean that takes long to create, such as one that fills a cache or connects to a remote service as it is created, and that no other bean needs while the start goes on. The thread that starts the application creates the other beans meanwhile, and waits for the beans created in the background once it has created every other singleton. A bean that needs a bean being created in the background, as it is created itself, waits for it at that point, and the time saved is then only what the background thread did before then.
+It helps with a bean that takes long to create, such as one that fills a cache or connects to a remote service as it is created, and that no other bean needs while the start goes on. The thread that starts the application creates the other beans meanwhile, and waits for the beans created in the background once it has created every other singleton. A bean that needs a bean being created in the background, as it is created itself, waits for it at that point, and the time saved is then only what the background thread did before then.
 
 ==== What the Application Must Not Do
 
