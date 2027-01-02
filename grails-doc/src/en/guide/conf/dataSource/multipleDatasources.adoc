@@ -321,6 +321,8 @@ When GORM compiles a `@Service` abstract class, the `ServiceTransformation` AST 
 
 This means auto-implemented methods like `get()`, `save()`, `delete()`, `findBy*()`, `countBy*()`, `@Where`-annotated methods, `@Query`-annotated methods, and `DetachedCriteria`-based queries all respect the connection parameter without requiring manual implementations.
 
+A method can have a `@Transactional` or `@ReadOnly` of its own. When that annotation names no connection, the method uses the connection of the service. To use another connection for one method, name it on that method, as in `@ReadOnly(connection = 'archive')`.
+
 
 ===== Complex Queries Using Domain Static Methods
 

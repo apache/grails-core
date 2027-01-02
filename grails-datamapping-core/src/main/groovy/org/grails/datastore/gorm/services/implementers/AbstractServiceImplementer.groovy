@@ -152,13 +152,24 @@ abstract class AbstractServiceImplementer implements PrefixedServiceImplementer,
             ))
         }
         else {
-            AnnotationNode ann = TransactionalTransform.findTransactionalAnnotation(methodNode)
-            Expression connectionId = ann?.getMember('connection')
-            if (connectionId == null) {
-                connectionId = ann?.getMember('value')
-            }
+            return TransactionalTransform.findConnection(methodNode)
+        }
+    }
+
+    /**
+     * Finds the connection that an implemented method uses. The service that implements the method decides,
+     * also for a method that it inherits from an interface.
+     *
+     * @param abstractMethodNode The abstract method
+     * @param newMethodNode The method that implements it, with the annotations of the abstract method
+     * @return The connection, or {@code null} for the default one of the domain class
+     */
+    protected Expression findConnectionId(MethodNode abstractMethodNode, MethodNode newMethodNode) {
+        final connectionId = findConnectionId(newMethodNode)
+        if (connectionId != null || TransactionalTransform.hasTransactionalAnnotation(abstractMethodNode)) {
             return connectionId
         }
+        return findConnectionId(abstractMethodNode)
     }
 
     protected Expression buildInstanceApiLookup(ClassNode domainClass, Expression connectionId) {

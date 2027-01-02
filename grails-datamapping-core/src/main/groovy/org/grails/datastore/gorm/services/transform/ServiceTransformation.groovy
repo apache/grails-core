@@ -51,7 +51,10 @@ import groovyjarjarasm.asm.Opcodes
 
 import grails.gorm.services.Service
 import grails.gorm.transactions.NotTransactional
+import grails.gorm.transactions.ReadOnly
+import grails.gorm.transactions.Transactional
 import org.apache.grails.common.compiler.GroovyTransformOrder
+import org.grails.datastore.gorm.multitenancy.transform.TenantTransform
 import org.grails.datastore.gorm.services.Implemented
 import org.grails.datastore.gorm.services.ServiceEnhancer
 import org.grails.datastore.gorm.services.ServiceImplementer
@@ -343,6 +346,7 @@ class ServiceTransformation extends AbstractTraitApplyingGormASTTransformation i
                             }
                         }
                     }
+                    applyServiceConnection(methodImpl)
                 }
             }
 
@@ -362,6 +366,26 @@ class ServiceTransformation extends AbstractTraitApplyingGormASTTransformation i
                 generateServiceDescriptor(sourceUnit, classNode)
             }
         }
+    }
+
+    /**
+     * Makes the transaction of a generated method use the connection of the service when the
+     * {@code @Transactional} or {@code @ReadOnly} of the method names none. The annotation is replaced
+     * and not changed, because the generated method shares it with the abstract method.
+     *
+     * @param methodImpl The generated method
+     */
+    private static void applyServiceConnection(MethodNode methodImpl) {
+        final ann = findAnnotation(methodImpl, Transactional) ?: findAnnotation(methodImpl, ReadOnly)
+        final connection = TransactionalTransform.findConnection(methodImpl)
+        if (ann == null || connection == null || TransactionalTransform.findNamedConnection(methodImpl) != null
+                || TenantTransform.hasTenantAnnotation(methodImpl)) {
+            return
+        }
+        final annWithConnection = new AnnotationNode(ann.classNode)
+        ann.members.each { String name, Expression value -> annWithConnection.setMember(name, value) }
+        annWithConnection.setMember('connection', connection)
+        methodImpl.annotations.set(methodImpl.annotations.indexOf(ann), annWithConnection)
     }
 
     private Iterable<ServiceImplementer> addClassExpressionToImplementers(Expression exp, List implementers, Class type) {

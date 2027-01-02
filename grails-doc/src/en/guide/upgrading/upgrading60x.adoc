@@ -2046,3 +2046,17 @@ Before, such a property was mapped to a column. It was read from that column, so
 Where the application also embeds such a subclass, a new object of the subclass itself still needs a value for the property, or a `nullable: true` constraint, as before.
 
 To keep the earlier result for a property, remove its `formula` from the mapping: it keeps the column and is stored and read as before. There is no setting, because the earlier result contradicted the mapping.
+
+==== Every generated method of a data service uses the connection of the service
+
+As of Grails 7.0.19, every method that GORM generates for a data service uses the connection that the service names, as in `@Transactional(connection = 'secondary')` (issue https://github.com/apache/grails-core/issues/17832[#17832]). Before, some methods used the default connection of the domain class instead:
+
+* a method with a `@Transactional` or `@ReadOnly` of its own that names no connection
+* a method that an abstract service inherits from an interface
+* `update(id, ...)`, when it looked up the instance
+
+For a domain class mapped to several data sources, such a method could read, write or delete in the wrong data source without an error. In other services it failed with `No Session found for current thread` or `Could not obtain current Hibernate Session`, and now works. Methods that you implement yourself in an abstract service haven't changed.
+
+Look for data services that name a connection and whose domain class uses another one by default. Check that data source for rows that a service wrote there by mistake.
+
+There is no setting to keep the earlier result, because it contradicted the connection that the service names. To use the default data source for one method, name it on that method: `@Transactional(connection = 'DEFAULT')`.

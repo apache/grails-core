@@ -1155,6 +1155,15 @@ For a domain class mapped to several data sources, a `save()` that names a conne
 - An instance is validated again when Hibernate flushes it, on the connection of the session that flushes it: also one saved without a flush, a change never passed to `save()`, and a subclass or child saved through a cascade. A rename on the second connection to a value that exists only on the default connection is persisted with or without `flush: true`, and a duplicate on the second connection is refused at the flush.
 - A `MultiTenant` class is checked for the current tenant, as before, and `SCHEMA` multi-tenancy is unchanged.
 
+## Every generated method of a data service uses the connection of the service
+
+Every method that GORM generates for a `@Service` uses, as of 7.0.19, the connection that the service names with `@Transactional(connection = 'secondary')`, `@Transactional('secondary')` or the same on `@ReadOnly`. Before, a method with its own `@Transactional` or `@ReadOnly` that names no connection, a method that an abstract service inherits from an interface, and the lookup of `update(id, ...)` could use the default connection of the domain class. The call then read, wrote or deleted in the wrong data source without an error, or failed with `No Session found for current thread` or `Could not obtain current Hibernate Session`.
+
+- Search for `@Service` classes and interfaces that name a connection and whose domain class is mapped to several data sources (`datasources([...])`), with another one as its default. Without any, no result changes.
+- Check the default data source of such a domain class for rows that the service wrote there by mistake, and move them if needed.
+- To use the default data source for one method, name it on that method: `@Transactional(connection = 'DEFAULT')`. There is no setting for the earlier result.
+- Methods implemented by the application in an abstract service are unchanged.
+
 ## GORM for Hibernate 5: a tenant schema that cannot map an association fails with a message that names it
 
 With `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate cannot build because an association of a `MultiTenant` entity refers to an entity that the schema does not map fails, as of 7.0.19, with a message that names the schema: `Multi-tenancy mode SCHEMA could not map the tenant schema [t1]: An association from the table ... refers to an unmapped class: ...`, followed by the ways out. Before, the message named the table and the class only. It happens at startup for a schema that the `AllTenantsResolver` returns and from `addTenantForSchema` for a schema added later.

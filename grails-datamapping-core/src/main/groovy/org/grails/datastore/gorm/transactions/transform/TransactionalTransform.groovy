@@ -176,6 +176,29 @@ class TransactionalTransform extends AbstractDatastoreMethodDecoratingTransforma
         return ann
     }
 
+    /**
+     * Finds the connection that a method uses. That is the one that its own {@code @Transactional} or
+     * {@code @ReadOnly} names, or the one that its declaring class names when the method names none.
+     *
+     * @param methodNode The method node
+     * @return The name of the connection, or {@code null} when neither names one
+     */
+    static Expression findConnection(MethodNode methodNode) {
+        findNamedConnection(methodNode) ?: findNamedConnection(methodNode.declaringClass)
+    }
+
+    /**
+     * Finds the connection that the {@code @Transactional} of a method or class names, or its {@code @ReadOnly}
+     * when it has no {@code @Transactional}
+     *
+     * @param node The method or class node
+     * @return The name of the connection, or {@code null} when the annotation names none
+     */
+    static Expression findNamedConnection(AnnotatedNode node) {
+        final ann = findAnnotation(node, Transactional) ?: findAnnotation(node, ReadOnly)
+        [ann?.getMember('connection'), ann?.getMember('value')].find { it?.text }
+    }
+
     @Override
     protected boolean isValidAnnotation(AnnotationNode annotationNode, AnnotatedNode classNode) {
         return VALID_ANNOTATION_NAMES.contains(annotationNode.classNode.nameWithoutPackage)
