@@ -20,6 +20,7 @@ package org.grails.datastore.mapping.core.connections
 
 import spock.lang.Specification
 
+import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.PropertyResolver
 import org.springframework.core.env.StandardEnvironment
@@ -29,8 +30,12 @@ import org.grails.datastore.mapping.core.DatastoreUtils
 
 /**
  * The connections a configuration declares below the key of its factory are created beside the default one, whether
- * the configuration holds them as a map, as a Grails configuration does, or holds each of their properties under its
- * full name, as the environment of a Spring Boot application does.
+ * the configuration holds them as a map, as a Grails configuration and a configuration built from a map do, or holds
+ * each of their properties under its full name, as the environment of a Spring Boot application does.
+ *
+ * <p>In a Spring environment every property source that lists its properties can declare a connection, the JVM's
+ * system properties among them; an environment variable cannot, because its name is not the name of the property. A
+ * configuration built from a map declares the connections of its map only.</p>
  */
 class ConnectionSourcesInitializerSpec extends Specification {
 
@@ -56,6 +61,9 @@ class ConnectionSourcesInitializerSpec extends Specification {
         'a Spring environment with a property named like the key'            | environment(["${KEY}Other.one.url": 'a'])                                                      || []
         'a Spring environment that names the default data source'            | environment(["${KEY}.dataSource.url": 'a', "${KEY}.one.url": 'b'])                             || ['one']
         'a Spring environment whose variables alone name one'                | environmentVariables(['TEST_CONNECTIONS_ONE_URL': 'a'])                                        || []
+        'a Spring environment whose system properties name one'              | systemProperties(new StandardEnvironment(), ["${KEY}.one.url": 'a'])                           || ['one']
+        'a configuration map that declares none'                             | DatastoreUtils.createPropertyResolver(['test.other.url': 'a'])                                 || []
+        'a configuration map that declares none, with system properties that name one' | systemProperties(DatastoreUtils.createPropertyResolver(['test.other.url': 'a']), ["${KEY}.one.url": 'a']) || []
     }
 
     private static PropertyResolver environment(Map<?, ?>... sources) {
@@ -65,6 +73,16 @@ class ConnectionSourcesInitializerSpec extends Specification {
             environment.propertySources.addLast(new MapPropertySource("source${i}", properties))
         }
         environment
+    }
+
+    /**
+     * @return the configuration, with the given properties in place of the JVM's system properties
+     */
+    private static PropertyResolver systemProperties(PropertyResolver configuration, Map<?, ?> properties) {
+        Map<String, Object> systemProperties = properties.collectEntries { key, value -> [(key.toString()): value] }
+        ((ConfigurableEnvironment) configuration).propertySources.replace(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME,
+                new MapPropertySource(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME, systemProperties))
+        configuration
     }
 
     private static PropertyResolver environmentVariables(Map<String, Object> variables) {

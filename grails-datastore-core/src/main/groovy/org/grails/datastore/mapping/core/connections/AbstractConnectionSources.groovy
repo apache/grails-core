@@ -27,6 +27,7 @@ import org.springframework.core.env.EnumerablePropertySource
 import org.springframework.core.env.PropertyResolver
 import org.springframework.core.env.PropertySource
 
+import org.grails.datastore.mapping.config.DatastoreEnvironment
 import org.grails.datastore.mapping.core.DatastoreUtils
 
 /**
@@ -70,7 +71,8 @@ abstract class AbstractConnectionSources <T, S extends ConnectionSourceSettings>
      *
      * <p>A Spring environment, such as that of a Spring Boot application, holds each property under its full name and
      * no map under the key of the connections, so the connections of such an environment are those its property sources
-     * name below that key.</p>
+     * name below that key. A {@link DatastoreEnvironment}, which GORM builds from a map, holds the map and answers with
+     * it.</p>
      *
      * @param connectionSourceFactory The factory class for construction {@link ConnectionSource} instances
      * @param configuration The root configuration
@@ -79,7 +81,7 @@ abstract class AbstractConnectionSources <T, S extends ConnectionSourceSettings>
     protected Iterable<String> getConnectionSourceNames(ConnectionSourceFactory<T, S> connectionSourceFactory, PropertyResolver configuration) {
         String key = connectionSourceFactory.getConnectionSourcesConfigurationKey().toString()
         Map<String, Object> allConnectionSources = configuration.getProperty(key, Map, Collections.emptyMap())
-        if (allConnectionSources.isEmpty() && configuration instanceof ConfigurableEnvironment) {
+        if (allConnectionSources.isEmpty() && configuration instanceof ConfigurableEnvironment && !(configuration instanceof DatastoreEnvironment)) {
             return namesBelow((ConfigurableEnvironment) configuration, key)
         }
         return toValidConnectionSourceNames(allConnectionSources)
