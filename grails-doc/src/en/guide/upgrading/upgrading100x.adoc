@@ -541,3 +541,14 @@ A file written again with the same content, such as a file saved without a chang
 ===== Required Actions
 
 None. APFS, the file system macOS formats its disks with, keeps modification times to the nanosecond. On a volume whose file system keeps them more coarsely, such as HFS+, which keeps them to the second, an edit that leaves a file's size and its modification time unchanged is not noticed; save the file again.
+
+[[upgradingBindableWithUnresolvedConstraints]]
+==== 27. Data Binding Leaves Out What Is Constrained `bindable: false` When Other Constraints of the Class Cannot Be Applied
+
+Data binding leaves out the properties a class constrains `bindable: false`, also when a bind names them in an include list. It reads those constraints by evaluating the class's `constraints` blocks. When a block referenced a shared constraint that was not available to that evaluation, whether because `grails.gorm.default.constraints` does not define it or because the evaluation ran without the shared constraints of the configuration, as it does in a controller unit test that does not mock the domain classes, the whole evaluation failed and binding left out none of the properties the class constrains `bindable: false`.
+
+Binding now evaluates the blocks with the shared constraints of the configuration, and a declaration it cannot apply, such as a shared constraint the configuration does not define, no longer ends the evaluation: every `bindable` constraint the blocks declare is read, since none of them depends on the shared constraint, and what could not be applied is logged as a warning once for the class. A class whose `constraints` block fails to run, so that what it declares cannot be read at all, now binds none of its properties, and the bind reports the failure in its binding errors.
+
+===== Required Actions
+
+None for most applications. A property constrained `bindable: false` is no longer bound in the cases above. Correct a shared constraint the warning names, as validating the class fails until it is defined.
