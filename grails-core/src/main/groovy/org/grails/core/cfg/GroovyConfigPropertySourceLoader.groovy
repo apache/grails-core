@@ -67,10 +67,14 @@ class GroovyConfigPropertySourceLoader implements PropertySourceLoader {
                     def propertySource = new NavigableMap()
                     propertySource.merge(configObject, false)
 
-                    Resource runtimeResource = resource.createRelative(resource.filename.replace('application', 'runtime'))
-                    if (runtimeResource.exists()) {
-                        def runtimeConfig = configSlurper.parse(runtimeResource.getURL())
-                        propertySource.merge(runtimeConfig, false)
+                    String runtimeFilename = resource.filename.replace('application', 'runtime')
+                    // a name without 'application' in it, such as plugin.groovy, would name the file itself
+                    if (runtimeFilename != resource.filename) {
+                        Resource runtimeResource = resource.createRelative(runtimeFilename)
+                        if (runtimeResource.exists()) {
+                            def runtimeConfig = configSlurper.parse(runtimeResource.getURL())
+                            propertySource.merge(runtimeConfig, false)
+                        }
                     }
                     final NavigableMapPropertySource navigableMapPropertySource = new NavigableMapPropertySource(name, propertySource)
                     loadedFiles.add(name)

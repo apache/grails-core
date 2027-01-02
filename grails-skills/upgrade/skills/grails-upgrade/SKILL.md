@@ -1252,6 +1252,12 @@ Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document th
 - `grails.mongodb.requireEmbeddedValueForNegation: true` leaves that owner out, as Hibernate does; `false` is the default in Grails 7 and 8 and keeps the previous result; Grails 9 turns it on and Grails 10 removes it. Search for `ne`, `not`, `notIn` and `!=` on embedded properties before turning it on. An owner whose embedded value exists with the property unset still matches.
 - With or without the setting: a `not` or an `or` inside an embedded block now returns the owners that satisfy it instead of none, a subquery inside an association block is run, and `eqProperty` and the other property comparisons inside an embedded block now throw `UnsupportedOperationException` where they matched no owner.
 
+## Plugins: the `dataSource` and `hibernate` settings of `plugin.groovy`
+
+- Grails leaves the `dataSource` and `hibernate` settings of a plugin's `grails-app/conf/plugin.groovy` out of the configuration, so that a plugin does not configure the application's data source. The file was evaluated twice, because the lookup of a `runtime.groovy` to merge over `application.groovy` found `plugin.groovy` itself, and the second evaluation was merged without leaving those settings out, so they reached the application's configuration behind its own settings, also from an `environments` block. As of 7.0.19 `plugin.groovy` is evaluated once and they are left out.
+- Search the plugins the application uses for a `plugin.groovy` at the root of the jar with `dataSource` or `hibernate` settings, such as `dataSource.pooled` or `hibernate.cache.queries`, that the application does not set itself. Set the ones it needs in the application's own `application.yml` or `application.groovy`. There is no setting to restore the earlier result.
+- The statements of `plugin.groovy`, and of any other Groovy configuration file whose name does not contain `application`, run once now, so a value computed from something the file changes itself, such as a counter, has the value of that one evaluation. `application.groovy` with `runtime.groovy`, the `application-<profile>.groovy` variants, and `plugin.yml` are read as before.
+
 # After the Upgrade
 
 ## Verification Checklist

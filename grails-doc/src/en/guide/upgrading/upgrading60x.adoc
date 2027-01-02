@@ -2046,3 +2046,12 @@ Before, such a property was mapped to a column. It was read from that column, so
 Where the application also embeds such a subclass, a new object of the subclass itself still needs a value for the property, or a `nullable: true` constraint, as before.
 
 To keep the earlier result for a property, remove its `formula` from the mapping: it keeps the column and is stored and read as before. There is no setting, because the earlier result contradicted the mapping.
+
+==== The `dataSource` and `hibernate` settings of a plugin's `plugin.groovy` stay out of the application's configuration
+
+A plugin can be configured in `grails-app/conf/plugin.groovy`, which the plugin jar holds at its root. Grails leaves the `dataSource` and `hibernate` settings of that file out of the configuration, so that a plugin does not configure the data source of the application that uses it. The file was evaluated twice, though: Grails looks for a `runtime.groovy` to merge over `application.groovy` by replacing `application` in the name of the file, so for `plugin.groovy` it found the file itself and evaluated it again, and it merged that second evaluation without leaving those settings out. The `dataSource` and `hibernate` settings of a `plugin.groovy`, also those inside an `environments` block, therefore reached the configuration of the application, behind the application's own settings. As of Grails 7.0.19 `plugin.groovy` is evaluated once, and these settings are left out.
+
+* A setting such as `dataSource.pooled` or `hibernate.cache.queries` that a plugin's `plugin.groovy` gave, and the application did not set itself, is no longer in the configuration. To keep it, set it in the application's own `application.yml` or `application.groovy`.
+* The statements of `plugin.groovy` run once. A value that depends on something the file changes itself, such as a counter that it increments, now has the value of that one evaluation. The same holds for any other Groovy configuration file whose name does not contain `application`, such as one that `spring.config.import` names, which was evaluated twice in the same way; its other settings are the same as before.
+* `application.groovy` with `runtime.groovy`, and `application-<profile>.groovy` with `runtime-<profile>.groovy`, are read as before. `plugin.yml` is read once, as before, and is not changed.
+* There is no setting to restore the earlier result.
