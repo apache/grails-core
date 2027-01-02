@@ -124,6 +124,18 @@
             "defaultValue": false
         },
         {
+            "name": "grails.spring.eventListeners.preCheck",
+            "type": "java.lang.Boolean",
+            "description": "Whether the application looks for the @EventListener methods of a bean only when its class, a superclass or an interface declares a method carrying @EventListener, or an annotation meta-annotated with it, and leaves out the beans of the artefact types grails.spring.eventListeners.excludedArtefactTypes lists, logging a warning for each that declares a listener.",
+            "defaultValue": false
+        },
+        {
+            "name": "grails.spring.eventListeners.excludedArtefactTypes",
+            "type": "java.util.List<java.lang.String>",
+            "description": "The Grails artefact types, such as Controller or TagLib, whose @EventListener methods an application that turns on grails.spring.eventListeners.preCheck does not register. An empty list leaves out none.",
+            "defaultValue": ["Controller"]
+        },
+        {
             "name": "grails.spring.placeholder.prefix",
             "type": "java.lang.String",
             "description": "The prefix for property placeholder resolution.",

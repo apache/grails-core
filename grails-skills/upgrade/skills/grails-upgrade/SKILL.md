@@ -72,6 +72,8 @@ The optional `grails.groovy.metaClassWarmup` setting, off by default, creates th
 
 With the database migration plugin, the optional `grails.plugin.databasemigration.parseChangeLogsInBackground` setting, off by default, parses the change logs of a data source updated on start on a thread of their own from when the data source is created. Before turning it on, check that no Groovy change log looks up a bean of the application context or reads, other than as a change log parameter, what the application changes while it starts, and that no migration callback sets change log parameters for the change logs to be parsed with: with the setting the change logs are parsed while the beans are created, and before the callbacks run.
 
+The optional `grails.spring.eventListeners.preCheck` setting, off by default, leaves out of Spring's search for `@EventListener` methods the beans whose classes declare none, and by default does not register the listeners of controllers, logging a warning for each. Before turning it on, move any `@EventListener` method of a controller to a service, or set `grails.spring.eventListeners.excludedArtefactTypes: []` to keep it registered.
+
 Verify these before touching application code:
 
 - The application is on the last Grails 9 release, builds, and passes its tests there.

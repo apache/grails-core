@@ -643,3 +643,23 @@ The setting is off by default. With it, the change logs are parsed on a thread o
 ===== Required Actions
 
 None. An application that turns the setting on makes sure that its Groovy change logs do not look up the beans of the application context, nor read, other than as change log parameters, what the application changes while it starts: with the setting, the code of a change log runs while the application context is still creating its beans. With the setting, the change logs are parsed before the migration callbacks run, as they are when the start is recorded, so migration callbacks that set change log parameters for the change logs to be parsed with need the setting left off.
+
+[[upgradingEventListenerPreCheck]]
+==== 34. An Application Can Look for Event Listeners Only Where There Can Be One (Optional)
+
+Once the singletons of the application context are created, Spring looks at every method of every bean, and of its superclasses and interfaces, for `@EventListener`. An application can now leave out of that search the beans whose class, superclasses and interfaces declare no method carrying `@EventListener` or an annotation that carries it:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    spring:
+        eventListeners:
+            preCheck: true
+----
+
+The setting is off by default. With it, the listeners of every bean other than a controller are registered as without it, and the start spends less time looking for them. The listeners of the artefact types `grails.spring.eventListeners.excludedArtefactTypes` lists, `Controller` by default, are not registered, and a warning names each. See <<eventListenerPreCheck,Looking for Event Listeners Only Where There Can Be One>>.
+
+===== Required Actions
+
+None, unless the application turns the setting on and a controller declares an `@EventListener` method. Such a listener is then no longer registered, and the application logs a warning that names it. Move the listener to a service or another bean; a listener on a controller creates the controller when the event is published, outside any request, and fails when it reads the request. To keep it where it is, set `grails.spring.eventListeners.excludedArtefactTypes` to `[]`, or declare a `grails.boot.config.EventListenerBeanFilter` bean that registers it.
