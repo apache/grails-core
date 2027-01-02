@@ -585,3 +585,14 @@ Data binding now reads the `bindable` constraint of a derived property from the 
 ===== Required Actions
 
 None for most applications. A derived property constrained `bindable: false` is no longer bound through an include list. Its value is computed by the database in any case, so binding it only changed the instance until it was read again.
+
+[[upgradingBindableReloading]]
+==== 31. With Reloading On, Data Binding Reads a Domain Class's Constraints as Validation Does
+
+With reloading on, as it is when an application runs in development mode, data binding evaluated the `constraints` block of a domain class again on every bind to find what the class constrains `bindable`. It now reads them from the constraints the validator of the domain class holds, as validation does and as binding already did with reloading off. A domain class that Grails reloads, such as after a restart of the application by Spring Boot DevTools, is a class of its own with a validator of its own, so binding follows the new `constraints` block as validation does.
+
+A `constraints` block of a domain class changed in place by a tool that swaps the code of a loaded class is no longer followed by data binding until the application restarts, just as validation does not follow it. A class that is not a domain class, such as a command object, is still evaluated on every bind while reloading is on, as validation evaluates it on every call.
+
+===== Required Actions
+
+None. Restart the application after changing the `constraints` block of a domain class through such a tool, as validation already requires.

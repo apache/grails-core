@@ -55,12 +55,13 @@ import org.grails.validation.discovery.ConstrainedDiscovery;
  * only when the class answers with another map;</li>
  * <li>for a domain class the running application maps, the constraints the entity's validator was built with are read
  * instead of evaluating the class again, where the application evaluates the class as that validator did, and kept for
- * as long as the entity has that validator, so that they go with the mapping context;</li>
+ * as long as the entity has that validator, so that they go with the mapping context, with reloading on as well as
+ * off, as validation keeps them;</li>
  * <li>the evaluation of any other class is kept until the application context, or a {@code constraints} block of the
  * class, is replaced.</li>
  * </ul>
  * <p>A map an instance holds is read on every bind, and, where classes are reloaded in place, so is the evaluation of
- * the class, domain class or not.</p>
+ * a class that is not read from a validator, as validation evaluates such a class on every call.</p>
  *
  * <p>Internal to Grails.</p>
  */
@@ -220,13 +221,19 @@ public final class BindableConstraints {
      */
     public static BindableConstraints evaluated(final Class<?> type) {
         final List<Object> forms = staticForms(type);
+        final ApplicationContext applicationContext = Holders.findApplicationContext();
+        // A domain class is read from its validator, with reloading on as well as off, as validation reads it: a class
+        // reloaded is a class of its own, with a validator of its own
+        final BindableConstraints fromValidator = fromValidator(type, applicationContext);
         final BindableConstraints evaluated;
-        if (Environment.getCurrent().isReloadEnabled()) {
+        if (fromValidator != null) {
+            evaluated = fromValidator;
+        } else if (Environment.getCurrent().isReloadEnabled()) {
+            // Validation evaluates the blocks of any other class on every call, so binding does as well while a block
+            // can change in place
             evaluated = new BindableConstraints(BindingIncludeLists.evaluateConstrainedProperties(type));
         } else {
-            final ApplicationContext applicationContext = Holders.findApplicationContext();
-            final BindableConstraints fromValidator = fromValidator(type, applicationContext);
-            evaluated = fromValidator != null ? fromValidator : fromEvaluation(type, applicationContext, forms);
+            evaluated = fromEvaluation(type, applicationContext, forms);
         }
         // A superclass may declare its constraints in a map, which the evaluation of the blocks does not read
         return evaluated.withExclusionsOf(mapForms(type, forms));
