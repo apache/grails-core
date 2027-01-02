@@ -5862,3 +5862,4 @@ Up to 8.0.2, a where query that calls a function on a property, such as `upper(n
 * A criterion built by hand that names any other function throws an `InvalidDataAccessResourceUsageException`.
 * A `like`, `ilike` or `rlike` on the result of `length`, `second`, `hour`, `minute`, `day`, `month` or `year`, such as `year(created) ==~ '201%'`, throws a message that says the function returns a number. Compare the result with a number, or match a pattern on a text property.
 * `updateAll` and `deleteAll` with a function throw, as before.
+* Hibernate 5 is unchanged, and differs in two of these. A pattern on a numeric function does not throw: `year(created) ==~ '202%'` matches the year as text. A function compared with a `null` value, as in `lower(name) == value`, matches no row.

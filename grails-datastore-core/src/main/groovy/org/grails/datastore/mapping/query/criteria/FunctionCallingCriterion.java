@@ -36,8 +36,8 @@ public class FunctionCallingCriterion extends Query.PropertyNameCriterion {
 
     /**
      * The functions a where query can call on a property: the ten that the where DSL accepts. A query that runs
-     * a function by name, as the bulk statements of {@code updateAll} and {@code deleteAll} and Hibernate 7 do,
-     * accepts no other name, so that the name is never text that changes the query.
+     * a function by name, as a query on Hibernate 7 does, accepts no other name, so that the name is never text
+     * that changes the query.
      *
      * <p>Internal to GORM: the Hibernate modules and the where query transform read it from other packages.</p>
      */
