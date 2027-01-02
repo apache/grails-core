@@ -121,9 +121,10 @@ class GrailsLiquibase extends SpringLiquibase {
     @Override
     protected void performUpdate(Liquibase liquibase) throws LiquibaseException {
         if (task != null) {
-            // what the update will run is known once the change logs are read; the listener that reports each change
-            // set is set before the migration callbacks run, and a change listener a callback sets of its own is added
-            // to it, so the callback works as it did before the update was reported
+            // what the update will run is known once the change logs are read, if they can be read before the migration
+            // callbacks run, and the update is otherwise reported without a total; the listener that reports each
+            // change set is set before the callbacks run, and a change listener a callback sets of its own is added to
+            // it, so the callback works as it did before the update was reported
             task.setTotal(readChangeLogs(liquibase))
             liquibase.changeExecListener = new StartupTaskChangeExecListener(task)
         }
@@ -171,7 +172,10 @@ class GrailsLiquibase extends SpringLiquibase {
      * <p>The reading is done before the migration callbacks run, so what stops it is no failure of the update: a
      * change set whose checksum no longer matches the one the database holds fails validation here, and a callback
      * may put that right before the update validates the change logs again. The reading therefore ends as any other
-     * task does, whatever stopped it, and the task of the update says whether the update failed.</p>
+     * task does, whatever stopped it, and the task of the update says whether the update failed. How many change sets
+     * the update runs is then not known before it runs them, so its task is given no total, and reports each change
+     * set it runs as before: counting them once the callbacks have run would take another reading of the change logs
+     * and of the database.</p>
      */
     private int readChangeLogs(Liquibase liquibase) {
         StartupTask reading = StartupTask.start(applicationContext, readingDescription(), -1)

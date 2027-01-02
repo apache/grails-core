@@ -179,6 +179,9 @@ class GrailsLiquibaseStartupTaskSpec extends Specification {
         tables(dataSource).contains('PUBLISHER')
         items(taskStep()) == ['create-publisher']
 
+        and: 'how many change sets it would run could not be told before the callbacks ran, so its task was given no total'
+        !tags(taskStep()).containsKey(StartupTask.TOTAL_TAG)
+
         and: 'no task says it failed: not the reading of the change logs, which ended as any other, nor the update'
         tags(readingStep()) == [(StartupTask.DESCRIPTION_TAG): 'Reading the change logs', (StartupTask.THREAD_TAG): Thread.currentThread().name]
         recorder.bufferedTimeline.events*.startupStep.every { StartupStep step -> !tags(step).containsKey(StartupTask.EXCEPTION_TAG) }
