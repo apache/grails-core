@@ -223,6 +223,53 @@ class ValidateableTraitSpec extends Specification {
         obj.errors != null
     }
 
+    void 'validation retains a global error once without constraints (clearErrors: #clearErrors)'() {
+        given:
+        def obj = new NoConstraintsValidateable()
+        obj.errors.reject('invalid.command')
+
+        expect:
+        !obj.validate(clearErrors: clearErrors)
+        obj.errors.allErrors*.code == ['invalid.command']
+
+        where:
+        clearErrors << [true, false]
+    }
+
+    void 'append mode keeps existing errors and appends each new validation failure'() {
+        given:
+        def obj = new MyValidateable(name: 'lower case', age: 18, town: 'Grails')
+        def original = obj.errors
+        original.reject('invalid.command')
+
+        expect:
+        !obj.validate(clearErrors: false)
+        !obj.validate(clearErrors: false)
+        obj.errors.is(original)
+        original.globalErrors*.code == ['invalid.command']
+        original.getFieldErrors('name')*.code == ['matches.invalid', 'matches.invalid']
+    }
+
+    void 'append mode merges outer errors with the current errors after #action'() {
+        given:
+        def command = new ShippingCommand(action: action, rejectShipment: rejectShipment)
+        if (rejectShipment) {
+            command.errors.reject('existing')
+        }
+
+        expect:
+        !command.validate(['ship'], [clearErrors: false])
+        command.errors.getFieldErrors('address')*.code == addressCodes
+        command.errors.getFieldErrors('ship')*.code == (rejectShipment ? ['invalid.ship'] : [])
+        command.errors.globalErrors*.code == (rejectShipment ? ['existing'] : [])
+
+        where:
+        action   | rejectShipment | addressCodes
+        'nested' | false          | ['blank']
+        'nested' | true           | ['blank']
+        'clear'  | true           | []
+    }
+
     @Issue('9513')
     void 'Ensure validation may be done for classes with private and protected getters'() {
         given:
@@ -386,6 +433,27 @@ class MyNullableValidateable implements Validateable {
 
     static boolean defaultNullable() {
         true
+    }
+}
+
+class ShippingCommand implements Validateable {
+    String action
+    boolean rejectShipment
+    boolean ship = true
+    String address = ''
+
+    static constraints = {
+        address blank: false
+        ship validator: { value, command, errors ->
+            if (command.action == 'nested') {
+                command.validate(['address'])
+            } else {
+                command.clearErrors()
+            }
+            if (command.rejectShipment) {
+                errors.rejectValue('ship', 'invalid.ship')
+            }
+        }
     }
 }
 

@@ -202,30 +202,21 @@ trait Validateable {
 
         Map<String, ConstrainedProperty> constraints = evaluator.evaluate(this.class, this.defaultNullable(), !shouldInherit, adHocConstraintsClosures)
 
-        ValidationErrors localErrors = doValidate(constraints, fieldsToValidate)
-
         boolean clearErrors = Boolean.valueOf(params?.clearErrors?.toString() ?: 'true')
-        if (errors && !clearErrors) {
-            errors.addAllErrors(localErrors)
-        } else {
-            errors = localErrors
-        }
+        errors = doValidate(constraints, fieldsToValidate, clearErrors)
         return !errors.hasErrors()
     }
 
-    private ValidationErrors doValidate(Map<String, ConstrainedProperty> constraints, List fieldsToValidate) {
+    private Errors doValidate(Map<String, ConstrainedProperty> constraints, List fieldsToValidate, boolean clearErrors) {
         ValidationErrors localErrors = new ValidationErrors(this, this.class.name)
-        if (constraints) {
-            Errors originalErrors = getErrors()
-            for (originalError in originalErrors.allErrors) {
-                if (originalError instanceof FieldError) {
-                    if (originalErrors.getFieldError(((FieldError) originalError).field)?.bindingFailure) {
-                        localErrors.addError(originalError)
-                    }
-                } else {
-                    localErrors.addError(originalError)
-                }
+        Errors originalErrors = getErrors()
+        for (originalError in originalErrors.allErrors) {
+            if (!(originalError instanceof FieldError) || ((FieldError) originalError).bindingFailure) {
+                localErrors.addError(originalError)
             }
+        }
+        int retainedCount = localErrors.errorCount
+        if (constraints) {
             for (prop in constraints.values()) {
                 if (fieldsToValidate == null || fieldsToValidate.contains(prop.propertyName)) {
                     FieldError fieldError = originalErrors.getFieldError(prop.propertyName)
@@ -236,7 +227,25 @@ trait Validateable {
                 }
             }
         }
-        localErrors
+        if (clearErrors) {
+            return localErrors
+        }
+        Errors currentErrors = getErrors()
+        def errorsToAppend = localErrors.allErrors.drop(retainedCount)
+        if (!currentErrors.is(originalErrors)) {
+            // A nested validate() may have retained some of the same errors; clearErrors() retained none.
+            def missing = localErrors.allErrors.take(retainedCount)
+            currentErrors.allErrors.each { missing.remove(it) }
+            errorsToAppend = missing + errorsToAppend
+        }
+        if (errorsToAppend) {
+            ValidationErrors newErrors = new ValidationErrors(this, localErrors.objectName)
+            for (error in errorsToAppend) {
+                newErrors.addError(error)
+            }
+            currentErrors.addAllErrors(newErrors)
+        }
+        currentErrors
     }
 
     @CompileDynamic

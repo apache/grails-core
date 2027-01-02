@@ -654,6 +654,11 @@ The cache annotations and `GrailsCacheAdminService` cache with the bean named `g
 
 # Grails 9.0.0
 
+## Command Validation Retains Binding and Global Errors
+
+- Check `Validateable` commands with no evaluated constraints. With `defaultNullable()` returning `true` and `Integer count = 7`, binding `count: 'abc'` still leaves `count` at `7`, but `validate()` now returns `false` instead of `true`. Expect a `typeMismatch` on `count` with rejected value `'abc'`, not an empty error list. Handle the invalid input before using `count`.
+- A pre-existing global error also prevents successful validation when no constraints are evaluated. On constrained commands using `validate(clearErrors: false)`, update tests that expected an existing binding failure or global error to appear twice; it is no longer copied again.
+
 ## The `grails.gorm.leftJoinAssociationSort` Setting Is Removed
 
 With GORM for Hibernate 5 and Hibernate 7, a sort by a property of an association to a single instance, such as `Book.list(sort: 'author.name')`, always joins the association with a left join, so `list`, `findWhere`, `findAllWhere`, dynamic finders, criteria queries (including `order('author.name')`), where queries and detached criteria return and count the books without an author. That is what `grails.gorm.leftJoinAssociationSort: true` selected; Grails 8.1 and 9.0.0-M1 turned it on by default, and Grails 8.0 had it off. The setting is removed, and a value configured for it is ignored.

@@ -57,6 +57,8 @@ class AuthorSearchCommand implements grails.validation.Validateable {
 ----
 
 In this example, both `name` and `age` will allow null values during validation.
+If a request supplies `age=abc`, data binding still records a conversion error for `age`.
+Calling `validate()` returns `false` and retains that error even though the command declares no constraints.
 
 
 ==== Sharing Properties With Domain Classes

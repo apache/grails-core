@@ -1385,6 +1385,47 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
         mappingContext.proxyFactory = originalProxyFactory
     }
 
+    void 'validation retains a conversion failure when a command has no evaluated constraints'() {
+        given:
+        def command = new OptionalInput()
+
+        when:
+        binder.bind(command, new SimpleMapDataBindingSource([count: 'abc']), ['count'])
+
+        then:
+        command.count == 7
+        def error = command.errors.getFieldError('count')
+        error.bindingFailure
+        error.code == 'typeMismatch'
+        error.rejectedValue == 'abc'
+
+        when:
+        def valid = command.validate()
+
+        then:
+        !valid
+        command.errors.allErrors == [error]
+    }
+
+    void 'cross-field validation sees existing errors (clearErrors: #clearErrors)'() {
+        given:
+        def command = new RangeInput()
+        binder.bind(command, new SimpleMapDataBindingSource([lower: 'abc']), ['lower'])
+        def bindingError = command.errors.getFieldError('lower')
+        command.errors.reject('invalid.range')
+
+        expect:
+        bindingError.bindingFailure
+        bindingError.code == 'typeMismatch'
+        !command.validate(clearErrors: clearErrors)
+        !command.errors.hasFieldErrors('upper')
+        command.errors.getFieldErrors('lower') == [bindingError]
+        command.errors.globalErrors*.code == ['invalid.range']
+
+        where:
+        clearErrors << [false, true]
+    }
+
     void 'Test that binding errors are populated on a @Validateable instance'() {
 
         given:
@@ -2454,6 +2495,30 @@ class PrimitiveContainer implements Validateable {
 @SuppressWarnings('unused')
 class SomeValidateableClass implements Validateable {
     Integer someNumber
+}
+
+class OptionalInput implements Validateable {
+    Integer count = 7
+
+    static boolean defaultNullable() {
+        true
+    }
+}
+
+class RangeInput implements Validateable {
+    Integer lower = 7
+    Integer upper = 5
+
+    static constraints = {
+        upper validator: { value, command, errors ->
+            if (!errors.hasFieldErrors('lower') && value < command.lower) {
+                errors.rejectValue('upper', 'below.lower')
+            }
+            if (!errors.hasGlobalErrors()) {
+                errors.reject('missing.range.error')
+            }
+        }
+    }
 }
 
 class ReportWithValidation {
