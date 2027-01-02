@@ -21,6 +21,7 @@ package org.grails.io.watch;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -31,6 +32,7 @@ import java.nio.file.WatchEvent.Kind;
 import java.nio.file.WatchKey;
 import java.nio.file.WatchService;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -40,6 +42,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+import io.methvin.watcher.hashing.FileHash;
+import io.methvin.watcher.hashing.FileHasher;
 import io.methvin.watchservice.MacOSXListeningWatchService;
 import io.methvin.watchservice.WatchablePath;
 import org.slf4j.Logger;
@@ -66,9 +70,37 @@ class MacOsWatchServiceDirectoryWatcher extends AbstractDirectoryWatcher {
         return (WatchEvent<T>) event;
     }
 
+    /**
+     * Tells a file that changed from one that did not by its last modified time and its size.
+     *
+     * <p>The watch service keeps a value for every file under a directory it watches, taken when the
+     * directory is registered and again for the files under a directory the operating system reports
+     * a change in, and reports a file whose value differs as modified. By default that value hashes
+     * the file's content, so registering the source directories read every source file, on the
+     * thread that starts the application. The time and size come from one read of the file's
+     * attributes. A file written again with the same content is reported as modified, as the JDK
+     * watch service of other operating systems reports it. On a file system that keeps modification
+     * times to the second, as HFS+ does, an edit that leaves the size and the second unchanged is not
+     * reported; APFS keeps them to the nanosecond.</p>
+     */
+    static final FileHasher LAST_MODIFIED_TIME_AND_SIZE = path -> {
+        BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class);
+        Instant lastModified = attributes.lastModifiedTime().toInstant();
+        return FileHash.fromBytes(ByteBuffer.allocate(3 * Long.BYTES)
+                .putLong(lastModified.getEpochSecond())
+                .putLong(lastModified.getNano())
+                .putLong(attributes.size())
+                .array());
+    };
+
     public MacOsWatchServiceDirectoryWatcher() {
         try {
-            watchService = new MacOSXListeningWatchService();
+            watchService = new MacOSXListeningWatchService(new MacOSXListeningWatchService.Config() {
+                @Override
+                public FileHasher fileHasher() {
+                    return LAST_MODIFIED_TIME_AND_SIZE;
+                }
+            });
         } catch (Exception e) {
             throw new RuntimeException(e);
         }

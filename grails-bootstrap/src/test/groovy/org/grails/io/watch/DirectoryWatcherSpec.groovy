@@ -101,6 +101,83 @@ class DirectoryWatcherSpec extends Specification {
         }
     }
 
+    @Requires({ os.macOs && DirectoryWatcherSpec.optionalWatcherJars() })
+    void 'the native watcher reports a new file, a changed file and a file created again after it was deleted'() {
+        given:
+        System.setProperty('os.name', MAC_OS)
+        List<String> events = watchEventsIn(isolatedLoader(true))
+        File watched = new File(watchedDirectory.toFile(), 'watched.txt')
+
+        when: 'a file is created'
+        new File(watchedDirectory.toFile(), 'created.txt').text = 'created'
+
+        then:
+        new PollingConditions(timeout: 60).eventually {
+            assert events.contains('new created.txt')
+        }
+
+        when: 'a file is changed'
+        watched.text = 'changed'
+
+        then:
+        new PollingConditions(timeout: 60).eventually {
+            assert events.contains('change watched.txt')
+        }
+
+        when: 'a file is deleted, which is not reported, and created again once the deletion has been seen'
+        assert watched.delete()
+        Thread.sleep(2000)
+        events.clear()
+        watched.text = 'created again'
+
+        then:
+        new PollingConditions(timeout: 60).eventually {
+            assert events.contains('new watched.txt')
+        }
+    }
+
+    @Requires({ os.macOs && DirectoryWatcherSpec.optionalWatcherJars() })
+    void 'the native watcher reports quick successive edits, and an edit of the same size after them'() {
+        given:
+        System.setProperty('os.name', MAC_OS)
+        List<String> events = watchEventsIn(isolatedLoader(true))
+        File watched = new File(watchedDirectory.toFile(), 'watched.txt')
+
+        when: 'the file is written several times in a row'
+        5.times { int edit -> watched.text = "edit ${edit}" }
+
+        then:
+        new PollingConditions(timeout: 60).eventually {
+            assert events.contains('change watched.txt')
+        }
+
+        when: 'it is written once more, keeping its size, after those edits were reported'
+        Thread.sleep(2000)
+        events.clear()
+        watched.text = 'edit 5'
+
+        then: 'the watcher kept the last of the quick edits, so this one still differs from it'
+        new PollingConditions(timeout: 60).eventually {
+            assert events.contains('change watched.txt')
+        }
+    }
+
+    @Requires({ os.macOs && DirectoryWatcherSpec.optionalWatcherJars() })
+    void 'the native watcher reports a file written again with the same content as changed'() {
+        given:
+        System.setProperty('os.name', MAC_OS)
+        List<String> events = watchEventsIn(isolatedLoader(true))
+        File watched = new File(watchedDirectory.toFile(), 'watched.txt')
+
+        when:
+        watched.text = watched.text
+
+        then: 'as the JDK watch service reports it on Linux and Windows'
+        new PollingConditions(timeout: 60).eventually {
+            assert events.contains('change watched.txt')
+        }
+    }
+
     @Requires({ DirectoryWatcherSpec.optionalWatcherJars() })
     void 'a change is reported when the optional library is present but cannot link'() {
         given: 'directory-watcher present without the JNA it links against, so loading it fails'
@@ -211,6 +288,37 @@ class DirectoryWatcherSpec extends Specification {
         registerForCleanup(watcher, watcherClass.getMethod('setActive', boolean))
         Thread.sleep(1000)
         changed
+    }
+
+    /**
+     * The same as {@link #watchForChangesIn}, keeping whether each report was of a new file or of a
+     * changed one, as {@code new <name>} or {@code change <name>}.
+     */
+    private List<String> watchEventsIn(ClassLoader loader) {
+        File watched = new File(watchedDirectory.toFile(), 'watched.txt')
+        watched.text = 'initial'
+
+        Class<?> watcherClass = loader.loadClass(DirectoryWatcher.name)
+        Class<?> listenerClass = loader.loadClass(DirectoryWatcher.FileChangeListener.name)
+        Object watcher = watcherClass.getDeclaredConstructor().newInstance()
+
+        List<String> events = new CopyOnWriteArrayList<>()
+        Object listener = Proxy.newProxyInstance(loader, [listenerClass] as Class[], { proxy, method, arguments ->
+            if (method.name == 'onNew') {
+                events << "new ${((File) arguments[0]).name}".toString()
+            }
+            else if (method.name == 'onChange') {
+                events << "change ${((File) arguments[0]).name}".toString()
+            }
+            null
+        } as InvocationHandler)
+
+        watcherClass.getMethod('addListener', listenerClass).invoke(watcher, listener)
+        watcherClass.getMethod('addWatchDirectory', File, String).invoke(watcher, watchedDirectory.toFile(), 'txt')
+        watcherClass.getMethod('start').invoke(watcher)
+        registerForCleanup(watcher, watcherClass.getMethod('setActive', boolean))
+        Thread.sleep(1000)
+        events
     }
 
     /**
