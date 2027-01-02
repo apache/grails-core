@@ -29,6 +29,7 @@ import grails.gorm.validation.PersistentEntityValidator
 import grails.validation.Constrained
 import grails.validation.ConstrainedDelegate
 import org.grails.datastore.mapping.model.PersistentEntity
+import org.grails.datastore.mapping.model.PersistentProperty
 import org.grails.validation.discovery.ConstrainedDiscovery
 
 /**
@@ -53,16 +54,26 @@ class DefaultConstrainedDiscovery implements ConstrainedDiscovery {
 
     /**
      * The constraints the validator of the entity was built with: a {@link PersistentEntityValidator} of the entity,
-     * where the running application evaluates the entity's class as the validators of its mapping context do.
+     * where the running application evaluates the entity's class as the validators of its mapping context do, and the
+     * entity has no derived property, whose constraints a validator does not hold.
      */
     @Override
     Map<String, Constrained> findEvaluatedConstrainedProperties(PersistentEntity entity) {
         Validator validator = entity.getMappingContext().getEntityValidator(entity)
         if (validator instanceof PersistentEntityValidator && ((PersistentEntityValidator) validator).entity.is(entity) &&
-                ValidationSupport.evaluatesAsValidatorsOf(entity)) {
+                !hasDerivedProperty(entity) && ValidationSupport.evaluatesAsValidatorsOf(entity)) {
             return adaptConstraints(((PersistentEntityValidator) validator).constrainedProperties)
         }
         return null
+    }
+
+    private static boolean hasDerivedProperty(PersistentEntity entity) {
+        for (PersistentProperty property : entity.persistentProperties) {
+            if (property.mapping?.mappedForm?.isDerived()) {
+                return true
+            }
+        }
+        return false
     }
 
     private static Map<String, Constrained> adaptConstraints(Map<String, ConstrainedProperty> evaluated) {

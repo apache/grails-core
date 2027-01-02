@@ -29,6 +29,7 @@ import org.grails.datastore.gorm.validation.constraints.builder.ConstrainedPrope
 import org.grails.datastore.gorm.validation.constraints.eval.DefaultConstraintEvaluator;
 import org.grails.datastore.gorm.validation.constraints.registry.DefaultConstraintRegistry;
 import org.grails.datastore.mapping.model.MappingContext;
+import org.grails.datastore.mapping.model.PersistentProperty;
 
 /**
  * Evaluates the {@code constraints} blocks of a class for data binding, which needs only what each property is
@@ -37,6 +38,9 @@ import org.grails.datastore.mapping.model.MappingContext;
  * whatever else fails. A {@code bindable} constraint is read from the block alone, so a shared constraint the
  * configuration does not define, a constraint whose value is not valid or a property the class does not have changes
  * none of them.
+ *
+ * <p>The constraints of a derived property, one a formula maps, are kept too: validation does not check such a
+ * property, so it leaves them out, but whether a property may be bound is for the class to say whatever maps it.</p>
  *
  * <p>What failed is kept for the caller to report; an evaluation is made with one instance.</p>
  */
@@ -53,6 +57,15 @@ final class BindingConstraintsEvaluator extends DefaultConstraintEvaluator {
      */
     List<String> getFailures() {
         return failures;
+    }
+
+    /**
+     * A derived property is left as the block constrains it, without the constraints every property is given by
+     * default, where validation would remove it.
+     */
+    @Override
+    protected boolean canPropertyBeConstrained(PersistentProperty property) {
+        return !property.getMapping().getMappedForm().isDerived() && super.canPropertyBeConstrained(property);
     }
 
     @Override

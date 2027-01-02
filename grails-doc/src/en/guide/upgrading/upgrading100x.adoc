@@ -574,3 +574,14 @@ Such a class is now evaluated from the blocks of its hierarchy, as a class with 
 ===== Required Actions
 
 None for most applications. A property a superclass constrains `bindable: false` in the other form is no longer bound in the cases above. To bind such a property, constrain it `bindable: true` in the class's own `constraints`.
+
+[[upgradingBindableDerivedProperties]]
+==== 30. Data Binding Leaves Out a Derived Property Constrained `bindable: false`
+
+A derived property, one the `mapping` block of a domain class maps with a `formula`, is not checked by validation, so the constraints of a domain class that GORM maps leave out the constraints its `constraints` block declares for such a property. Data binding read them from there, so a derived property constrained `bindable: false` was bound through an explicit include list, such as the one `bindData` is given, while the same class was left out of binding where no datastore maps it, as in a unit test without `DataTest`.
+
+Data binding now reads the `bindable` constraint of a derived property from the `constraints` block, wherever the class is mapped. Validation is unchanged: a derived property is still not checked, and Grails still warns where its `constraints` block constrains one.
+
+===== Required Actions
+
+None for most applications. A derived property constrained `bindable: false` is no longer bound through an include list. Its value is computed by the database in any case, so binding it only changed the instance until it was read again.
