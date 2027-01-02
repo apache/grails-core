@@ -45,7 +45,27 @@ import org.springframework.core.metrics.StartupStep;
  * <p>The task and its items are recorded as steps of the context's {@link ApplicationStartup}, named
  * {@value #TASK_STEP} and {@value #ITEM_STEP}, so a task costs nothing when nothing records the start.
  * Work done only to report a task, such as counting its items, can be skipped then, which
- * {@link #isRecorded(ApplicationContext)} tells. A task is reported from the thread that does its work.</p>
+ * {@link #isRecorded(ApplicationContext)} tells.</p>
+ *
+ * <p>A task is reported from the thread that does its work, which need not be the thread that starts the
+ * application: work handed to another thread, so that the start goes on while it runs, is reported from that
+ * thread, and its step is tagged with the name of the thread. A task that fails says so with
+ * {@link #failed(Throwable)} before it is closed. A thread that has to wait for such a task before it can go
+ * on reports the wait with {@link StartupWait}, naming the task by its description:</p>
+ *
+ * <pre>
+ * executor.execute {
+ *     try (StartupTask task = StartupTask.start(applicationContext, 'Warming the price cache', -1)) {
+ *         try {
+ *             warm()
+ *         }
+ *         catch (Exception e) {
+ *             task.failed(e)
+ *             throw e
+ *         }
+ *     }
+ * }
+ * </pre>
  *
  * @since 8.1
  */
@@ -57,7 +77,15 @@ public final class StartupTask implements AutoCloseable {
     /** The name of the startup step that records one item of a task's work. */
     public static final String ITEM_STEP = "grails.startup.task.item";
 
-    /** The tag of a task's step that describes the task. */
+    /**
+     * The name of the startup step that records a thread waiting for a task another thread does.
+     *
+     * @since 10.0
+     * @see StartupWait
+     */
+    public static final String WAIT_STEP = "grails.startup.task.wait";
+
+    /** The tag of a task's step that describes the task, and of a wait's step that describes the task waited for. */
     public static final String DESCRIPTION_TAG = "description";
 
     /** The tag of a task's step that says how many items the task will do, when that is known. */
@@ -66,15 +94,41 @@ public final class StartupTask implements AutoCloseable {
     /** The tag of an item's step that names the item. */
     public static final String ITEM_TAG = "item";
 
+    /**
+     * The tag of a task's step, and of a wait's step, that names the thread it runs on.
+     *
+     * @since 10.0
+     */
+    public static final String THREAD_TAG = "thread";
+
+    /**
+     * The tag of a failed task's step that names the class of the exception it failed with, as Spring tags the step
+     * of a bean that could not be created.
+     *
+     * @since 10.0
+     */
+    public static final String EXCEPTION_TAG = "exception";
+
+    /**
+     * The tag of a failed task's step that holds the message of the exception it failed with.
+     *
+     * @since 10.0
+     */
+    public static final String MESSAGE_TAG = "message";
+
     private final ApplicationStartup startup;
 
     private final StartupStep step;
 
     private StartupStep item;
 
+    private boolean closed;
+
     private StartupTask(ApplicationStartup startup, String description, int total) {
         this.startup = startup;
-        StartupStep taskStep = startup.start(TASK_STEP).tag(DESCRIPTION_TAG, description);
+        StartupStep taskStep = startup.start(TASK_STEP)
+                .tag(DESCRIPTION_TAG, description)
+                .tag(THREAD_TAG, Thread.currentThread().getName());
         if (total >= 0) {
             taskStep.tag(TOTAL_TAG, String.valueOf(total));
         }
@@ -125,14 +179,33 @@ public final class StartupTask implements AutoCloseable {
         }
     }
 
+    /**
+     * Records that the task failed with the given exception. The task is still closed as any other, and what
+     * failed is recorded with it; a task that is already closed records nothing more.
+     *
+     * @param failure the exception the task failed with
+     * @since 10.0
+     */
+    public void failed(Throwable failure) {
+        if (closed || failure == null) {
+            return;
+        }
+        step.tag(EXCEPTION_TAG, failure.getClass().getName());
+        step.tag(MESSAGE_TAG, String.valueOf(failure.getMessage()));
+    }
+
     /** Ends the task, and the item of work in progress if there is one. */
     @Override
     public void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
         endItem();
         step.end();
     }
 
-    private static ApplicationStartup applicationStartup(ApplicationContext context) {
+    static ApplicationStartup applicationStartup(ApplicationContext context) {
         return context instanceof ConfigurableApplicationContext configurable ? configurable.getApplicationStartup() : ApplicationStartup.DEFAULT;
     }
 }
