@@ -5861,6 +5861,7 @@ Up to 8.0.2, a where query that calls a function on a property, such as `upper(n
 * A function compared with `null`, as in `lower(name) == value` with a `null` value, is read as `is null` or `is not null`.
 * A criterion built by hand that names any other function throws an `InvalidDataAccessResourceUsageException`.
 * A `like`, `ilike` or `rlike` on the result of `length`, `second`, `hour`, `minute`, `day`, `month` or `year`, such as `year(created) ==~ '201%'`, throws a message that says the function returns a number. Compare the result with a number, or match a pattern on a text property.
+* Hibernate 5 is unchanged, and differs here. A `like` on a numeric function does not throw: `year(created) ==~ '202%'` matches the year as text. A function compared with a `null` value, as in `lower(name) == value`, matches no row. A criterion built by hand can also name another function that the database dialect knows.
 
 ==== Functions in updateAll and deleteAll on Hibernate 7
 
@@ -5868,3 +5869,4 @@ Up to 8.0.2 `updateAll` and `deleteAll` of a where query with a function threw `
 
 * A function over an `rlike` is rejected in `updateAll` and `deleteAll`, which have no regular expression operator.
 * `updateAll` and `deleteAll` select the identifiers first when a subquery inside a function requests an inner or right join, so that the join applies.
+* A text property compared with a subquery by `==`, `!=`, `>`, `>=`, `<` or `<=` in `updateAll` or `deleteAll` is still compared with the text of the criteria object and not with the results of the subquery, whether or not the subquery holds a function, so the write can reach every row that has a value, or none. Read the value first and compare with it.

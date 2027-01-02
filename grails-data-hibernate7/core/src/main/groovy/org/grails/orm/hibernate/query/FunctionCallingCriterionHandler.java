@@ -63,7 +63,7 @@ class FunctionCallingCriterionHandler implements InternalCriterionHandler<Functi
             case IN_VALUES:
                 if (comparison.getValues().isEmpty()) {
                     // no value is a member of an empty list, so its negation holds for every row, a null function result included,
-                    // as the bulk statement and the property comparison have it
+                    // as SQL has it for a negated comparison with no values
                     return cb.disjunction();
                 }
                 // the parameters of a list take the type of the function, an int, which would not hold a fraction;

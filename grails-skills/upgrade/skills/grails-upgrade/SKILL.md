@@ -2139,6 +2139,7 @@ From 8.0.3 Hibernate 7 reads where queries that call a function on a property (`
 
 - A `like`, `ilike` or `rlike` on a numeric function is rejected: compare with a number.
 - From 8.0.3 `updateAll` and `deleteAll` run a function on Hibernate 7; a function over `rlike` is still rejected there. Hibernate 5 rejects every function in `updateAll` and `deleteAll`, as before.
+- A text property compared with a subquery by `==`, `!=`, `>`, `>=`, `<` or `<=` in `updateAll` or `deleteAll` is still compared with the text of the criteria object and not with the results of the subquery, whether or not the subquery holds a function, so the write can reach every row that has a value, or none. Read the value first and compare with it.
 
 # After the Upgrade
 
