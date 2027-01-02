@@ -167,10 +167,10 @@ public abstract class AbstractHibernateCriterionAdapter {
         criterionAdaptors.put(Query.Exists.class, new CriterionAdaptor<Query.Exists>() {
             @Override
             public Criterion toHibernateCriterion(AbstractHibernateQuery hibernateQuery, Query.Exists criterion, String alias) {
-                final QueryableCriteria subquery = criterion.getSubquery();
+                final QueryableCriteria subquery = criterion.getSubquery().materializeLazyCriteria();
                 String subqueryAlias = subquery.getAlias();
                 if (subquery.getAlias() == null) {
-                    subqueryAlias = criterion.getSubquery().getPersistentEntity().getJavaClass().getSimpleName() + ALIAS;
+                    subqueryAlias = subquery.getPersistentEntity().getJavaClass().getSimpleName() + ALIAS;
                 }
                 DetachedCriteria detachedCriteria = toHibernateDetachedCriteria(hibernateQuery, subquery, subqueryAlias);
                 return Subqueries.exists(detachedCriteria);

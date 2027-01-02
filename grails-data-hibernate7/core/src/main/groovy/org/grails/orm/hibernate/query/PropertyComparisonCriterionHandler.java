@@ -22,18 +22,13 @@ import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Predicate;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
-import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.query.Query;
 
 /**
  * Converts the comparison of two properties.
  */
 class PropertyComparisonCriterionHandler implements InternalCriterionHandler<Query.PropertyComparisonCriterion> {
-
-    private static final Logger LOG = LoggerFactory.getLogger(PropertyComparisonCriterionHandler.class);
 
     @Override
     @SuppressWarnings("unchecked")
@@ -43,22 +38,8 @@ class PropertyComparisonCriterionHandler implements InternalCriterionHandler<Que
         Expression<?> propertyPath = fromsByProvider.getFullyQualifiedExpression(c.getProperty());
         Expression<?> otherPropertyPath = fromsByProvider.getFullyQualifiedExpression(c.getOtherProperty());
 
-        // a comparison with a property of an enclosing query has always been left out; until #16884 it still is
-        if (propertyPath == null && fromsByProvider.isEnclosingRootAliasPath(c.getProperty()) ||
-                otherPropertyPath == null && fromsByProvider.isEnclosingRootAliasPath(c.getOtherProperty())) {
-            LOG.warn("The comparison {}({}, {}) in a query of [{}] is ignored and the condition is not applied: a property " +
-                    "of an enclosing query cannot be compared yet. See https://github.com/apache/grails-core/issues/16884",
-                    c.getClass().getSimpleName(), c.getProperty(), c.getOtherProperty(),
-                    context.getEntity().getJavaClass().getName());
+        if (propertyPath == null || otherPropertyPath == null) {
             return null;
-        }
-        if (propertyPath == null) {
-            throw new ConfigurationException("Cannot use property comparison criteria on non-existent property [" + c.getProperty() + "] of class [" +
-                    context.getEntity().getJavaClass().getName() + "]");
-        }
-        if (otherPropertyPath == null) {
-            throw new ConfigurationException("Cannot use property comparison criteria on non-existent property [" + c.getOtherProperty() + "] of class [" +
-                    context.getEntity().getJavaClass().getName() + "]");
         }
 
         if (c instanceof Query.EqualsProperty) {

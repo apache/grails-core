@@ -897,8 +897,9 @@ abstract class AbstractDetachedCriteria<T> implements Criteria, Cloneable {
      * part of this criteria: a later change to a value it reads does not change the criteria. A criteria derived before
      * that call, with {@code max}, {@code offset}, {@code withConnection} or {@code clone}, carries the closure and runs it on
      * its own first call; {@code buildLazy} on a criteria with a closure that has not run replaces that closure. A query
-     * reads the criteria through a copy, so translating it never changes it, and the closure runs under a lock, so threads
-     * that use the criteria for the first time at once see it run once.
+     * reads the lists, junctions and association nodes of the criteria through a copy, so what it adds to them does not
+     * change this criteria; the other criteria are shared, and a query that sets the value of one in place sets it here too.
+     * The closure runs under a lock, so threads that use the criteria for the first time at once see it run once.
      *
      * @param callable The callable closure
      * @return A new criteria instance

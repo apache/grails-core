@@ -247,8 +247,9 @@ public class HibernateCriteriaBuilder extends AbstractHibernateCriteriaBuilder {
     }
 
     public static org.hibernate.criterion.DetachedCriteria getHibernateDetachedCriteria(AbstractHibernateQuery query, QueryableCriteria<?> queryableCriteria) {
-        String alias = queryableCriteria.getAlias();
-        return getHibernateDetachedCriteria(query, queryableCriteria, alias);
+        // a deferred criteria can set its alias when it runs
+        QueryableCriteria<?> materialized = queryableCriteria.materializeLazyCriteria();
+        return getHibernateDetachedCriteria(query, materialized, materialized.getAlias());
     }
 
     public static org.hibernate.criterion.DetachedCriteria getHibernateDetachedCriteria(AbstractHibernateQuery query, QueryableCriteria<?> deferredCriteria, String alias) {

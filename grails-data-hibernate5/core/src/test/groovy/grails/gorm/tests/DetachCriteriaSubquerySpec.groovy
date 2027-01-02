@@ -128,6 +128,38 @@ class DetachCriteriaSubquerySpec extends GrailsDataTckSpec<GrailsDataHibernate5T
         Organisation.where { 'in'('name', subquery) }.list()*.name == ['A']
     }
 
+    void "an exists subquery is read with the alias that its deferred criteria sets"() {
+        given:
+        new Organisation(name: 'A').save(flush: true)
+        new Organisation(name: 'B').save(flush: true)
+        def subquery = new DetachedCriteria<>(Organisation).buildLazy {
+            setAlias('o')
+            eq('o.name', 'A')
+        }.property('name')
+
+        expect:
+        Organisation.where { exists(subquery) }.list()*.name.sort() == ['A', 'B']
+    }
+
+    void "a deferred criteria that sets its own alias when it runs is read with that alias: #use"() {
+        given:
+        new Organisation(name: 'A').save(flush: true)
+        new Organisation(name: 'B').save(flush: true)
+        def subquery = new DetachedCriteria<>(Organisation).buildLazy {
+            setAlias('o')
+            eq('o.name', 'A')
+        }.property('name')
+        if (use == 'reuse') {
+            Organisation.where { inList('name', subquery) }.list()
+        }
+
+        expect:
+        Organisation.where { inList('name', subquery) }.list()*.name == ['A']
+
+        where:
+        use << ['first use', 'reuse']
+    }
+
     void "a deferred criteria used as a notIn subquery keeps its restriction"() {
         setup:
         new Organisation(name: 'A').save(flush: true)

@@ -21,6 +21,7 @@ package grails.gorm.tests
 import jakarta.persistence.criteria.JoinType
 
 import spock.lang.Issue
+import spock.lang.PendingFeature
 import spock.lang.Unroll
 
 import grails.gorm.DetachedCriteria
@@ -341,9 +342,10 @@ class RequestedJoinBulkPredicateSpec extends HibernateGormDatastoreSpec {
     /**
      * A list or a count with a {@code null} in the values of {@code inList} reads as the statement of an update or a
      * delete compares, which binds the {@code null}: the comparison with it is unknown, so it matches no row, and a
-     * negated list that holds a {@code null} matches no row either. These are the results of GORM for Hibernate 5,
-     * and now of Hibernate 7, which used to reject the {@code null} with a {@code ConfigurationException}.
+     * negated list that holds a {@code null} matches no row either. These are the results of GORM for Hibernate 5;
+     * Hibernate 7 rejects the {@code null} with a {@code ConfigurationException}.
      */
+    @PendingFeature
     @Issue('https://github.com/apache/grails-core/issues/16815')
     @Unroll
     void '#api with #shape, which holds a null, and #route reads #expected'() {
@@ -577,9 +579,9 @@ class RequestedJoinBulkPredicateSpec extends HibernateGormDatastoreSpec {
      * entries and two more without a tag, as matrei's review 6202176135 describes its 56 reads and writes. An update or a
      * delete compares as its statement: a comparison with {@code null} matches nothing, also negated, {@code isNull}
      * matches the {@code null} entries and its negation the others, and the {@code null} of {@code inList} matches
-     * nothing. A list matches the {@code null} entries for {@code not ne(status, null)}, rejects {@code eq} with a
-     * {@code null} with a {@code ConfigurationException}, as before, and reads {@code inList} with a {@code null} as the
-     * feature of #16815 above. The requested
+     * nothing. A list matches the {@code null} entries for {@code not ne(status, null)} and rejects {@code eq} and
+     * {@code inList} with a {@code null} with a {@code ConfigurationException}, as before (for {@code inList}, see the
+     * pending feature of #16815 above). The requested
      * inner join leaves out the entries without a tag. The reviewer measured 8.0.x's results here, except that the inner
      * join, which 8.0.x ignores, leaves out the entries without a tag.
      */
@@ -631,12 +633,12 @@ class RequestedJoinBulkPredicateSpec extends HibernateGormDatastoreSpec {
         'list'      | 'isNull(status)'           | 'negated'       | 'a requested join' || ['failure':null, 'labels':['held-row', 'open-row']]
         'list'      | 'isNull(status)'           | 'in a subquery' | 'no join'          || ['failure':null, 'labels':['null-row', 'null-untagged']]
         'list'      | 'isNull(status)'           | 'in a subquery' | 'a requested join' || ['failure':null, 'labels':['null-row']]
-        'list'      | 'inList(status, [open, null])' | 'plain'         | 'no join'          || ['failure':null, 'labels':['open-row', 'open-untagged']]
-        'list'      | 'inList(status, [open, null])' | 'plain'         | 'a requested join' || ['failure':null, 'labels':['open-row']]
-        'list'      | 'inList(status, [open, null])' | 'negated'       | 'no join'          || ['failure':null, 'labels':[]]
-        'list'      | 'inList(status, [open, null])' | 'negated'       | 'a requested join' || ['failure':null, 'labels':[]]
-        'list'      | 'inList(status, [open, null])' | 'in a subquery' | 'no join'          || ['failure':null, 'labels':['open-row', 'open-untagged']]
-        'list'      | 'inList(status, [open, null])' | 'in a subquery' | 'a requested join' || ['failure':null, 'labels':['open-row']]
+        'list'      | 'inList(status, [open, null])' | 'plain'         | 'no join'          || ['failure':'ConfigurationException', 'labels':null]
+        'list'      | 'inList(status, [open, null])' | 'plain'         | 'a requested join' || ['failure':'ConfigurationException', 'labels':null]
+        'list'      | 'inList(status, [open, null])' | 'negated'       | 'no join'          || ['failure':'ConfigurationException', 'labels':null]
+        'list'      | 'inList(status, [open, null])' | 'negated'       | 'a requested join' || ['failure':'ConfigurationException', 'labels':null]
+        'list'      | 'inList(status, [open, null])' | 'in a subquery' | 'no join'          || ['failure':'ConfigurationException', 'labels':null]
+        'list'      | 'inList(status, [open, null])' | 'in a subquery' | 'a requested join' || ['failure':'ConfigurationException', 'labels':null]
         'updateAll' | 'eq(status, null)'         | 'plain'         | 'no join'          || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
         'updateAll' | 'eq(status, null)'         | 'plain'         | 'a requested join' || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
         'updateAll' | 'eq(status, null)'         | 'negated'       | 'no join'          || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]

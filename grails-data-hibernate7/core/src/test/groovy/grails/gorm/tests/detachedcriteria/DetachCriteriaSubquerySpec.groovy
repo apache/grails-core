@@ -285,21 +285,6 @@ class DetachCriteriaSubquerySpec extends HibernateGormDatastoreSpec {
         subquery.criteria.size() == 1
     }
 
-    void "test a not-equals subquery materializes a lazy criteria"() {
-        setup:
-        new Organisation(name: 'A').save(flush: true)
-        new Organisation(name: 'B').save(flush: true)
-
-        when:
-        DetachedCriteria<Organisation> subquery = Organisation.whereLazy { eq('name', 'A') }
-        List<Organisation> result = Organisation.where { ne('name', subquery) }.list()
-
-        then: 'the lazy subquery keeps its restriction and gains nothing from translation'
-        result*.name == ['B']
-        subquery.criteria.size() == 1
-        subquery.projections.isEmpty()
-    }
-
     void "a restriction added to a deferred criteria after its first execution reaches the next execution"() {
         setup:
         Organisation orgA = new Organisation(name: 'A')

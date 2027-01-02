@@ -4990,14 +4990,6 @@ As of Grails 8.0.1, a `"500"` mapping that names an exception is matched against
 To keep sending it to `database`, map `DataAccessException` there as well, declared after the mapping for `RuntimeException`: where several mappings match an exception, the one declared last answers. That sends every `DataAccessException` there, not only one caused by a `SQLException`.
 * For an exception that Groovy or Grails wrapped, the `cause` of `request.exception` in the error handler is now the exception the action threw rather than its root cause.
 
-==== A Restriction in a Deferred Subquery Is No Longer Dropped
-
-A `where` or `buildLazy` criteria that is used as a subquery, for example `inList('organisation', Organisation.whereLazy { name == 'A' })` or inside `exists`, `notExists`, `gtAll` or `notIn`, was translated without running its deferred closure, so the restrictions the closure adds were left out and the subquery matched more rows than it was written to (issue https://github.com/apache/grails-core/issues/16814[#16814]). From Grails 8.0.1 the closure runs before the subquery is translated, on Hibernate 5 and Hibernate 7, so the subquery restricts as written. A query that returned too many rows because of this now returns the rows its criteria describe.
-
-The same issue fixes a race: a deferred criteria that two threads used for the first time at once could run its closure twice, and add its restrictions and projections twice. The closure now runs once, under a lock.
-
-The time at which the closure runs does not change. It runs on the first `add`, dynamic finder or query, and a criteria derived before that with `max`, `offset`, `withConnection` or `clone` carries the closure and runs it on its own first use. A value the closure reads is read when it first runs, and a change to that value after the first execution does not reach the criteria.
-
 [[java25-memory-upgrade]]
 
 ==== Metaspace and Compressed Class Pointers on Java 25
@@ -5861,36 +5853,21 @@ grails:
       blacklistPattern: 'transactionManager_custom'
 ----
 
-==== Functions in Where Queries on Hibernate 7 and in Bulk Writes
+==== A Restriction in a Deferred Subquery Is No Longer Dropped
 
-Up to 8.0.2, a where query that calls a function on a property, such as `upper(name) == 'A'` or `year(created) > 2000`, failed on Hibernate 7 with `Unsupported property name criterion` when it was read, and `updateAll` and `deleteAll` rejected it on Hibernate 5 and 7 with `Queries of type FunctionCallingCriterion are not supported`. From 8.0.3 Hibernate 7 reads these queries, and `updateAll` and `deleteAll` run them on Hibernate 5 and 7. The functions are `lower`, `upper`, `trim`, `length`, `second`, `hour`, `minute`, `day`, `month` and `year`.
+A `where` or `buildLazy` criteria that is used as a subquery, for example `inList('organisation', Organisation.whereLazy { name == 'A' })` or inside `exists`, `notExists`, `gtAll` or `notIn`, was translated without running its deferred closure, so the restrictions the closure adds were left out and the subquery matched more rows than it was written to (issue https://github.com/apache/grails-core/issues/16814[#16814]). Up to 8.0.2 that happened; from 8.0.3 the closure runs before the subquery is translated, on Hibernate 5 and Hibernate 7, so the subquery restricts as written. A query that returned too many rows because of this now returns the rows its criteria describe.
+
+The same issue fixes a race: a deferred criteria that two threads used for the first time at once could run its closure twice, and add its restrictions and projections twice. The closure now runs once, under a lock.
+
+The time at which the closure runs does not change. It runs on the first `add`, dynamic finder or query, and a criteria derived before that with `max`, `offset`, `withConnection` or `clone` carries the closure and runs it on its own first use. A value the closure reads is read when it first runs, and a change to that value after the first execution does not reach the criteria.
+
+==== Functions in Where Queries on Hibernate 7
+
+Up to 8.0.2, a where query that calls a function on a property, such as `upper(name) == 'A'` or `year(created) > 2000`, failed on Hibernate 7 with `Unsupported property name criterion`. From 8.0.3 Hibernate 7 reads these queries. The functions are `lower`, `upper`, `trim`, `length`, `second`, `hour`, `minute`, `day`, `month` and `year`.
 
 * A function that is not equal to a value, as in `upper(name) != 'A'`, leaves out the rows whose `name` is `null`, as SQL does.
-* A criterion built by hand that names any other function throws an `InvalidDataAccessResourceUsageException` on Hibernate 7 and in a bulk write.
-* A function over an `rlike` is applied in a read on Hibernate 7 and rejected in `updateAll` and `deleteAll`, which have no regular expression operator.
-* On Hibernate 5, `updateAll` and `deleteAll` with a function select the identifiers with the same query as `list()`, so they change the rows that it returns. There a function can be compared with a value by `==`, `!=`, `>`, `>=`, `<`, `<=` and `like`. `=~` (`ilike`), `rlike`, `in` and a comparison with a subquery are refused, as they are for `list()`, and nothing is written.
-* On Hibernate 5, `updateAll` and `deleteAll` also refuse a function anywhere inside a subquery, as in `name in Item.where { upper(name) == 'A' }.property('name')`, and write nothing. A query there leaves out a function that the subquery compares directly, so `list()` returns other rows than the criteria name, and fails on one inside `and`, `or` or `not`. Neither is changed.
-* A function compared with `null`, as in `lower(name) == value` with a `null` value, is read as `is null` or `is not null` on Hibernate 7. On Hibernate 5 it matches no row.
-* `updateAll` and `deleteAll` select the identifiers first when a subquery inside a function requests an inner or right join, so that the join applies. Hibernate 5 cannot read a function compared with a subquery, so there such a bulk write throws and changes nothing.
-
-Several criteria in one subquery of `updateAll` or `deleteAll` are now joined with `and`.
-
-==== A Pattern on the Result of a Numeric Function Is Rejected
-
-A `like`, `ilike` or `rlike` on the result of `length`, `second`, `hour`, `minute`, `day`, `month` or `year`, such as `year(created) ==~ '201%'`, throws a message that says the function returns a number, on Hibernate 7 and in `updateAll` and `deleteAll`. A read on Hibernate 5 is not changed. Compare the result with a number, as in `year(created) >= 2010`, or call `lower`, `upper` or `trim` on a text property to match a pattern.
-
-==== A Comparison with a Property That Cannot Be Resolved Is Refused
-
-With Hibernate 7, a comparison of two properties, such as `eqProperty('name', 'nickname')`, `neProperty`, `gtProperty` or `name == nickname` in a where query, was dropped from the query without a message when either property could not be resolved, as a misspelled property or a path through an association the entity does not have, so the criterion restricted nothing and the query returned more rows than the criteria asked for, in a subquery and at the top level. As of Grails 8.0.3 it throws a `ConfigurationException` that names the property and the class: `Cannot use property comparison criteria on non-existent property [nickname] of class [com.example.Item]`. A comparison with a value was refused with its own message before.
-
-* Search the subqueries of `where` queries and detached criteria for property names and association paths, and correct the ones the exception names: fix the spelling, or name the alias or association that holds the property.
-* A criterion that was dropped and is not needed is removed from the query.
-* No setting keeps the earlier result: a criterion that restricted nothing contradicts the call.
-
-One form is still left out, as it was up to 8.0.2: a comparison inside a subquery with a property of the enclosing query through its root alias, as `exists(Club.where { id == t.club }.property('name'))` with `def t = Team`. The condition is not applied, so the subquery is not restricted to the club of the team, and a warning is now logged that names the comparison and the class (issue https://github.com/apache/grails-core/issues/16884[#16884]). Restrict the subquery with a value or query through the association instead.
-
-==== Where Queries on Hibernate 7: Subqueries, null and Empty Lists
-
-* A `null` in an `in` list no longer throws a `ConfigurationException`. It matches no row, and a negated list that holds a `null` matches no row either, as on Hibernate 5. An empty list matches no row.
-* A property can be compared with a scalar subquery by `>`, `>=`, `<` and `<=`, and a subquery keeps the projection it has. Comparing with a subquery that has no projection no longer adds one to it.
-* An association compared by `eq` or `ne` with a subquery of the associated class, its subclass or its superclass, without a projection, as `eq('parent', new DetachedCriteria(Node).build { eq('name', 'B') })`, is still compared with the instances. `updateAll` and `deleteAll` now run it too where the comparison is a criterion of their own query, also inside `and`, `or` and `not`; up to 8.0.2 they threw. Where the only such comparison is inside a subquery or an association block, they still throw.
+* A function compared with `null`, as in `lower(name) == value` with a `null` value, is read as `is null` or `is not null`.
+* A criterion built by hand that names any other function throws an `InvalidDataAccessResourceUsageException`.
+* A `like`, `ilike` or `rlike` on the result of `length`, `second`, `hour`, `minute`, `day`, `month` or `year`, such as `year(created) ==~ '201%'`, throws a message that says the function returns a number. Compare the result with a number, or match a pattern on a text property.
+* `updateAll` and `deleteAll` with a function throw, as before. A function inside a subquery that a text property is compared with by `==`, `!=`, `>`, `>=`, `<` or `<=` does not make them throw: they compare the property with the text of the criteria object and not with the results of the subquery, so they can write every row that has a value, or none. Read the value first and compare with it.
+* Hibernate 5 is unchanged, and differs here. A `like` on a numeric function does not throw: `year(created) ==~ '202%'` matches the year as text. A function compared with a `null` value, as in `lower(name) == value`, matches no row. A criterion built by hand can also name another function that the database dialect knows.
