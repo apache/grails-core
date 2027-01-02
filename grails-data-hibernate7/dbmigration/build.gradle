@@ -107,6 +107,7 @@ dependencies {
     testImplementation project(':grails-data-hibernate7-core')
     testImplementation project(':grails-data-hibernate7')
     testImplementation project(':grails-core')
+    testImplementation testFixtures(project(':grails-core')) // ConstructedThrowables
     testImplementation project(':grails-testing-support-datamapping')
     testImplementation project(':grails-testing-support-web')
 

@@ -19,6 +19,7 @@
 package org.grails.plugins.databasemigration.liquibase
 
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import org.codehaus.groovy.runtime.InvokerHelper
 
 import liquibase.parser.core.ParsedNode
@@ -99,6 +100,19 @@ class DatabaseChangeLogBuilder extends BuilderSupport {
         } else {
             return super.invokeMethod(methodName, args)
         }
+    }
+
+    /**
+     * Calls a method a closure of the change log calls, as Groovy does when it delegates the call to the builder:
+     * a method of the builder is called, and any other name builds an element, without the
+     * {@link MissingMethodException} the builder's meta class throws first when it is asked for an element.
+     */
+    @PackageScope
+    Object invokeChangeLogMethod(String name, Object args) {
+        if (!getMetaClass().respondsTo(this, name, InvokerHelper.asArray(args)).isEmpty()) {
+            return InvokerHelper.invokeMethod(this, name, args)
+        }
+        invokeMethod(name, args)
     }
 
     protected void processGrailsChangeProperty(String methodName, Object args) {

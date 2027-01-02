@@ -480,6 +480,32 @@ The startup progress page and the startup report of `grails-startup-progress` sh
 * An entry of `slowestBeans` for a bean created on another thread than the starting one names that thread in `thread`.
 * The step of a task reported with `grails.boot.StartupTask` is tagged with the `thread` the task runs on, which the `startup` endpoint of Spring Boot Actuator lists with the step's other tags. A task closed a second time no longer ends its step again, so the endpoint lists the step once.
 
+None. An application that turns the setting on makes sure that the `mapping` and `constraints` blocks of its domain classes, and the closures of `grails.gorm.default.mapping` and `grails.gorm.default.constraints`, do not look up beans of the application context: with the setting they run before the application context has created its beans.
+
+[[upgradingGroovyChangeLogScript]]
+==== 24. The Methods of a Groovy Change Log Script Can Add Elements to the Change Log
+
+The Database Migration plugin compiles a Groovy change log with a script class of its own, whose methods and closures can add the elements of the change log:
+
+[source,groovy]
+----
+void auditColumns() {
+    column(name: 'date_created', type: 'TIMESTAMP')
+    column(name: 'last_updated', type: 'TIMESTAMP')
+}
+
+databaseChangeLog = {
+    changeSet(author: 'me', id: '1') {
+        createTable(tableName: 'book') {
+            column(name: 'id', type: 'BIGINT')
+            auditColumns()
+        }
+    }
+}
+----
+
+Such a change log failed with a `MissingMethodException` before. A change log that parsed before builds the same change log, and parsing it no longer throws and catches five exceptions for each element of the change log, which made a large set of change logs slow to parse at startup.
+
 ===== Required Actions
 
 None.
