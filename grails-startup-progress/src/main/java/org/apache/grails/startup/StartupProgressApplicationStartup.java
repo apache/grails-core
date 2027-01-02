@@ -374,18 +374,20 @@ final class StartupProgressApplicationStartup implements ApplicationStartup {
     }
 
     /**
-     * A task reported with {@link StartupTask}. One run while a bean is created on the same thread is no part of the
-     * time the bean took to create: it is reported with its own.
+     * A task reported with {@link StartupTask}, recorded as run within the task running on the same thread when it
+     * began, if there was one. One run while a bean is created on the same thread is no part of the time the bean took
+     * to create: it is reported with its own.
      */
     private final class TaskStep extends TimedStep {
 
-        private final StartupProgress.Work task = progress.taskStarted();
+        private final StartupProgress.Work task;
 
         private final TaskStep enclosing;
 
         TaskStep(StartupStep step) {
             super(step);
             enclosing = running.get();
+            task = progress.taskStarted(enclosing != null ? enclosing.task : null);
             running.set(this);
         }
 

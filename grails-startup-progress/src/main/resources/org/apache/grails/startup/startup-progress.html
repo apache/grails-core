@@ -145,6 +145,7 @@ footer { margin-top: 22px; font-size: 12px; color: var(--muted); }
 .legend li { padding: 0; gap: 6px; color: inherit; }
 .swatch { position: static; display: inline-block; width: 14px; padding: 0; }
 td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
+.within { color: var(--muted); }
 .failure-note { color: var(--danger); }
 [hidden] { display: none !important; }
 @media (prefers-reduced-motion: reduce) {
@@ -357,14 +358,17 @@ td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
     }
 
     /**
-     * Shows the task running, with how far it has got and the item it is on, and lists the tasks that have
-     * finished with how much each did and how long it took.
+     * Shows the task running, after the tasks it runs within, with how far it has got and the item it is on, and lists
+     * the tasks that have finished with how much each did, how long it took and, for one that failed, what it failed
+     * with. A task run within another is listed under it, and the other is listed with it while it is still running. The
+     * report, which has no task running, lists every task.
      */
     function renderTasks(tasks, report) {
         var box = el('task');
         if (!box) {
             return;
         }
+        var byId = byIds(tasks);
         var running = null;
         tasks.forEach(function (task) {
             if (task.running) {
@@ -373,7 +377,9 @@ td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
         });
         box.hidden = report || !running;
         if (running && !report) {
-            el('task-description').textContent = running.description;
+            el('task-description').textContent = enclosing(running, byId).map(function (task) {
+                return task.description + ' › ';
+            }).join('') + running.description;
             el('task-count').textContent = running.total >= 0 ? running.completed + ' of ' + running.total : running.completed > 0 ? running.completed + ' done' : '';
             var fill = el('task-fill');
             fill.className = running.total > 0 ? 'fill' : 'fill busy';
@@ -384,22 +390,104 @@ td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
                 item.append('Now on ', code(running.item));
             }
         }
-        var finished = tasks.filter(function (task) {
-            return !task.running;
+        var listed = {};
+        tasks.forEach(function (task) {
+            if (report || !task.running) {
+                listed[task.id] = true;
+                enclosing(task, byId).forEach(function (outer) {
+                    listed[outer.id] = true;
+                });
+            }
+        });
+        var shown = tasks.filter(function (task) {
+            return listed[task.id];
         });
         var rows = el('task-rows');
         rows.textContent = '';
-        el('tasks').hidden = finished.length === 0;
-        finished.forEach(function (task) {
+        el('tasks').hidden = shown.length === 0;
+        nested(shown).forEach(function (entry) {
+            var task = entry.item;
             var row = rows.insertRow();
+            var what = row.insertCell();
+            indent(what, entry.depth);
             // a task that reports no items, and was not told how many it would do, has no count to show
             var counted = task.total >= 0 || task.completed > 0;
-            row.insertCell().textContent = task.description +
-                (counted ? ' (' + task.completed + (task.total >= 0 && task.total !== task.completed ? ' of ' + task.total : '') + ')' : '');
+            what.append(task.description +
+                (counted ? ' (' + task.completed + (task.total >= 0 && task.total !== task.completed ? ' of ' + task.total : '') + ')' : ''));
+            if (task.failure) {
+                what.append(failureNote(task.failure));
+            }
+            if (task.running && report) {
+                what.append(stillRunning());
+            }
             var millis = row.insertCell();
             millis.className = 'ms';
-            millis.textContent = duration(task.millis);
+            millis.textContent = task.running ? duration(task.millis) + ' so far' : duration(task.millis);
         });
+    }
+
+    function byIds(items) {
+        var byId = {};
+        items.forEach(function (item) {
+            byId[item.id] = item;
+        });
+        return byId;
+    }
+
+    /** The tasks the given one was run within, among those known, from the outermost in. */
+    function enclosing(task, byId) {
+        var outer = [];
+        for (var each = byId[task.parent]; each && outer.indexOf(each) < 0; each = byId[each.parent]) {
+            outer.unshift(each);
+        }
+        return outer;
+    }
+
+    /**
+     * The items in the order they began, each task followed by the tasks run within it, with how deep each is nested.
+     * A task whose enclosing task is not among the items is listed as one of its own.
+     */
+    function nested(items) {
+        var byId = byIds(items);
+        var within = {};
+        var outermost = [];
+        items.forEach(function (item) {
+            if (item.parent != null && byId[item.parent]) {
+                (within[item.parent] = within[item.parent] || []).push(item);
+            }
+            else {
+                outermost.push(item);
+            }
+        });
+        var ordered = [];
+        function add(item, depth) {
+            ordered.push({ item: item, depth: depth });
+            (within[item.id] || []).forEach(function (inner) {
+                add(inner, depth + 1);
+            });
+        }
+        outermost.forEach(function (item) {
+            add(item, 0);
+        });
+        return ordered;
+    }
+
+    /** Sets a task run within others in under them, marked as run within the one above it. */
+    function indent(cell, depth) {
+        if (depth > 0) {
+            cell.style.paddingLeft = ((depth - 1) * 16) + 'px';
+            var mark = document.createElement('span');
+            mark.className = 'within';
+            mark.textContent = '↳ ';
+            cell.append(mark);
+        }
+    }
+
+    function failureNote(failure) {
+        var note = document.createElement('div');
+        note.className = 'failure-note';
+        note.textContent = 'Failed: ' + failure.type + (failure.message ? ': ' + failure.message : '');
+        return note;
     }
 
     /** The tasks the starting thread ran; those run on other threads are shown running in parallel with it. */
@@ -462,11 +550,12 @@ td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
         });
         work.forEach(function (item) {
             var failed = item.status === 'FAILED';
+            var outer = known[item.parent];
             lane(item.thread).work.push({
                 startMillis: item.startMillis, millis: item.millis, label: item.description,
                 className: 'seg' + (item.kind === 'BEAN' ? ' bean' : '') + (failed ? ' failed' : '') + (item.running ? ' running' : ''),
-                title: (item.kind === 'BEAN' ? 'Bean ' : '') + item.description + ', ' + duration(item.millis) + ' from ' + duration(item.startMillis) +
-                    (item.running ? ', running' : '') + (failed ? ', failed' : '')
+                title: (item.kind === 'BEAN' ? 'Bean ' : '') + item.description + (outer ? ', within ' + outer.description : '') + ', ' +
+                    duration(item.millis) + ' from ' + duration(item.startMillis) + (item.running ? ', running' : '') + (failed ? ', failed' : '')
             });
         });
         waits.forEach(function (wait) {
@@ -510,9 +599,11 @@ td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
 
         var rowsBody = el('parallel-rows');
         rowsBody.textContent = '';
-        work.forEach(function (item) {
+        nested(work).forEach(function (entry) {
+            var item = entry.item;
             var row = rowsBody.insertRow();
             var what = row.insertCell();
+            indent(what, entry.depth);
             if (item.kind === 'BEAN') {
                 what.append('Bean ', code(item.description));
             }
@@ -520,10 +611,7 @@ td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
                 what.append(item.description + (item.total >= 0 ? ' (' + item.completed + ' of ' + item.total + ')' : ''));
             }
             if (item.failure) {
-                var note = document.createElement('div');
-                note.className = 'failure-note';
-                note.textContent = 'Failed: ' + item.failure.type + (item.failure.message ? ': ' + item.failure.message : '');
-                what.append(note);
+                what.append(failureNote(item.failure));
             }
             if (item.running && report) {
                 what.append(stillRunning());

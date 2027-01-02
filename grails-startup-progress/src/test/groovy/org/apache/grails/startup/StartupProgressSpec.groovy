@@ -913,6 +913,47 @@ class StartupProgressSpec extends Specification {
         done.running == false
     }
 
+    void 'shows a task run within another under it, and a task that failed as failed, while the other goes on'() {
+        given: 'a startup hook that runs tasks within a task of its own, one of which fails, and the first of which takes its time'
+        Gates.reportNestedTasks = true
+        Gates.nestedTask = new CountDownLatch(1)
+
+        when: 'the application starts with the report, and a browser signs in while the first task within runs'
+        startSignedIn('grails.startup.progress.enabled': true, 'grails.startup.progress.endpoint.enabled': true)
+        Map polled = awaitJson { Map json -> json.tasks?.any { it.description == 'Reading the catalog files' } }
+        Map importing = polled.tasks.find { it.description == 'Importing the catalog' }
+        Map reading = polled.tasks.find { it.description == 'Reading the catalog files' }
+
+        then: 'the signed-in page is told the task is run within the other, both running'
+        reading.parent == importing.id
+        reading.running == true
+        importing.running == true
+        !importing.containsKey('parent')
+
+        when: 'the tasks finish and the application starts'
+        Gates.nestedTask.countDown()
+        runner.join(30_000)
+        Map report = request('/__grails/startup', 'application/json').json()
+        Map imported = report.tasks.find { it.description == 'Importing the catalog' }
+        Map checked = report.tasks.find { it.description == 'Checking the catalog' }
+
+        then: 'each task run within the other says so, and the one that failed says what it failed with'
+        runFailure == null
+        report.tasks.findAll { it.parent == imported.id }*.description == ['Reading the catalog files', 'Checking the catalog']
+        checked.status == 'FAILED'
+        checked.failure == [type: IllegalStateException.name, message: 'the catalog has no prices']
+
+        and: 'the task they were run within, which went on, did not fail, and neither it nor a task after it was run within another'
+        imported.status == 'DONE'
+        !imported.containsKey('failure')
+        imported.completed == 1
+        !imported.containsKey('parent')
+        !report.tasks.find { it.description == 'Warming the caches' }.containsKey('parent')
+
+        and: 'the report page is given the tasks as they are'
+        request('/__grails/startup', HTML).body.contains("\"parent\":${imported.id}")
+    }
+
     void 'does not serve the report unless it is turned on'() {
         given: 'the default is decided by development mode, which this build is not running in'
         assert !GrailsEnvironment.isDevelopmentMode()
@@ -1547,6 +1588,8 @@ class StartupProgressSpec extends Specification {
         static volatile boolean taskInBean
         static volatile boolean reportLateTotal
         static volatile CountDownLatch lateTotal
+        static volatile boolean reportNestedTasks
+        static volatile CountDownLatch nestedTask
         static volatile boolean lazyWork
         static volatile CountDownLatch straddling
         static volatile CountDownLatch straddlingBegun
@@ -1571,6 +1614,8 @@ class StartupProgressSpec extends Specification {
             taskInBean = false
             reportLateTotal = false
             lateTotal = new CountDownLatch(0)
+            reportNestedTasks = false
+            nestedTask = new CountDownLatch(0)
             lazyWork = false
             straddling = new CountDownLatch(0)
             straddlingBegun = new CountDownLatch(0)
@@ -1596,6 +1641,7 @@ class StartupProgressSpec extends Specification {
             referenceData.countDown()
             backgroundBean.countDown()
             lateTotal.countDown()
+            nestedTask.countDown()
             straddling.countDown()
         }
 
@@ -1632,6 +1678,23 @@ class StartupProgressSpec extends Specification {
                         task.startItem(item)
                         task.endItem()
                     }
+                }
+            }
+            if (Gates.reportNestedTasks) {
+                // as the database migration plugin reports the reading of its change logs within its update
+                try (StartupTask importing = StartupTask.start(event.applicationContext, 'Importing the catalog', -1)) {
+                    try (StartupTask reading = StartupTask.start(event.applicationContext, 'Reading the catalog files', -1)) {
+                        Gates.await(Gates.nestedTask)
+                    }
+                    try (StartupTask checking = StartupTask.start(event.applicationContext, 'Checking the catalog', -1)) {
+                        checking.failed(new IllegalStateException('the catalog has no prices'))
+                    }
+                    importing.setTotal(1)
+                    importing.startItem('books')
+                    importing.endItem()
+                }
+                try (StartupTask warming = StartupTask.start(event.applicationContext, 'Warming the caches', -1)) {
+                    warming.startItem('prices')
                 }
             }
             if (Gates.waitingBeans) {
