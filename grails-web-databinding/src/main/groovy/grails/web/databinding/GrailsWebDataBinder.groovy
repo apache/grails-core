@@ -70,6 +70,7 @@ import org.grails.datastore.mapping.model.types.ManyToOne
 import org.grails.datastore.mapping.model.types.OneToMany
 import org.grails.datastore.mapping.model.types.OneToOne
 import org.grails.datastore.mapping.model.types.Simple
+import org.grails.datastore.mapping.proxy.ProxyHandler
 import org.grails.web.databinding.DataBindingEventMulticastListener
 import org.grails.web.databinding.DefaultASTDatabindingHelper
 import org.grails.web.databinding.GrailsWebDataBindingListener
@@ -95,6 +96,7 @@ class GrailsWebDataBinder extends SimpleDataBinder {
     private volatile ObservationRegistry observationRegistry
     private final ThreadLocal<List> bindingIncludeList = new ThreadLocal<List>()
     private final ThreadLocal<List> nestedBindingIncludeList = new ThreadLocal<List>()
+    private final ThreadLocal<PendingChildBind> pendingChildBind = new ThreadLocal<>()
     private final ThreadLocal<Class<?>> bindingTargetType = new ThreadLocal<Class<?>>()
 
     GrailsWebDataBinder(GrailsApplication grailsApplication) {
@@ -105,15 +107,75 @@ class GrailsWebDataBinder extends SimpleDataBinder {
 
     @Override
     void bind(obj, DataBindingSource source) {
-        List nestedIncludeList = nestedBindingIncludeList.get()
-        bind(obj, source, null, nestedIncludeList != null ? nestedIncludeList : getBindingIncludeList(obj), null, null)
+        bindWithChildOrDefaultIncludes(obj, source, null)
     }
 
     @Override
     void bind(obj, DataBindingSource source, DataBindingListener listener) {
-        List nestedIncludeList = nestedBindingIncludeList.get()
-        bind(obj, source, null, nestedIncludeList != null ? nestedIncludeList : getBindingIncludeList(obj), null, listener)
+        bindWithChildOrDefaultIncludes(obj, source, listener)
     }
+
+    @Override
+    protected void bindChild(Object obj, DataBindingSource source) {
+        withChildIncludes({ obj }) { bind(obj, source) }
+    }
+
+    @Override
+    protected void bindChild(Object obj, DataBindingSource source, DataBindingListener listener) {
+        withChildIncludes({ obj }) { bind(obj, source, listener) }
+    }
+
+    private void withChildIncludes(Closure currentChild, Closure dispatch) {
+        PendingChildBind previous = pendingChildBind.get()
+        pendingChildBind.set(new PendingChildBind(currentChild, nestedBindingIncludeList.get()))
+        try {
+            dispatch.call()
+        } finally {
+            if (previous == null) {
+                pendingChildBind.remove()
+            } else {
+                pendingChildBind.set(previous)
+            }
+        }
+    }
+
+    private void bindWithChildOrDefaultIncludes(Object target, DataBindingSource source, DataBindingListener listener) {
+        PendingChildBind pending = pendingChildBind.get()
+        if (pending == null) {
+            bind(target, source, null, getBindingIncludeList(target), null, listener)
+            return
+        }
+        if (pending.includes() != null && isChildTarget(target, pending.currentChild().call())) {
+            // A six-argument override may translate the source and delegate back to a short overload.
+            bind(target, source, null, pending.includes(), null, listener)
+            return
+        }
+        pendingChildBind.remove()
+        try {
+            bind(target, source, null, getBindingIncludeList(target), null, listener)
+        } finally {
+            pendingChildBind.set(pending)
+        }
+    }
+
+    private boolean isChildTarget(Object target, Object child) {
+        if (child == null) {
+            return false
+        }
+        if (target.is(child)) {
+            return true
+        }
+        ProxyHandler handler
+        try {
+            handler = grailsApplication?.mappingContext?.proxyHandler
+        } catch (GrailsConfigurationException ignored) {
+            return false // No datastore has initialized the mapping context.
+        }
+        // Do not initialize a lazy child merely because an override bound an unrelated target.
+        handler != null && handler.isProxy(child) && handler.isInitialized(child) && target.is(handler.unwrap(child))
+    }
+
+    private static record PendingChildBind(Closure currentChild, List includes) { }
 
     @Override
     void bind(obj, DataBindingSource source, List whiteList) {
@@ -132,7 +194,18 @@ class GrailsWebDataBinder extends SimpleDataBinder {
 
     @Override
     void bind(object, DataBindingSource source, String filter, List whiteList, List blackList, DataBindingListener listener) {
-        bindInternal(object, source, filter, normalizeBindingIncludeList(object, whiteList), blackList, listener)
+        // Delegation ends here. Binds started by listeners during binding are independent.
+        PendingChildBind pending = pendingChildBind.get()
+        if (pending != null) {
+            pendingChildBind.remove()
+        }
+        try {
+            bindInternal(object, source, filter, normalizeBindingIncludeList(object, whiteList), blackList, listener)
+        } finally {
+            if (pending != null) {
+                pendingChildBind.set(pending)
+            }
+        }
     }
 
     private void bindInternal(object, DataBindingSource source, String filter, List whiteList, List blackList,
@@ -775,9 +848,9 @@ class GrailsWebDataBinder extends SimpleDataBinder {
                         }
                         if (instance != null) {
                             if (val instanceof Map) {
-                                bind(instance, new SimpleMapDataBindingSource(val), listener)
+                                bindChild(instance, new SimpleMapDataBindingSource(val), listener)
                             } else if (val instanceof DataBindingSource) {
-                                bind(instance, val, listener)
+                                bindChild(instance, val, listener)
                             }
                         }
                     } else if (Collection.isAssignableFrom(metaProperty.type)) {
@@ -795,9 +868,9 @@ class GrailsWebDataBinder extends SimpleDataBinder {
                             addElementToCollectionAt(obj, propName, collection, idx, instance)
                             if (instance != null) {
                                 if (val instanceof Map) {
-                                    bind(instance, new SimpleMapDataBindingSource(val), listener)
+                                    bindChild(instance, new SimpleMapDataBindingSource(val), listener)
                                 } else if (val instanceof DataBindingSource) {
-                                    bind(instance, val, listener)
+                                    bindChild(instance, val, listener)
                                 }
                             }
                         }
@@ -814,9 +887,9 @@ class GrailsWebDataBinder extends SimpleDataBinder {
                                 if (map.size() < autoGrowCollectionLimit || map.containsKey(indexedPropertyReferenceDescriptor.index)) {
                                     map.put(indexedPropertyReferenceDescriptor.index, persistedInstance)
                                     if (val instanceof Map) {
-                                        bind(persistedInstance, new SimpleMapDataBindingSource(val), listener)
+                                        bindChild(persistedInstance, new SimpleMapDataBindingSource(val), listener)
                                     } else if (val instanceof DataBindingSource) {
-                                        bind(persistedInstance, val, listener)
+                                        bindChild(persistedInstance, val, listener)
                                     }
                                 }
                             } else {
@@ -897,6 +970,19 @@ class GrailsWebDataBinder extends SimpleDataBinder {
                 nestedBindingIncludeList.remove()
             }
         }
+    }
+
+    @Override
+    protected void assignProperty(Object obj, DataBindingSource source, MetaProperty metaProperty, Object propertyValue, DataBindingListener listener) {
+        if (nestedBindingIncludeList.get() != null &&
+                !(metaProperty instanceof MetaBeanProperty && !metaProperty.getter && !metaProperty.field)) {
+            // The override can attach a different child before delegating to bind.
+            withChildIncludes({ getMetaPropertyValue(metaProperty, obj) }) {
+                setPropertyValue(obj, source, metaProperty, propertyValue, listener)
+            }
+            return
+        }
+        super.assignProperty(obj, source, metaProperty, propertyValue, listener)
     }
 
     @Override
