@@ -19,17 +19,25 @@
 package org.grails.plugins.databasemigration.liquibase
 
 import java.sql.Connection
+import java.util.function.Function
 
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 
 import liquibase.Contexts
 import liquibase.LabelExpression
 import liquibase.Liquibase
+import liquibase.Scope
+import liquibase.changelog.ChangeLogParameters
+import liquibase.changelog.DatabaseChangeLog
 import liquibase.database.Database
 import liquibase.exception.DatabaseException
 import liquibase.exception.LiquibaseException
 import liquibase.integration.commandline.LiquibaseCommandLineConfiguration
 import liquibase.integration.spring.SpringLiquibase
+import liquibase.parser.ChangeLogParser
+import liquibase.parser.ChangeLogParserFactory
+import liquibase.parser.core.xml.XMLChangeLogSAXParser
 import liquibase.resource.ResourceAccessor
 
 import org.springframework.context.ApplicationContext
@@ -60,6 +68,16 @@ class GrailsLiquibase extends SpringLiquibase {
 
     String databaseChangeLogLockTableName
 
+    /**
+     * The change log the update takes in place of reading the one {@link #getChangeLog()} names, as the database
+     * migration plugin hands it the change log it read on a thread of its own with the
+     * {@code parseChangeLogsInBackground} setting, or {@code null}, as by default, for the update to read it. A change
+     * log handed to the update is to be read as the update would read it, with its parameters, contexts and labels.
+     *
+     * @since 10.0
+     */
+    DatabaseChangeLog parsedChangeLog
+
     GrailsLiquibase(ApplicationContext applicationContext) {
         this.applicationContext = applicationContext
         this.resourceLoader = new DefaultResourceLoader()
@@ -68,7 +86,9 @@ class GrailsLiquibase extends SpringLiquibase {
     @Override
     protected Liquibase createLiquibase(Connection connection) throws LiquibaseException {
         // every change listener set on it is kept, so the one that reports the update and any a migration callback sets both run
-        Liquibase liquibase = new MultiListenerLiquibase(getChangeLog(), createResourceOpener(), createDatabase(connection, null))
+        Liquibase liquibase = parsedChangeLog != null ?
+                new MultiListenerLiquibase(getChangeLog(), parsedChangeLog, createResourceOpener(), createDatabase(connection, null)) :
+                new MultiListenerLiquibase(getChangeLog(), createResourceOpener(), createDatabase(connection, null))
         if (parameters != null) {
             for (Map.Entry<String, String> entry : parameters.entrySet()) {
                 liquibase.setChangeLogParameter(entry.getKey(), entry.getValue())
@@ -94,6 +114,94 @@ class GrailsLiquibase extends SpringLiquibase {
         }
 
         database
+    }
+
+    /**
+     * Reads the change log on the calling thread as the update reads it when it reads it before the migration
+     * callbacks run: with the database of a connection of the data source, which is held while the change log is read,
+     * the parameters of the update, and its contexts and labels. The parameters are those {@code newParameters}
+     * creates for that database, as Liquibase creates them for the update, with those of the update set on them.
+     * No table of the database, Liquibase's included, is read or changed.
+     */
+    @PackageScope
+    DatabaseChangeLog parseChangeLog(Function<Database, ChangeLogParameters> newParameters) throws Exception {
+        Connection connection = dataSource.connection
+        Database database
+        try {
+            database = createDatabase(connection, null)
+        }
+        catch (Throwable failure) {
+            connection.close()
+            throw failure
+        }
+        try {
+            ChangeLogParameters changeLogParameters = newParameters.apply(database)
+            if (parameters != null) {
+                for (Map.Entry<String, String> entry : parameters.entrySet()) {
+                    changeLogParameters.set(entry.key, entry.value)
+                }
+            }
+            changeLogParameters.set(DATA_SOURCE_NAME_KEY, dataSourceName)
+            changeLogParameters.contexts = new Contexts(contexts)
+            changeLogParameters.labels = new LabelExpression(labelFilter)
+            ResourceAccessor resourceAccessor = createResourceOpener()
+            String changeLogFile = getChangeLog().replace('\\', '/')
+            Map<String, Object> scope = [(Scope.Attr.ui.name()): uiService.uiServiceClass.getDeclaredConstructor().newInstance(),
+                                         (Scope.Attr.database.name()): database,
+                                         (Scope.Attr.resourceAccessor.name()): resourceAccessor] as Map<String, Object>
+            // as Liquibase reads the change log for the update, which keeps it for the update
+            Scope.ScopedRunnerWithReturn<DatabaseChangeLog> reading = { ->
+                ChangeLogParser parser = ChangeLogParserFactory.instance.getParser(changeLogFile, resourceAccessor)
+                if (parser instanceof XMLChangeLogSAXParser) {
+                    ((XMLChangeLogSAXParser) parser).shouldWarnOnMismatchedXsdVersion = false
+                }
+                DatabaseChangeLog changeLog = parser.parse(changeLogFile, changeLogParameters, resourceAccessor)
+                Scope.currentScope.getLog(Liquibase).info("Parsed changelog file '${changeLogFile}'".toString())
+                changeLog
+            }
+            return Scope.child(scope, reading)
+        }
+        finally {
+            database.close()
+        }
+    }
+
+    /**
+     * What differs between how this update and the given one read the change log, or {@code null} when the given
+     * update reads it as this one does: the same class, data source, file, parameters, contexts, labels, schemas and
+     * tables of Liquibase, and class loader of its resources.
+     */
+    @PackageScope
+    String parseDifference(GrailsLiquibase other) {
+        if (other.getClass() != GrailsLiquibase) {
+            return "the update is a ${other.getClass().name}".toString()
+        }
+        if (!other.dataSource.is(dataSource)) {
+            return 'the update uses another data source'
+        }
+        if (other.resourceLoader.getClass() != resourceLoader.getClass() || !other.resourceLoader.classLoader.is(resourceLoader.classLoader)) {
+            return 'the update reads its resources with another class loader'
+        }
+        Map<String, Object> read = parseSettings()
+        Map<String, Object> update = other.parseSettings()
+        String differing = read.keySet().find { String name -> read[name] != update[name] }
+        differing ? "the ${differing} of the update differ".toString() : null
+    }
+
+    private Map<String, Object> parseSettings() {
+        [changeLog: changeLog,
+         parameters: parameters,
+         contexts: contexts,
+         labels: labelFilter,
+         defaultSchema: defaultSchema,
+         liquibaseSchema: liquibaseSchema,
+         liquibaseTablespace: liquibaseTablespace,
+         databaseChangeLogTable: databaseChangeLogTable,
+         databaseChangeLogLockTable: databaseChangeLogLockTable,
+         databaseChangeLogTableName: databaseChangeLogTableName,
+         databaseChangeLogLockTableName: databaseChangeLogLockTableName,
+         dataSourceName: dataSourceName,
+         uiService: uiService] as Map<String, Object>
     }
 
     /**
