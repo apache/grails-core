@@ -221,16 +221,7 @@ final class MetaClassWarmup implements ApplicationListener<ContextRefreshedEvent
      * @param type an artefact class of the application
      */
     void addApplicationClass(Class<?> type) {
-        if (stopped || !applicationGiven.add(type)) {
-            return;
-        }
-        if (isRegisteredArtefact(type)) {
-            registeredArtefacts.add(type);
-        }
-        else {
-            application.add(type);
-        }
-        wake();
+        addApplicationClasses(List.of(type));
     }
 
     /**
@@ -239,12 +230,39 @@ final class MetaClassWarmup implements ApplicationListener<ContextRefreshedEvent
      * @param applicationClasses the application's artefact classes, in the order they are registered
      */
     void completeApplicationClasses(Collection<? extends Class<?>> applicationClasses) {
-        for (Class<?> type : applicationClasses) {
-            addApplicationClass(type);
+        addApplicationClasses(applicationClasses);
+        synchronized (input) {
+            applicationComplete = true;
+            input.notifyAll();
         }
-        applicationComplete = true;
-        wake();
         LOG.debug("Creating the metaclasses of {} application classes", applicationClasses.size());
+    }
+
+    /**
+     * Queues the given classes not given before, those named as artefacts the starting thread registers ahead of the
+     * others, so that a thread taking classes while they are queued takes those first.
+     */
+    private void addApplicationClasses(Collection<? extends Class<?>> applicationClasses) {
+        if (stopped) {
+            return;
+        }
+        List<Class<?>> registered = new ArrayList<>();
+        List<Class<?>> others = new ArrayList<>();
+        for (Class<?> type : applicationClasses) {
+            if (applicationGiven.add(type)) {
+                if (isRegisteredArtefact(type)) {
+                    registered.add(type);
+                }
+                else {
+                    others.add(type);
+                }
+            }
+        }
+        synchronized (input) {
+            registeredArtefacts.addAll(registered);
+            application.addAll(others);
+            input.notifyAll();
+        }
     }
 
     /**
@@ -257,9 +275,11 @@ final class MetaClassWarmup implements ApplicationListener<ContextRefreshedEvent
         if (stopped) {
             return;
         }
-        provided.addAll(providedClasses);
-        providedComplete = true;
-        wake();
+        synchronized (input) {
+            provided.addAll(providedClasses);
+            providedComplete = true;
+            input.notifyAll();
+        }
         LOG.debug("Creating the metaclasses of {} artefact classes the plugins provide", providedClasses.size());
     }
 
@@ -406,36 +426,36 @@ final class MetaClassWarmup implements ApplicationListener<ContextRefreshedEvent
      */
     private Class<?> next() throws InterruptedException {
         while (!stopped) {
-            // read before the queues: classes given before the last ones were are then seen below
-            boolean allGiven = providedComplete && applicationComplete;
-            Class<?> type = provided.poll();
-            if (type != null) {
-                return type;
-            }
-            type = registeredArtefacts.poll();
-            if (type != null) {
-                return type;
-            }
-            while ((type = application.poll()) != null) {
-                if (isDomainClass(type)) {
-                    domainClasses.add(type);
-                }
-                else {
-                    return type;
-                }
-            }
-            type = domainClasses.poll();
-            if (type != null) {
-                return type;
-            }
-            if (allGiven) {
-                return null;
-            }
+            Class<?> type;
+            boolean fromApplication = false;
+            // taken under the lock the classes are given under, so that a thread sees a batch of classes given at once
+            // whole, and takes the classes of the batch in the order of the queues
             synchronized (input) {
-                if (!(providedComplete && applicationComplete) && !stopped) {
+                boolean allGiven = providedComplete && applicationComplete;
+                type = provided.poll();
+                if (type == null) {
+                    type = registeredArtefacts.poll();
+                }
+                if (type == null) {
+                    type = application.poll();
+                    fromApplication = type != null;
+                }
+                if (type == null) {
+                    type = domainClasses.poll();
+                }
+                if (type == null) {
+                    if (allGiven) {
+                        return null;
+                    }
                     input.wait(IDLE_WAIT_MILLIS);
+                    continue;
                 }
             }
+            if (fromApplication && isDomainClass(type)) {
+                domainClasses.add(type);
+                continue;
+            }
+            return type;
         }
         return null;
     }
