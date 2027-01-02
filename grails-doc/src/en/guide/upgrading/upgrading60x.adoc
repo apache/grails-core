@@ -2046,3 +2046,14 @@ Before, such a property was mapped to a column. It was read from that column, so
 Where the application also embeds such a subclass, a new object of the subclass itself still needs a value for the property, or a `nullable: true` constraint, as before.
 
 To keep the earlier result for a property, remove its `formula` from the mapping: it keeps the column and is stored and read as before. There is no setting, because the earlier result contradicted the mapping.
+
+==== A compound index of GORM for MongoDB gets its `indexAttributes` in every database
+
+The `indexAttributes` of a `compoundIndex` declare the options its index is created with, such as `unique: true` in `compoundIndex name: 1, age: -1, indexAttributes: [unique: true]`. A datastore with more than one connection builds the indexes of its entities once for each connection, all from the same mapping, and the connections under `grails.mongodb.connections` build theirs before the default connection. Reading the options took them out of the mapping, so only the first database to build a compound index got its options, and every later one, the default connection's database among them, got an index on the same keys without them. As of Grails 7.0.19 the options are read without changing the mapping, so each database gets the index as it is declared, as an application with one connection always did.
+
+This affects an application with more than one MongoDB connection, such as a Grails application with `grails.mongodb.connections`, and a `compoundIndex` with `indexAttributes`. An application with one connection is not affected.
+
+* A database that does not hold the index yet now gets it with its options. MongoDB refuses to create a `unique` index over documents that have the same values for its keys, and the application then fails to start with a `DuplicateKeyException`, as an application with one connection already did. Remove such documents first.
+* A database that already holds the index without its options, as a database the application used with an earlier release does, keeps that index: MongoDB refuses a second index on the same keys with other options. The application starts, and logs an error for the index, `Failed to create compound index for entity [...] with definition [...]`, with MongoDB's `IndexKeySpecsConflict`. To get the index with its options, drop it in that database, for example with `db.<collection>.dropIndex('name_1_age_-1')`, remove any documents it would refuse, and start the application, which creates it.
+
+There is no setting to keep the earlier result, because it contradicted the mapping. An index that already exists is left as it is. To start without the error, drop the index as above, or remove from the `indexAttributes` the options that the index in that database does not have.
