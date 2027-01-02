@@ -118,7 +118,7 @@ beans = {
 [[parseChangeLogsInBackground]]
 ===== Parsing the Change Logs in the Background
 
-In an application with many Groovy change logs, most of the time the update on start takes goes to parsing them, which the update does on the thread that starts the application once the application context is refreshed. With the `parseChangeLogsInBackground` setting, the change logs are parsed on a thread of their own from when the data source they update is created, while the application context goes on creating its beans, and the update takes them once the context is refreshed:
+With the `parseChangeLogsInBackground` setting, the change logs the update on start runs are parsed on a thread of their own from when the data source they update is created, while the application context goes on creating its beans, and the update takes them once the context is refreshed:
 
 [source,yaml]
 ----
@@ -129,21 +129,10 @@ grails:
             parseChangeLogsInBackground: true
 ----
 
-The setting is off by default. Like the other settings of the update on start, it is set for each data source, as `grails.plugin.databasemigration.<data source name>.parseChangeLogsInBackground` for a data source other than the default one, or once for all of them with `updateAllOnStart`. A data source is created once GORM has created its datastore, or once its bean is, whichever is first.
+The setting is off by default. Like the other settings of the update on start, it is set for each data source, as `grails.plugin.databasemigration.<data source name>.parseChangeLogsInBackground` for a data source other than the default one, or once for all of them with `updateAllOnStart`.
 
-Only the parsing moves. The update still runs on the thread that starts the application, at the point of the start it runs at without the setting, so it is still done before the `BootStrap` classes run, and the migration callbacks still run on that thread. The change logs are parsed as the update parses them, with its parameters, contexts and labels, and with a connection of the data source, which the parsing thread holds until it is done, to tell which database it is; no table is read or changed, Liquibase's own included. When the update begins before the parsing is done, it waits for it before it takes a connection of its own. The startup progress page and report show the parsing, `Parsing the change logs`, as a task of its own thread, and how long the start waited for it.
+Only the parsing moves: the update, and the migration callbacks, still run on the thread that starts the application, before the `BootStrap` classes. When parsing the change logs in the background fails, the update parses them itself, as it does without the setting, so that it fails, if it does, with the exception it fails with without the setting.
 
-The change logs are parsed before the migration callbacks run, as they are whenever the start is recorded, such as by the startup progress page: `onStartMigration` is given a `Liquibase` instance whose change log, `getDatabaseChangeLog()`, is parsed already, and the update runs the change sets as the callback leaves them. A change log parameter the callback sets on the `Liquibase` instance reaches the change sets, as it does once the update has parsed the change logs itself, but no longer changes how they are parsed.
+An application that turns the setting on makes sure that its Groovy change logs do not look up the beans of the application context, nor read, other than as change log parameters, what the application changes while it starts, such as a system property it sets: with the setting, the code of a change log runs while the application context is still creating its beans. The change logs are parsed before the migration callbacks run, so migration callbacks that set change log parameters for the change logs to be parsed with need the setting left off.
 
-The update parses the change logs itself, on the thread that starts the application and as it does without the setting, when it cannot tell that it would parse them the same:
-
-* when parsing them in the background failed, so that the update fails, if it does, with the exception it fails with without the setting
-* when the update is not the plugin's own, or is configured otherwise than the change logs were parsed with, such as when the application declares its own `grailsLiquibaseFactory` bean
-* when the data source of the update is not the one the change logs were parsed with, such as a data source that is wrapped once it is created
-* when a system property the change logs looked up as a change log parameter, or the `changelogProperties` of the configuration, changed once they were parsed
-* when the thread that starts the application has another context class loader than when the parsing began
-* when the parsing waits for a lock the thread that starts the application holds
-
-Nothing is parsed in the background for a data source that is not created before its update, or while the application is processed ahead of time or runs on what that generated.
-
-An application that turns the setting on makes sure that its Groovy change logs do not look up the beans of the application context, nor read, other than as change log parameters, what the application changes while it starts, such as a system property it sets: with the setting, the code of a change log runs while the application context is still creating its beans. Migration callbacks that set change log parameters for the change logs to be parsed with need the setting left off.
+When the setting helps, when the update parses the change logs itself instead, and how the startup progress page shows the parsing are described in _Faster Startup Settings_ in the Grails user guide.

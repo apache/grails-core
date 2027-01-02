@@ -443,5 +443,6 @@ deployment:
   deploymentTasks: Production Configuration
   deploymentAot: Ahead-of-Time Processing
   deploymentAotCache: Ahead-of-Time Caching
+  deploymentFasterStartup: Faster Startup Settings
 contributing:
   title: Contributing to Grails

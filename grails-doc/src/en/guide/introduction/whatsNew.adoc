@@ -838,6 +838,15 @@ war it ships, `src/main/webapp` included, which Spring Boot 4.2 can extract.
 See the <<deploymentAotCache,Ahead-of-Time Caching>> section, which includes measured figures and the
 conditions under which a JVM will decline a cache.
 
+==== Faster Startup Settings
+
+New settings, each off by default, hand more of an application's start to threads of their own:
+`grails.gorm.hibernate.asyncBootstrap` maps the domain classes and builds the session factories of GORM for
+Hibernate in the background, `grails.groovy.metaClassWarmup` creates the Groovy metaclasses of the artefact classes on
+warm-up threads, and `grails.plugin.databasemigration.parseChangeLogsInBackground` parses the change logs of the
+database migration plugin's update on start in the background. See <<deploymentFasterStartup,Faster Startup Settings>>
+for what each does, when it helps, what it asks of the application, and how to check that it is in use.
+
 ==== Startup Progress Page
 
 With the new `grails-startup-progress` module, which Forge offers as a feature of the same name,
@@ -858,20 +867,14 @@ run. See <<startupProgress,Watching the Application Start>>.
 ==== Startup Progress Shows the Work Running in Parallel
 
 The startup progress page and the startup report show the work that runs on other threads while the application
-starts, in a lane for each thread next to the stages of the start: the mapping of the domain classes and the build of
-each session factory with `grails.gorm.hibernate.asyncBootstrap`, the beans Spring creates in the background on its
-bootstrap executor, and the tasks applications and plugins report from threads of their own. They also show how long
-the start waited for that work, which is what tells whether running it in parallel made the start any quicker, and
-the JSON report has all of it under `parallel`. A thread that waits for another thread's task reports the wait with
-the new `grails.boot.StartupWait`, and a task that fails says so with `StartupTask.failed`. Each wait names the bean
-the waiting thread was creating when it began to wait, which traces a wait from deep inside the creation of a bean,
-such as a scheduler that needs the session factory, to that bean. Without `grails.gorm.hibernate.asyncBootstrap`, the
-mapping of the domain classes and the build of each session factory are reported too, as tasks of the thread that
-starts the application, and the time of a bean in the slowest beans leaves out the tasks run while it was created, so
-the time of the datastore is broken down whether or not the setting is on. The task of the database migration plugin
-spans its whole update on start, with the reading of the change logs as a task within it, and a task that knows how
-many items it will do only once it has begun gives the number with `StartupTask.setTotal`. See
-<<startupProgressParallel,Work Running in Parallel>>.
+starts, in a lane for each thread next to the stages of the start, and how long the start waited for it, which is what
+tells whether running it in parallel made the start any quicker. The JSON report has it under `parallel`. A thread
+that waits for another thread's task reports the wait with the new `grails.boot.StartupWait`, a task that fails says so
+with `StartupTask.failed`, and a task that knows how many items it will do only once it has begun gives the number
+with `StartupTask.setTotal`. GORM for Hibernate reports the mapping of the domain classes and the build of each
+session factory as tasks whether or not they run in the background, and the time of a bean in the slowest beans leaves
+out the tasks run while it was created. The task of the database migration plugin spans its whole update on start,
+with the reading of the change logs as a task within it. See <<startupProgressParallel,Work Running in Parallel>>.
 
 ==== Finding Query-Heavy Pages with query-tail
 

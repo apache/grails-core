@@ -454,7 +454,7 @@ None for most tests. A test that relied on an auto-configuration of a plugin it 
 [[upgradingHibernateAsyncBootstrap]]
 ==== 22. GORM for Hibernate Can Map the Domain Classes and Build the Session Factory in the Background (Optional)
 
-GORM for Hibernate 5 and GORM for Hibernate 7 can build their datastore while the application goes on starting:
+GORM for Hibernate 5 and GORM for Hibernate 7 can map the domain classes and build the session factory of each data source on other threads while the application goes on starting:
 
 [source,yaml]
 .application.yml
@@ -465,7 +465,7 @@ grails:
             asyncBootstrap: true
 ----
 
-With the setting, the Hibernate plugin maps the domain classes on a thread of its own from when it registers its beans, while the application context reads its bean definitions, and the session factory of each data source is built on another thread once the datastore is created. The startup progress page and report show the mapping and each build running next to the start, and how long the start waited for them (see <<startupProgressParallel>>). The datastore waits for the mapping when it is created, and the application context waits for the session factories once it has created its singleton beans, so the application starts with the same datastore as without the setting, and a failure stops the startup with the exception the mapping or Hibernate threw. The datastore maps the domain classes again when the application declares beans that change what they are mapped from, such as its own `hibernateConnectionSourceFactory` or `hibernateDatastore`. The setting is off by default. See the Building the Session Factory in the Background section of the GORM for link:{hibernate7Guide}index.html#asyncBootstrap[Hibernate 7] or link:{hibernate5Guide}index.html#asyncBootstrap[Hibernate 5] guide.
+The setting is off by default. With it, the datastore waits for the mapping when it is created, and the application context waits for the session factories once it has created its singleton beans, so the application starts with the same datastore as without the setting, and a failure stops the startup with the exception the mapping or Hibernate threw. See <<asyncBootstrap,Mapping the Domain Classes and Building the Session Factories in the Background>> for when the setting helps, when the work is done on the thread that starts the application instead, and how the startup progress page shows it.
 
 ===== Required Actions
 
@@ -561,7 +561,7 @@ grails:
         metaClassWarmup: true
 ----
 
-With the setting, the metaclasses the application created one after the other as it registered its artefacts and mapped its domain classes are created on those threads, and the application finds them created, or creates a metaclass itself when it needs it first. The threads do not initialize the artefact classes, and stop once the application context is refreshed. The setting is off by default. See <<metaClassWarmup,Creating the Metaclasses of the Artefacts in the Background>>.
+The setting is off by default. With it, the metaclasses the application created one after the other as it registered its artefacts and mapped its domain classes are created on those threads, and the application finds them created, or creates a metaclass itself when it needs it first. The threads do not initialize the artefact classes, and stop once the application context is refreshed. See <<metaClassWarmup,Creating the Metaclasses of the Artefacts in the Background>> for when the setting helps and how the startup progress page shows it.
 
 ===== Required Actions
 
@@ -638,7 +638,7 @@ grails:
             parseChangeLogsInBackground: true
 ----
 
-With the setting, the change logs are parsed on a thread of their own from when the data source they update is created, and the update on start takes them once the application context is refreshed, in place of parsing them on the thread that starts the application, which in an application with many Groovy change logs was most of the time the update took. The update itself still runs on the thread that starts the application, before the `BootStrap` classes, and so do the migration callbacks; a failure of the parsing stops the startup with the exception it stops it with without the setting. The update parses the change logs itself when it cannot tell that it would parse them the same, such as when the application declares its own `grailsLiquibaseFactory` bean. The startup progress page and report show the parsing as a task of its own thread, and how long the start waited for it (see <<startupProgressParallel>>). The setting is off by default. See the Parsing the Change Logs in the Background section of the database migration guide of GORM for link:{hibernate7Guide}index.html#parseChangeLogsInBackground[Hibernate 7] or link:{hibernate5Guide}index.html#parseChangeLogsInBackground[Hibernate 5].
+The setting is off by default. With it, the change logs are parsed on a thread of their own from when the data source they update is created, and the update on start takes them once the application context is refreshed. The update itself still runs on the thread that starts the application, before the `BootStrap` classes, and so do the migration callbacks; a failure of the parsing stops the startup with the exception it stops it with without the setting. See <<parseChangeLogsInBackground,Parsing the Change Logs in the Background>> for when the setting helps, when the update parses the change logs itself instead, and how the startup progress page shows it.
 
 ===== Required Actions
 
