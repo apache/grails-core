@@ -840,12 +840,14 @@ conditions under which a JVM will decline a cache.
 
 ==== Faster Startup Settings
 
-New settings, each off by default, hand more of an application's start to threads of their own:
+New settings, each off by default, take work off the thread that starts an application:
 `grails.gorm.hibernate.asyncBootstrap` maps the domain classes and builds the session factories of GORM for
 Hibernate in the background, `grails.groovy.metaClassWarmup` creates the Groovy metaclasses of the artefact classes on
-warm-up threads, and `grails.plugin.databasemigration.parseChangeLogsInBackground` parses the change logs of the
-database migration plugin's update on start in the background. See <<deploymentFasterStartup,Faster Startup Settings>>
-for what each does, when it helps, what it asks of the application, and how to check that it is in use.
+warm-up threads, `grails.plugin.databasemigration.parseChangeLogsInBackground` parses the change logs of the
+database migration plugin's update on start in the background, and `grails.spring.eventListeners.preCheck` has Spring
+look for `@EventListener` methods only on the beans whose classes declare one, leaving out the listeners of
+controllers by default. See <<deploymentFasterStartup,Faster Startup Settings>> for what each does, when it helps,
+what it asks of the application, and how to check that it is in use.
 
 ==== Startup Progress Page
 
