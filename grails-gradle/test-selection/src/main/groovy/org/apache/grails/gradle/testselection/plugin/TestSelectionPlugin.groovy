@@ -274,14 +274,15 @@ class TestSelectionPlugin implements Plugin<Project> {
                     "this build; nothing aggregates ${project.path}")
         }
         SourceSetContainer sourceSets = project.extensions.findByType(SourceSetContainer)
-        List<String> includes = indexing ? includes(project, extension, sourceSets) : []
+        List<String> configuredIncludes = indexing ? extension.includes.get() : []
+        List<String> includes = configuredIncludes ?: (indexing ? derivedIncludes(sourceSets) : [])
         File selectionFile = extension.selectionFile.asFile.getOrNull()
         TestSelection selection = selectionFile ? readSelection(project, selectionFile) : null
         boolean shadow = extension.shadow.get()
         project.tasks.withType(Test).configureEach { Test test ->
             SourceSet sourceSet = LayoutCapture.sourceSetOf(test, sourceSets)
             if (indexing) {
-                configureRecording(project, test, sourceSet, includes, recorder, aggregatorTask(project, extension, TEST_INDEX_TASK))
+                configureRecording(project, test, sourceSet, includes, configuredIncludes.isEmpty(), recorder, aggregatorTask(project, extension, TEST_INDEX_TASK))
             }
             if (selection != null) {
                 applySelection(project, test, sourceSet, selection, selectionFile, shadow, extension.testTaskHooks,
@@ -306,18 +307,14 @@ class TestSelectionPlugin implements Plugin<Project> {
         }
     }
 
-    private static List<String> includes(Project project, TestSelectionExtension extension, SourceSetContainer sourceSets) {
-        List<String> configured = extension.includes.get()
-        if (configured) {
-            return configured
-        }
+    private static List<String> derivedIncludes(SourceSetContainer sourceSets) {
         List<File> dirs = []
         sourceSets?.each { SourceSet sourceSet -> dirs.addAll(LayoutCapture.sourceDirs(sourceSet)) }
         PackageRoots.derive(dirs)
     }
 
-    private static void configureRecording(Project project, Test test, SourceSet sourceSet, List<String> includes, Configuration recorder,
-                                           Callable<List<String>> testIndex) {
+    private static void configureRecording(Project project, Test test, SourceSet sourceSet, List<String> includes, boolean derived,
+                                           Configuration recorder, Callable<List<String>> testIndex) {
         JacocoTaskExtension jacoco = test.extensions.getByType(JacocoTaskExtension)
         jacoco.enabled = true
         if (includes) {
@@ -330,7 +327,7 @@ class TestSelectionPlugin implements Plugin<Project> {
         arguments.indexDirectory.set(indexDir)
         arguments.passthroughFile.fileProvider(project.provider { jacoco.destinationFile })
         test.jvmArgumentProviders.add(arguments)
-        test.doFirst(new PrepareIndexRecording(indexDir.get().asFile, parallelWarning(test, sourceSet)))
+        test.doFirst(new PrepareIndexRecording(indexDir.get().asFile, parallelWarning(test, sourceSet), derived ? jacoco : null, project.rootDir))
         test.classpath = test.classpath.plus(recorder)
         test.finalizedBy(testIndex)
     }

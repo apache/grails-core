@@ -117,9 +117,10 @@ abstract class TestSelectionExtension {
     /**
      * The JaCoCo include patterns of an indexing run ({@code -Pgrails.test.index}), the classes whose execution the
      * index records. Empty (the default) means the package roots of this project's source directories, cut to two
-     * segments ({@code com/acme/store} gives {@code com.acme.*}), which also covers the projects it depends on when
-     * they share the prefix, and every class when the project has no sources; {@code ['*']} is every class. Set it when
-     * the tests exercise classes outside those roots, or to keep third-party classes that share them out.
+     * segments ({@code com/acme/store} gives {@code com.acme.*}), and, when a test task runs, those of the build's own
+     * classes on its classpath (class directories and jars below the build's root directory), so that a test records
+     * the classes of every project of the build it runs; every class when the project has no sources. {@code ['*']} is
+     * every class. Set it to record classes outside those roots, or to keep third-party classes that share them out.
      */
     abstract ListProperty<String> getIncludes()
 

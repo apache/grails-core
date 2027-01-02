@@ -342,11 +342,13 @@ and `layoutContribution { ProjectLayoutCapture capture -> }`, which adds to the 
 [Adding a framework's conventions](#adding-a-frameworks-conventions)).
 
 When `includes` is empty, the package roots of the project's source directories are used, cut to two segments:
-`com/acme/store/Book.groovy` gives `com.acme.*`. That usually also covers the projects it depends on, which share the
-organisation's prefix. A one-segment package gives itself (`app.*`), a class in the default package its own name, and
-a project without sources every class. Set `includes` when the tests execute classes outside those roots that should
-be indexed (framework classes, other organisations' packages), or to keep third-party classes that share the prefix
-out.
+`com/acme/store/Book.groovy` gives `com.acme.*`. A one-segment package gives itself (`app.*`), a class in the default
+package its own name, and a project without sources every class. When a test task runs, the roots of the build's own
+classes on its classpath are added, cut the same way: the class directories and jars below the build's root directory,
+which are those of the projects the tests depend on. So a test of an application records the classes of a library of
+the build whose packages share no root with the application's. Set `includes` when the tests execute classes of other
+builds that should be indexed (framework classes, other organisations' packages), or to keep third-party classes that
+share a root out.
 
 Path patterns are Ant-style globs relative to the root directory: `*` within one path segment, `?` one character,
 `**` any number of segments, `{a,b}` either alternative. A pattern without `**` or a directory matches files at the
@@ -978,10 +980,11 @@ Known limitations
   each is credited with what the others ran at the same time, which selects more tests than needed. The plugin warns
   when a task enables it through a system property, `junit-platform.properties` or `SpockConfig.groovy`. Run test
   classes one after another in each JVM, and use parallel forks instead.
-- **The `includes` heuristic** cuts package roots to two segments. When the tests execute classes outside those roots
-  (framework classes, another organisation's packages) they are not indexed, so a change to them is "missing from the
-  index"; when third-party classes share the prefix, they are indexed needlessly. Set `includes` explicitly when either
-  matters.
+- **The `includes` heuristic** cuts package roots to two segments, of the project's sources and of the build's own
+  classes a test task has on its classpath. When the tests execute classes of another build (framework classes,
+  another organisation's packages) they are not indexed, so a change to them is "missing from the index"; when
+  third-party classes share a root (`org.apache.*` for a build whose packages start with `org.apache.grails`), they are
+  indexed needlessly, which slows the indexing run down. Set `includes` explicitly when either matters.
 - **A project's own JaCoCo coverage** keeps working during an indexing run: the recorder drains the agent per test
   class and appends every chunk to the task's own JaCoCo file as well, so a report built from it is complete. During
   an indexing run, however, the agent uses the index's `includes`, which replace the project's own JaCoCo include

@@ -18,17 +18,27 @@
  */
 package org.apache.grails.gradle.testselection.plugin
 
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.stream.Stream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+
 import groovy.transform.CompileStatic
 
 /**
  * Derives the JaCoCo {@code includes} a project's index recording uses when the build does not set them: the package
- * roots of the project's own source directories, cut to their first two segments.
+ * roots of the project's own source directories, cut to their first two segments, and, when the test task runs, those
+ * of the build's own classes on its classpath.
  *
- * <p>A test executes classes of the projects its project depends on as well as its own, and those almost always share
- * the organisation's package prefix: {@code com/acme/store/Book.groovy} gives {@code com.acme.*}, which also
- * covers {@code com.acme.common}. A package of one segment gives itself ({@code app1.*}), and a class in the default
- * package its own name and its nested classes. Only the first two directory levels below each source directory are
- * read. No source at all gives an empty list, which JaCoCo reads as every class.</p>
+ * <p>{@code com/acme/store/Book.groovy} gives {@code com.acme.*}, which also covers {@code com.acme.common}. A package
+ * of one segment gives itself ({@code app1.*}), and a class in the default package its own name and its nested classes.
+ * Only the first two directory levels below each source directory are read. No source at all gives an empty list,
+ * which JaCoCo reads as every class.</p>
+ *
+ * <p>A test executes classes of the projects its project depends on as well as its own, and their packages need not
+ * share its roots: {@link #ofClasspath} adds the roots of the classes in the class directories and jars of a test
+ * task's classpath that are below the build's root directory, which are the build's own projects.</p>
  */
 @CompileStatic
 final class PackageRoots {
@@ -60,6 +70,58 @@ final class PackageRoots {
             }
         }
         roots.findAll { String root -> !coveredByShorter(root, roots) }.toList()
+    }
+
+    /**
+     * The given roots with those of the classes in the classpath entries below the build's root directory, cut the
+     * same way, without a root a shorter one covers, sorted.
+     */
+    static List<String> ofClasspath(Collection<String> roots, Collection<File> classpath, File buildRoot) {
+        Set<String> all = new TreeSet<>(roots)
+        String root = buildRoot.canonicalPath + File.separator
+        classpath.findAll { File entry -> entry.canonicalPath.startsWith(root) }.each { File entry ->
+            classNames(entry).each { String vmName -> all.addAll(rootsOf(vmName)) }
+        }
+        all.findAll { String candidate -> !coveredByShorter(candidate, all) }.toList()
+    }
+
+    /** {@code com/acme/store/Book} gives {@code com.acme.*}, {@code app1/Home} {@code app1.*}, {@code Main} itself and its nested classes. */
+    private static List<String> rootsOf(String vmName) {
+        String[] segments = vmName.split('/')
+        if (segments.length == 1) {
+            int nested = vmName.indexOf('$')
+            String outer = nested > 0 ? vmName.substring(0, nested) : vmName
+            return [outer, outer + '$*']
+        }
+        segments.length == 2 ? ["${segments[0]}.*".toString()] : ["${segments[0]}.${segments[1]}.*".toString()]
+    }
+
+    /** The VM names of the classes of a class directory or a jar, without the module and package descriptors. */
+    private static Set<String> classNames(File entry) {
+        Set<String> names = new TreeSet<>()
+        if (entry.directory) {
+            Path base = entry.toPath()
+            Files.walk(base).withCloseable { Stream<Path> paths ->
+                paths.filter { Path path -> Files.isRegularFile(path) }.forEach { Path path ->
+                    addClassName(names, base.relativize(path).toString().replace(File.separatorChar, '/' as char))
+                }
+            }
+        } else if (entry.file) {
+            try {
+                new ZipFile(entry).withCloseable { ZipFile jar ->
+                    jar.entries().each { ZipEntry zipEntry -> addClassName(names, zipEntry.name) }
+                }
+            } catch (IOException ignored) {
+                // not a jar: no classes to find there
+            }
+        }
+        names
+    }
+
+    private static void addClassName(Set<String> names, String path) {
+        if (path.endsWith('.class') && !path.startsWith('META-INF/') && !path.endsWith('module-info.class') && !path.endsWith('package-info.class')) {
+            names.add(path.substring(0, path.length() - '.class'.length()))
+        }
     }
 
     private static boolean coveredByShorter(String root, Set<String> roots) {
