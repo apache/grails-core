@@ -419,7 +419,7 @@ Method,Description
 
 NOTE: Currently functions can only be applied to properties or associations of domain classes. You cannot, for example, use a function on a result of a subquery.
 
-Only the functions in the table are available; a criterion that names another function throws an `InvalidDataAccessResourceUsageException`. A function over a regular expression (`rlike`) works in a query that is read, and is rejected in `updateAll` and `deleteAll`.
+Only the functions in the table are available, in a query that is read; a criterion that names another function throws an `InvalidDataAccessResourceUsageException`. `updateAll` and `deleteAll` reject a where query that calls a function.
 
 For example the following query can be used to find all pet's born in 2011:
 

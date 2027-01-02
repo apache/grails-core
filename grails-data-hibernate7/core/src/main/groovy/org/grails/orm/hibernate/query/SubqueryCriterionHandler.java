@@ -18,14 +18,18 @@
  */
 package org.grails.orm.hibernate.query;
 
+import jakarta.persistence.criteria.AbstractQuery;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Subquery;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
+import org.hibernate.query.criteria.JpaSubQuery;
 
-import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
+import org.grails.datastore.mapping.model.PersistentProperty;
+import org.grails.datastore.mapping.query.Projections;
 import org.grails.datastore.mapping.query.Query;
+import org.grails.datastore.mapping.query.api.QueryableCriteria;
 
 /**
  * Converts a comparison with all or some of the results of a subquery, and a not in a subquery.
@@ -35,13 +39,39 @@ class SubqueryCriterionHandler implements InternalCriterionHandler<Query.Subquer
     @Override
     @SuppressWarnings("unchecked")
     public Predicate handle(CriterionContext context, Query.SubqueryCriterion c) {
+        AbstractQuery<?> criteriaQuery = context.getCriteriaQuery();
+        JpaQueryContext fromsByProvider = context.getQueryContext();
         HibernateCriteriaBuilder criteriaBuilder = context.getCriteriaBuilder();
-        Expression<?> propertyPath = context.getQueryContext().getFullyQualifiedExpression(c.getProperty());
-        if (propertyPath == null) {
-            throw new ConfigurationException("Cannot use subquery criteria on non-existent property [" + c.getProperty() + "] of class [" +
-                    context.getEntity().getJavaClass().getName() + "]");
+        boolean comparedAsStatement = context.isComparedAsStatement();
+        Expression<?> propertyPath = fromsByProvider.getFullyQualifiedExpression(c.getProperty());
+        QueryableCriteria<?> qc = c.getValue();
+
+        // If it's a comparison criterion, we expect the subquery to return the same type as the property
+        Class<?> expectedType = propertyPath != null ? propertyPath.getJavaType() : qc.getPersistentEntity().getJavaClass();
+
+        // the statement of an update or a delete compares with the instances of a subquery without a projection
+        boolean selectsInstances = comparedAsStatement && qc.getProjections().isEmpty();
+        // If the subquery has no projections, we default to projecting the SAME property name if available on the subquery entity
+        if (qc.getProjections().isEmpty() && !selectsInstances) {
+            PersistentProperty prop = qc.getPersistentEntity().getPropertyByName(c.getProperty());
+            if (prop != null) {
+                ((QueryableCriteria) qc).getProjections().add(Projections.property(c.getProperty()));
+            }
         }
-        Subquery<?> subquery = PropertyCriterionHandler.buildSubquery(context, propertyPath, c.getValue(), c.getProperty());
+
+        Query.ProjectionList projectionList = new Query.ProjectionList();
+        for (Query.Projection p : qc.getProjections()) {
+            projectionList.add(p);
+        }
+
+        Subquery<?> subquery = criteriaQuery.subquery(expectedType);
+        var creator = context.subqueryCreator(projectionList, qc);
+        creator.setParentContext(fromsByProvider);
+
+        creator.populateSubquery((JpaSubQuery) subquery);
+        if (selectsInstances) {
+            CriterionContext.selectInstances(subquery);
+        }
 
         if (c instanceof Query.EqualsAll) {
             return criteriaBuilder.equal(propertyPath, (Expression) criteriaBuilder.all(subquery));

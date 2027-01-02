@@ -2133,15 +2133,12 @@ When `grails.transaction.chainedTransactionManager.enabled` is `true`, Grails 8.
 - Prototype and other non-singleton beans, prototype-scoped `FactoryBean` definitions, `FactoryBean` classes that override `isSingleton()` (including `AbstractFactoryBean` subclasses), `SmartFactoryBean` classes that override `isPrototype()`, factory-method definitions, and non-final supplier-backed definitions remain excluded unless already instantiated as singletons. Datasources configured with `transactional: false` or `readOnly: true` remain excluded as before.
 - Exclude any transaction manager bean that must stay independent of the chain by setting `grails.transaction.chainedTransactionManager.blacklistPattern` (for example, `blacklistPattern: 'transactionManager_custom'`), or restrict participation with `grails.transaction.chainedTransactionManager.whitelistPattern`.
 
-## Where-query functions on Hibernate 7 and in bulk writes, and unresolved property comparisons
+## Where-query functions on Hibernate 7
 
-From 8.0.3 Hibernate 7 reads where queries that call a function on a property (`upper(name) == 'A'`, `year(created) > 2000`), and `updateAll`/`deleteAll` run them on Hibernate 5 and 7; up to 8.0.2 they threw (`Unsupported property name criterion`, `Queries of type FunctionCallingCriterion are not supported`). The functions are `lower`, `upper`, `trim`, `length`, `second`, `hour`, `minute`, `day`, `month` and `year`.
+From 8.0.3 Hibernate 7 reads where queries that call a function on a property (`upper(name) == 'A'`, `year(created) > 2000`); up to 8.0.2 they threw `Unsupported property name criterion`. The functions are `lower`, `upper`, `trim`, `length`, `second`, `hour`, `minute`, `day`, `month` and `year`.
 
-- A function over `rlike` is rejected in `updateAll` and `deleteAll`.
-- On Hibernate 5, `updateAll` and `deleteAll` with a function change the rows that `list()` returns. Only `==`, `!=`, `>`, `>=`, `<`, `<=` and `like` with a value can be listed there; `=~` (`ilike`), `rlike`, `in` and a subquery are refused, as they are for `list()`, and write nothing. A function anywhere inside a subquery is refused too: a query leaves out one that the subquery compares directly, so do not trust `list()` for that shape on Hibernate 5. A function compared with a `null` value matches no row on Hibernate 5 and is read as `is null`/`is not null` on Hibernate 7.
-- A `like`, `ilike` or `rlike` on a numeric function is rejected on Hibernate 7 and in bulk writes: compare with a number.
-- A comparison of two properties (`eqProperty`, `neProperty`, `gtProperty`, `name == nickname`) that names a property the query cannot resolve, a misspelling, a path through an association the entity does not have, or a property of the enclosing query through its root alias (`id == t.club` with `def t = Team`, #16884), is left out of a query, as up to 8.0.2, so it restricts nothing. From 8.0.3 a warning names it: search the log. `updateAll` and `deleteAll` with one throw and write nothing, as before.
-- `gt`, `ge`, `lt` and `le` of a text property against a subquery compare with the text of the criteria object, as up to 8.0.2, not with the subquery's results, in a query, `updateAll` and `deleteAll`, so they can match all instances or none. From 8.0.3 a warning says so: search the log, and read the value first and compare with it. For a property that is not text, a query now compares with the results of a projected subquery, which up to 8.0.2 threw.
+- A `like`, `ilike` or `rlike` on a numeric function is rejected: compare with a number.
+- `updateAll` and `deleteAll` with a function throw, as before.
 
 # After the Upgrade
 

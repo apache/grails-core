@@ -46,7 +46,6 @@ public class JpaQueryContext implements Cloneable {
     private final Map<ParameterExpression<?>, Object> parameterValues = new LinkedHashMap<>();
     private final Map<String, Expression<?>> selectionAliases = new HashMap<>();
     private JpaQueryContext parent;
-    private String rootAlias;
 
     public JpaQueryContext() {
         this(null, null, null);
@@ -212,31 +211,6 @@ public class JpaQueryContext implements Cloneable {
                 aliasRegistry.define(alias, null); // Mark as known
             }
         }
-    }
-
-    void setRootAlias(String rootAlias) {
-        this.rootAlias = rootAlias;
-    }
-
-    /**
-     * Whether a path starts with the root alias of an enclosing query, as {@code t.club} inside a subquery of a
-     * query that declares {@code def t = Team}. That alias is not registered, so such a path resolves to nothing.
-     */
-    boolean isEnclosingRootAliasPath(String path) {
-        int dot = path.indexOf('.');
-        if (dot < 0) {
-            return false;
-        }
-        String alias = path.substring(0, dot);
-        if (alias.equals(rootAlias)) {
-            return false;
-        }
-        for (JpaQueryContext enclosing = parent; enclosing != null; enclosing = enclosing.parent) {
-            if (alias.equals(enclosing.rootAlias)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     public boolean hasAlias(String alias) {

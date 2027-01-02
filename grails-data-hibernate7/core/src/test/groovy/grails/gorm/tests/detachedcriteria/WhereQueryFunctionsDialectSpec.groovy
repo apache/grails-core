@@ -23,39 +23,25 @@ import grails.gorm.tests.DatabaseContainers
 import grails.gorm.tests.HibernateGormDatastoreSpec
 import org.grails.datastore.mapping.query.Query
 import org.grails.datastore.mapping.query.criteria.FunctionCallingCriterion
-import org.testcontainers.mariadb.MariaDBContainer
-import org.testcontainers.mysql.MySQLContainer
-import org.testcontainers.postgresql.PostgreSQLContainer
-import org.testcontainers.spock.Testcontainers
+import org.testcontainers.containers.GenericContainer
 import spock.lang.IgnoreIf
 import spock.lang.Requires
-import spock.lang.Shared
 
 /**
- * Runs the functions of a where query, on a read and in a bulk statement, against the databases a string of SQL
+ * Runs the functions of a where query against the databases a string of SQL
  * would differ on: the date functions are not the same function, or not a function at all, on each of them.
  * Oracle and Db2 run only the empty list, the one case they differ on: they reject an empty IN list that the
- * others accept. Db2 is skipped on arm64, where its image does not run.
+ * others accept. The containers are shared with the other specs, see {@link DatabaseContainers}.
  */
-@Testcontainers
 @Requires({ isDockerAvailable() })
 class WhereQueryFunctionsDialectSpec extends HibernateGormDatastoreSpec {
-
-    @Shared PostgreSQLContainer postgres = new PostgreSQLContainer('postgres:16')
-    @Shared MySQLContainer mysql = new MySQLContainer('mysql:8.0')
-    @Shared MariaDBContainer mariadb = new MariaDBContainer('mariadb:10.11')
-    @Shared oracle = DatabaseContainers.ORACLE
-    @Shared db2 = DatabaseContainers.DB2
-    @Shared sqlServer = DatabaseContainers.SQL_SERVER
 
     void setupSpec() {
         manager.registerDomainClasses(WhereQueryFunctionEntity)
     }
 
-    private void startOn(container) {
-        if (!container.isRunning()) {
-            container.start()
-        }
+    private void startOn(GenericContainer container) {
+        DatabaseContainers.start(container)
         manager.destroy()
         manager.grailsConfig = [
             'dataSource.url'             : container.jdbcUrl,
@@ -84,7 +70,8 @@ class WhereQueryFunctionsDialectSpec extends HibernateGormDatastoreSpec {
         new WhereQueryFunctionEntity(name: '3.5', amount: 3, created: null).save(flush: true)
     }
 
-    void "the date functions of a where query run on #db, on a read and in a bulk statement"() {
+    @IgnoreIf({ DatabaseContainers.cannotRun(data.db) })
+    void "the date functions of a where query run on #db"() {
         given:
         startOn(container)
         seed()
@@ -98,25 +85,16 @@ class WhereQueryFunctionsDialectSpec extends HibernateGormDatastoreSpec {
         criteriaOf('second', new Query.Equals('created', 17)).list()*.name == ['b']
         criteriaOf('year', new Query.GreaterThan('created', 2011)).list()*.name == ['b']
 
-        when: 'the same functions delete in a bulk statement'
-        int byYear = criteriaOf('year', new Query.Equals('created', 2011)).deleteAll()
-        int bySecond = criteriaOf('second', new Query.Equals('created', 17)).deleteAll()
-        session.clear()
-
-        then:
-        byYear == 1
-        bySecond == 1
-        WhereQueryFunctionEntity.list()*.name == ['3.5']
-
         where:
-        db         | container
-        'Postgres' | postgres
-        'MySQL'    | mysql
-        'MariaDB'  | mariadb
-        'SQL Server' | sqlServer
+        db           | container
+        'Postgres'   | DatabaseContainers.POSTGRES
+        'MySQL'      | DatabaseContainers.MYSQL
+        'MariaDB'    | DatabaseContainers.MARIADB
+        'SQL Server' | DatabaseContainers.SQL_SERVER
     }
 
-    void "a function compared with a fraction keeps the fraction on #db, on a read and in a bulk statement"() {
+    @IgnoreIf({ DatabaseContainers.cannotRun(data.db) })
+    void "a function compared with a fraction keeps the fraction on #db"() {
         given:
         startOn(container)
         seed()
@@ -126,68 +104,34 @@ class WhereQueryFunctionsDialectSpec extends HibernateGormDatastoreSpec {
         criteriaOf('length', new Query.GreaterThan('name', 3.5d)).list().isEmpty()
         criteriaOf('upper', new Query.Equals('name', 3.5d)).list()*.name == ['3.5']
 
-        when:
-        int deleted = criteriaOf('upper', new Query.Equals('name', 3.5d)).deleteAll()
-        int none = criteriaOf('length', new Query.GreaterThan('name', 3.5d)).deleteAll()
-        session.clear()
-
-        then:
-        deleted == 1
-        none == 0
-        WhereQueryFunctionEntity.list()*.name.sort() == ['a', 'b']
-
         where:
-        db         | container
-        'Postgres' | postgres
-        'MySQL'    | mysql
-        'MariaDB'  | mariadb
-        'SQL Server' | sqlServer
+        db           | container
+        'Postgres'   | DatabaseContainers.POSTGRES
+        'MySQL'      | DatabaseContainers.MYSQL
+        'MariaDB'    | DatabaseContainers.MARIADB
+        'SQL Server' | DatabaseContainers.SQL_SERVER
     }
-    void "an empty list and a subquery without projection work on #db, on a read and in a bulk update and delete"() {
+    @IgnoreIf({ DatabaseContainers.cannotRun(data.db) })
+    void "an empty list and a subquery without projection work in a function comparison on #db"() {
         given:
         startOn(container)
         seed()
         DetachedCriteria<WhereQueryFunctionEntity> named = new DetachedCriteria<>(WhereQueryFunctionEntity).build { eq('name', 'a') }
-        def outcome = { Closure c ->
-            try { c() } catch (Exception e) { "FAILS ${e.class.simpleName}: ${e.message?.take(120)}".toString() }
-        }
 
-        expect: 'an empty list matches nothing, whatever the statement'
-        criteriaOf('upper', new Query.In('name', [])).list().isEmpty()
-        outcome { criteriaOf('upper', new Query.In('name', [])).updateAll(label: 'x') } == 0
-        outcome { criteriaOf('upper', new Query.In('name', [])).deleteAll() } == 0
-
-        and: 'a subquery without projection compares the property, as on a read'
-        criteriaOf('lower', new Query.Equals('name', named)).list()*.name == ['a']
-        outcome { criteriaOf('lower', new Query.Equals('name', named)).updateAll(label: 'x') } == 1
-        outcome { criteriaOf('lower', new Query.Equals('name', named)).deleteAll() } == 1
-
-        where:
-        db         | container
-        'Postgres' | postgres
-        'MySQL'    | mysql
-        'MariaDB'  | mariadb
-        'SQL Server' | sqlServer
-    }
-
-    @IgnoreIf({ data.db == 'DB2' && System.getProperty('os.arch') in ['aarch64', 'arm64'] })
-    void "an empty list in a function comparison matches nothing on #db, on a read and in a bulk update and delete"() {
-        given:
-        if (!container.isRunning()) {
-            container.start()
-        }
-        startOn(container)
-        seed()
-
-        expect:
+        expect: 'an empty list matches nothing'
         criteriaOf('upper', new Query.In('name', [])).list().isEmpty()
         criteriaOf('length', new Query.In('name', [])).list().isEmpty()
-        criteriaOf('upper', new Query.In('name', [])).updateAll(label: 'x') == 0
-        criteriaOf('upper', new Query.In('name', [])).deleteAll() == 0
+
+        and: 'a subquery without projection compares the property'
+        criteriaOf('lower', new Query.Equals('name', named)).list()*.name == ['a']
 
         where:
-        db       | container
-        'Oracle' | oracle
-        'DB2'    | db2
+        db           | container
+        'Postgres'   | DatabaseContainers.POSTGRES
+        'MySQL'      | DatabaseContainers.MYSQL
+        'MariaDB'    | DatabaseContainers.MARIADB
+        'SQL Server' | DatabaseContainers.SQL_SERVER
+        'Oracle'     | DatabaseContainers.ORACLE
+        'DB2'        | DatabaseContainers.DB2
     }
 }

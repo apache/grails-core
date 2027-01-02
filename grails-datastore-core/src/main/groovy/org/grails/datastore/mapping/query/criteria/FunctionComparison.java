@@ -35,11 +35,11 @@ import org.grails.datastore.mapping.query.api.QueryableCriteria;
 /**
  * What a {@link FunctionCallingCriterion} asks for, decided once: the kind of comparison, its operator and its
  * operand, already converted to the type the function returns. Every query that runs a function around a property,
- * a read as well as a bulk statement, builds its query from this, so a rule about an operand lives here and not
+ * a read, builds its query from this, so a rule about an operand lives here and not
  * in each of them.
  *
  * <p>Internal to GORM: it is public only because the Hibernate modules and the query builder, which are in other
- * packages and modules, build their queries from it. It may change in a minor release.</p>
+ * packages and modules, build their queries from it. It can change in any release, a patch release included.</p>
  */
 @Internal
 public final class FunctionComparison {

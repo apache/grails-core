@@ -36,28 +36,11 @@ class PropertyComparisonCriterionHandlerSpec extends CriterionHandlerSpecBase {
         'less than or equal'    | { new Query.LessThanEqualsProperty('qty', 'qty') } || ['Banana', 'apple']
     }
 
-    void 'a comparison with a property that cannot be resolved is left out with a warning: #missing'() {
+    void 'a comparison with a property that cannot be resolved adds no predicate'() {
         given:
         def query = sessionFactory.criteriaBuilder.createQuery(String)
-        def context = context(query, query.from(HandlerSpecItem))
-        PrintStream original = System.err
-        ByteArrayOutputStream captured = new ByteArrayOutputStream()
 
-        when:
-        System.err = new PrintStream(captured, true)
-        def predicate = new PropertyComparisonCriterionHandler().handle(context, criterion.call())
-
-        then:
-        predicate == null
-        captured.toString().contains("[$missing] is not a property that the query can resolve")
-
-        cleanup:
-        System.err = original
-
-        where:
-        missing    | criterion
-        'missing'  | { new Query.EqualsProperty('name', 'missing') }
-        'unknown'  | { new Query.EqualsProperty('unknown', 'name') }
+        expect:
+        new PropertyComparisonCriterionHandler().handle(context(query, query.from(HandlerSpecItem)), new Query.EqualsProperty('name', 'missing')) == null
     }
-
 }
