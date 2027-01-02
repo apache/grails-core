@@ -1662,6 +1662,12 @@ A direction that is missing, `null` or empty is ascending, as before. A controll
 params.order = params.order?.toLowerCase() in ['asc', 'desc'] ? params.order : 'asc'
 ----
 
+==== Indexed access to lazy MongoDB entity finder results
+
+If a MongoDB finder returns a lazy list of entities, `get(index)` now returns the entity at the requested zero-based index even before the list has been read. For example, if the finder returns Ann, Bob and Cat in that order, `get(1)` on the fresh list used to return Ann; it now returns Bob. To request Ann, use `get(0)`. No compatibility setting is needed. This change does not apply to MongoDB criteria queries that project property values instead of returning entities.
+
+If the same finder is limited to `max: 2`, the page contains only Ann and Bob. On that fresh page, `get(2)` used to return Bob but now throws `IndexOutOfBoundsException`, even though Cat also matches. Use `get(1)` for Bob: the index must be less than the number of entities actually returned on the page.
+
 ==== Saving a detached MongoDB instance with an assigned identifier
 
 With `id generator: 'assigned'`, GORM for MongoDB inserted an instance that the session did not hold, so saving an instance that was loaded in another session failed with a duplicate key error. `save()` and `merge()` now update such an instance when it has a `version` and its row is stored:

@@ -87,7 +87,7 @@ public abstract class AbstractResultList extends AbstractList implements Closeab
         } else if (!initialized) {
             while (cursor.hasNext()) {
                 Object o = convertObject();
-                if (index == internalIndex) {
+                if (index == internalIndex - 1) {
                     return o;
                 }
                 else if (index < initializedSize) {
