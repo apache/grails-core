@@ -20,11 +20,14 @@ package org.grails.web.binding.bindable
 
 import java.lang.reflect.Modifier
 
+import groovy.transform.CompileStatic
+
 import spock.lang.Specification
 import spock.lang.Unroll
 
 import grails.testing.gorm.DataTest
 import grails.web.databinding.DataBindingUtils
+import org.apache.grails.core.testing.support.ConstructedThrowables
 import org.grails.validation.ConstraintEvalUtils
 import org.grails.web.databinding.BindingIncludeLists
 
@@ -74,8 +77,31 @@ class BindableConstraintsEquivalenceSpec extends Specification implements DataTe
             assert source.keySet().findAll { target."$it" == null } as Set == unbindable as Set
         }
 
+        when: 'the constraints read are forgotten and an instance is bound again'
+        DataBindingUtils.clearBindingCaches()
+        ConstructedThrowables thrown = bindCounting(type)
+
+        then: 'a domain class is read from its validator, where evaluating its constraints block would throw for each constraint'
+        !name.startsWith('GenDomain') || missingLookups(thrown) == []
+
         where:
         name << generatedNames()
+    }
+
+    private static List<String> missingLookups(ConstructedThrowables thrown) {
+        thrown.descriptions.findAll { String description ->
+            description.contains('MissingPropertyException') || description.contains('MissingMethodException')
+        }
+    }
+
+    @CompileStatic
+    private static ConstructedThrowables bindCounting(Class type) {
+        Object target = type.getDeclaredConstructor().newInstance()
+        Map source = source(type)
+        List include = new ArrayList(source.keySet())
+        ConstructedThrowables.during {
+            DataBindingUtils.bindObjectToInstance(target, source, include, [], null)
+        }
     }
 
     private static List<String> generatedNames() {

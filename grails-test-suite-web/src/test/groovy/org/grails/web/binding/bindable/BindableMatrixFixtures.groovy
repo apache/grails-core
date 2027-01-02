@@ -205,6 +205,21 @@ class BcDerived {
 }
 
 @Entity
+class BcSecondary {
+    String name
+    String secret
+
+    static mapping = {
+        datasource 'secondary'
+    }
+
+    static constraints = {
+        name nullable: true
+        secret bindable: false, nullable: true
+    }
+}
+
+@Entity
 class BcNoConstraints {
     String name
     String other

@@ -23,6 +23,8 @@ import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
 import java.text.SimpleDateFormat
 
+import groovy.transform.CompileStatic
+
 import spock.lang.Specification
 import spock.lang.Unroll
 
@@ -30,6 +32,7 @@ import grails.core.GrailsApplication
 import grails.gorm.transactions.Rollback
 import grails.testing.mixin.integration.Integration
 import grails.web.databinding.DataBindingUtils
+import org.apache.grails.core.testing.support.ConstructedThrowables
 import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.web.databinding.BindingIncludeLists
 
@@ -223,6 +226,64 @@ class BindableBindingSpec extends Specification {
                     BindingIncludeLists.propertyNamesWithBindableValue(evaluated, false)*.toString()
             assert BindingIncludeLists.bindablePropertyNames(type) ==
                     BindingIncludeLists.propertyNamesWithBindableValue(evaluated, true)
+        }
+    }
+
+    @Unroll
+    void 'binding the domain class #name once its bindable constraints were read throws nothing in finding them, as they are read from its validator'() {
+        given: 'a bind creates the validator of the entity, if validation has not, and the constraints read are then forgotten'
+        bindAll(name)
+        DataBindingUtils.clearBindingCaches()
+
+        when:
+        ConstructedThrowables first = bindAllCounting(name)
+        ConstructedThrowables second = bindAllCounting(name)
+
+        then: 'evaluating the constraints block again would throw a missing method exception for each of its constraints'
+        lookupThrowables(first) == []
+        lookupThrowables(second) == []
+
+        where:
+        name << FIXTURES.findAll { !it.value.command && it.key != 'BindablePublisher' }.keySet().toList()
+    }
+
+    void 'binding a domain class that embeds a class no datastore maps evaluates the constraints block of that class once'() {
+        given:
+        bindAll('BindablePublisher')
+        DataBindingUtils.clearBindingCaches()
+
+        when:
+        ConstructedThrowables first = bindAllCounting('BindablePublisher')
+        ConstructedThrowables second = bindAllCounting('BindablePublisher')
+
+        then: 'the one constraint of the embedded class throws a missing method exception as it is evaluated'
+        lookupThrowables(first).size() == 1
+        lookupThrowables(second) == []
+    }
+
+    private static List<String> lookupThrowables(ConstructedThrowables thrown) {
+        thrown.descriptions.findAll { String description ->
+            description.startsWith(MissingPropertyException.name) || description.startsWith(MissingMethodException.name) ||
+                    description.contains('MissingPropertyExceptionNoStack') || description.contains('MissingMethodExceptionNoStack') ||
+                    description =~ /at (org\.grails\.web\.databinding\.(BindableConstraints|MetaClassLookups|BindingIncludeLists)|grails\.web\.databinding\.DataBindingUtils\.(get|add)\w*PropertyNames)/
+        }
+    }
+
+    private static void bindAll(String name) {
+        Map fixture = FIXTURES[name]
+        Map source = copy(fixture.source)
+        DataBindingUtils.bindObjectToInstance(((Class) fixture.type).getDeclaredConstructor().newInstance(), source,
+                new ArrayList(source.keySet()), [], null)
+    }
+
+    @CompileStatic
+    private static ConstructedThrowables bindAllCounting(String name) {
+        Map fixture = FIXTURES[name]
+        Map source = copy((Map) fixture.source)
+        Object target = ((Class) fixture.type).getDeclaredConstructor().newInstance()
+        List include = new ArrayList(source.keySet())
+        ConstructedThrowables.during {
+            DataBindingUtils.bindObjectToInstance(target, source, include, [], null)
         }
     }
 

@@ -40,6 +40,7 @@ class BindableMatrixDataTestSpec extends Specification implements ControllerUnit
             '*'(nullable: true)
             bcShared(maxSize: 50)
         }
+        config['dataSources'] = [secondary: [url: 'jdbc:h2:mem:secondary']]
     }}
 
     Class<?>[] getDomainClassesToMock() {

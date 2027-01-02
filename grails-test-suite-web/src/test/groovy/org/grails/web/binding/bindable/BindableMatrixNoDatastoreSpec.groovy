@@ -36,6 +36,7 @@ class BindableMatrixNoDatastoreSpec extends Specification implements ControllerU
             '*'(nullable: true)
             bcShared(maxSize: 50)
         }
+        config['dataSources'] = [secondary: [url: 'jdbc:h2:mem:secondary']]
     }}
 
     void setup() {

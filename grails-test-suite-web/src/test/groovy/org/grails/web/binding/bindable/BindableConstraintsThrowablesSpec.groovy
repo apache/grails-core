@@ -64,6 +64,7 @@ class BindableConstraintsThrowablesSpec extends Specification implements Control
             '*'(nullable: true)
             bcShared(maxSize: 50)
         }
+        config['dataSources'] = [secondary: [url: 'jdbc:h2:mem:secondary']]
     }}
 
     Class<?>[] getDomainClassesToMock() {
