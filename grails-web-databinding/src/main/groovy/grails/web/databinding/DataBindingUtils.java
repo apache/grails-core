@@ -25,7 +25,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 import groovy.lang.GroovySystem;
 import groovy.lang.MetaClass;
@@ -45,7 +44,6 @@ import grails.core.GrailsApplication;
 import grails.databinding.CollectionDataBindingSource;
 import grails.databinding.DataBinder;
 import grails.databinding.DataBindingSource;
-import grails.util.Environment;
 import grails.util.Holders;
 import grails.validation.ValidationErrors;
 import grails.web.mime.MimeType;
@@ -57,6 +55,7 @@ import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.types.OneToOne;
 import org.grails.datastore.mapping.proxy.ProxyHandler;
+import org.grails.web.databinding.BindableConstraints;
 import org.grails.web.databinding.BindingIncludeLists;
 import org.grails.web.databinding.DefaultASTDatabindingHelper;
 import org.grails.web.databinding.bindingsource.DataBindingSourceRegistry;
@@ -75,7 +74,6 @@ public class DataBindingUtils {
     private static final Logger LOG = LoggerFactory.getLogger(DataBindingUtils.class);
     public static final String DATA_BINDER_BEAN_NAME = "grailsWebDataBinder";
     private static final String BLANK = "";
-    private static final Map<Class, List> CLASS_TO_UNBINDABLE_PROPERTY_NAMES = new ConcurrentHashMap<>();
 
     /**
      * The beans used by data binding for the most recently seen {@link ApplicationContext}, so that a bind does not
@@ -177,77 +175,23 @@ public class DataBindingUtils {
     }
 
     static List getBindablePropertyNames(final Object object) {
-        return getPropertyNamesWithBindableValue(object, Boolean.TRUE);
+        return copyOf(BindableConstraints.of(object).getBindablePropertyNames());
     }
 
     static List getUnbindablePropertyNames(final Object object) {
         if (BindingIncludeLists.inheritsConstraintsMap(object.getClass())) {
             // The inherited Validateable accessor holds the superclass's constraints, so the class's own are evaluated once.
-            return getUnbindablePropertyNames(object.getClass());
+            return copyOf(getUnbindablePropertyNames(object.getClass()));
         }
-        // Instance-derived constraints (constraintsMap / getConstraintsMap / constraints)
-        // may differ between instances of the same class, so do not cache by Class here.
-        return getPropertyNamesWithBindableValue(object, Boolean.FALSE);
+        return copyOf(BindableConstraints.of(object).getUnbindablePropertyNames());
+    }
+
+    private static List copyOf(final List propertyNames) {
+        return propertyNames.isEmpty() ? Collections.emptyList() : new ArrayList(propertyNames);
     }
 
     static List getUnbindablePropertyNames(final Class objectClass) {
-        if (!Environment.getCurrent().isReloadEnabled()) {
-            return CLASS_TO_UNBINDABLE_PROPERTY_NAMES.computeIfAbsent(
-                    objectClass, ignored -> getPropertyNamesWithBindableValue(evaluateConstrainedProperties(objectClass), Boolean.FALSE));
-        }
-        return getPropertyNamesWithBindableValue(evaluateConstrainedProperties(objectClass), Boolean.FALSE);
-    }
-
-    static List getPropertyNamesWithBindableValue(final Object object, final Boolean bindableValue) {
-        return getPropertyNamesWithBindableValue(getConstrainedProperties(object), bindableValue);
-    }
-
-    private static List getPropertyNamesWithBindableValue(final Map constrainedProperties, final Boolean bindableValue) {
-        return BindingIncludeLists.propertyNamesWithBindableValue(constrainedProperties, bindableValue);
-    }
-
-    static Map getConstrainedProperties(final Object object) {
-        if (BindingIncludeLists.inheritsConstraintsMap(object.getClass())) {
-            return BindingIncludeLists.constrainedProperties(object.getClass());
-        }
-        MetaClass metaClass = GroovySystem.getMetaClassRegistry().getMetaClass(object.getClass());
-        try {
-            Object constrainedProperties = metaClass.getProperty(object, "constraintsMap");
-            if (constrainedProperties instanceof Map) {
-                return (Map) constrainedProperties;
-            }
-        } catch (Exception ignored) {
-        }
-        try {
-            Object constrainedProperties = metaClass.invokeMethod(object, "getConstraintsMap", new Object[0]);
-            if (constrainedProperties instanceof Map) {
-                return (Map) constrainedProperties;
-            }
-        } catch (Exception ignored) {
-        }
-        try {
-            Object constrainedProperties = metaClass.getProperty(object, "constraints");
-            if (constrainedProperties instanceof Map) {
-                return (Map) constrainedProperties;
-            }
-        } catch (Exception ignored) {
-        }
-        try {
-            Map constrainedProperties = evaluateConstrainedProperties(object.getClass());
-            if (constrainedProperties != null) {
-                return constrainedProperties;
-            }
-        } catch (Exception ignored) {
-        }
-        return Collections.emptyMap();
-    }
-
-    private static Map evaluateConstrainedProperties(final Class objectClass) {
-        return BindingIncludeLists.evaluateConstrainedProperties(objectClass);
-    }
-
-    static Object getBindableConstraintValue(final Object constrainedProperty) {
-        return BindingIncludeLists.bindableConstraintValue(constrainedProperty);
+        return BindableConstraints.evaluated(objectClass).getUnbindablePropertyNames();
     }
 
     static List addUnbindablePropertyNames(final Object object, final List exclude) {
@@ -276,7 +220,6 @@ public class DataBindingUtils {
 
     static void clearBindingCaches() {
         BindingIncludeLists.clearCaches();
-        CLASS_TO_UNBINDABLE_PROPERTY_NAMES.clear();
     }
 
     /**

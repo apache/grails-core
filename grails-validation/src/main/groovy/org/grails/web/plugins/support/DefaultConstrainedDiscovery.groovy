@@ -25,6 +25,7 @@ import org.springframework.validation.Validator
 
 import grails.gorm.validation.ConstrainedEntity
 import grails.gorm.validation.ConstrainedProperty
+import grails.gorm.validation.PersistentEntityValidator
 import grails.validation.Constrained
 import grails.validation.ConstrainedDelegate
 import org.grails.datastore.mapping.model.PersistentEntity
@@ -48,6 +49,20 @@ class DefaultConstrainedDiscovery implements ConstrainedDiscovery {
             return adaptConstraints(constrainedProperties)
         }
         return Collections.emptyMap()
+    }
+
+    /**
+     * The constraints the validator of the entity was built with: a {@link PersistentEntityValidator} of the entity,
+     * where the running application evaluates the entity's class as the validators of its mapping context do.
+     */
+    @Override
+    Map<String, Constrained> findEvaluatedConstrainedProperties(PersistentEntity entity) {
+        Validator validator = entity.getMappingContext().getEntityValidator(entity)
+        if (validator instanceof PersistentEntityValidator && ((PersistentEntityValidator) validator).entity.is(entity) &&
+                ValidationSupport.evaluatesAsValidatorsOf(entity)) {
+            return adaptConstraints(((PersistentEntityValidator) validator).constrainedProperties)
+        }
+        return null
     }
 
     private static Map<String, Constrained> adaptConstraints(Map<String, ConstrainedProperty> evaluated) {

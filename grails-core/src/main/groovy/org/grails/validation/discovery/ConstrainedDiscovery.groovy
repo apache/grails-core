@@ -37,4 +37,16 @@ interface ConstrainedDiscovery {
      * @return The constrained properties
      */
     Map<String, Constrained> findConstrainedProperties(PersistentEntity entity)
+
+    /**
+     * Finds the constrained properties the validator of the given entity was built with, where they are the ones an
+     * evaluation of the entity's class by the constraints evaluator of the running application finds, so that they can
+     * be read instead of evaluating the class again.
+     *
+     * @param entity The entity
+     * @return The constrained properties, or {@code null} where they cannot be read from the validator of the entity
+     */
+    default Map<String, Constrained> findEvaluatedConstrainedProperties(PersistentEntity entity) {
+        null
+    }
 }

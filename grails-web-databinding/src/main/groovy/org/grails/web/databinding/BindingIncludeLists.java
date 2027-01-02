@@ -32,8 +32,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-import groovy.lang.GroovySystem;
-import groovy.lang.MetaClass;
 import org.codehaus.groovy.transform.trait.Traits;
 
 import org.slf4j.Logger;
@@ -70,17 +68,41 @@ public final class BindingIncludeLists {
         @Override
         protected Boolean computeValue(final Class<?> type) {
             try {
-                final Method accessor = type.getMethod(CONSTRAINTS_MAP_ACCESSOR);
+                final Method accessor = publicAccessor(type);
+                if (accessor == null) {
+                    return false;
+                }
                 // Only the static accessor Validateable adds answers for the class implementing it. An instance
                 // getter a superclass declares answers for the instance, so its map is the one to bind with.
                 final Traits.TraitBridge traitBridge = accessor.getAnnotation(Traits.TraitBridge.class);
                 return accessor.getDeclaringClass() != type && Modifier.isStatic(accessor.getModifiers()) &&
                         traitBridge != null && VALIDATEABLE_TRAIT.equals(traitBridge.traitClass().getName());
-            } catch (NoSuchMethodException | SecurityException ignored) {
+            } catch (SecurityException ignored) {
                 return false;
             }
         }
     };
+
+    /**
+     * The public {@code getConstraintsMap()} a class declares or inherits from a superclass, as
+     * {@link Class#getMethod} finds it, without the exception it throws where there is none. One an interface declares
+     * is never static, so it is not looked for.
+     */
+    private static Method publicAccessor(final Class<?> type) {
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+            Method found = null;
+            for (Method method : current.getDeclaredMethods()) {
+                if (CONSTRAINTS_MAP_ACCESSOR.equals(method.getName()) && method.getParameterCount() == 0 &&
+                        Modifier.isPublic(method.getModifiers()) && (found == null || found.isBridge())) {
+                    found = method;
+                }
+            }
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
 
     private static final class NoBindingIncludeList extends ArrayList {
     }
@@ -240,11 +262,13 @@ public final class BindingIncludeLists {
     }
 
     /**
-     * Forgets the include lists read, so they are read again, as when the classes are reloaded.
+     * Forgets the include lists and the {@code bindable} constraints read, so they are read again, as when the
+     * classes are reloaded.
      */
     public static void clearCaches() {
         CLASS_TO_BINDING_INCLUDE_LIST.clear();
         CLASS_TO_LEGACY_BINDING_INCLUDE_LIST.clear();
+        BindableConstraints.clearCaches();
     }
 
     public static List asGenerated(final List includeList) {
@@ -264,7 +288,7 @@ public final class BindingIncludeLists {
      * The properties a type constrains {@code bindable: true}.
      */
     public static List bindablePropertyNames(final Class type) {
-        return propertyNamesWithBindableValue(constrainedProperties(type), Boolean.TRUE);
+        return new ArrayList(BindableConstraints.of(type).getBindablePropertyNames());
     }
 
     /**
@@ -273,7 +297,7 @@ public final class BindingIncludeLists {
      */
     public static List<String> unbindablePropertyNames(final Class type) {
         final List<String> names = new ArrayList<>();
-        for (Object name : propertyNamesWithBindableValue(constrainedProperties(type), Boolean.FALSE)) {
+        for (Object name : BindableConstraints.of(type).getUnbindablePropertyNames()) {
             names.add(name.toString());
         }
         return Collections.unmodifiableList(names);
@@ -311,29 +335,15 @@ public final class BindingIncludeLists {
                 return constrainedProperties;
             }
         }
-        MetaClass metaClass = GroovySystem.getMetaClassRegistry().getMetaClass(type);
-        try {
-            Object constrainedProperties = metaClass.invokeStaticMethod(type, CONSTRAINTS_MAP_ACCESSOR, new Object[0]);
-            if (constrainedProperties instanceof Map) {
-                return (Map) constrainedProperties;
-            }
-        } catch (Exception ignored) {
+        final Object constraintsMap = MetaClassLookups.invokeStaticMapMethod(type, CONSTRAINTS_MAP_ACCESSOR);
+        if (constraintsMap instanceof Map) {
+            return (Map) constraintsMap;
         }
-        try {
-            Object constrainedProperties = metaClass.getProperty(type, "constraints");
-            if (constrainedProperties instanceof Map) {
-                return (Map) constrainedProperties;
-            }
-        } catch (Exception ignored) {
+        final Object constraints = MetaClassLookups.getStaticMapProperty(type, "constraints");
+        if (constraints instanceof Map) {
+            return (Map) constraints;
         }
-        try {
-            Map constrainedProperties = evaluateConstrainedProperties(type);
-            if (constrainedProperties != null) {
-                return constrainedProperties;
-            }
-        } catch (Exception ignored) {
-        }
-        return Collections.emptyMap();
+        return evaluateConstrainedProperties(type);
     }
 
     /**
@@ -346,54 +356,49 @@ public final class BindingIncludeLists {
         return INHERITS_CONSTRAINTS_MAP.get(type);
     }
 
+    /**
+     * The constraints the validation support evaluates for a type, or none where it is not on the class path or the
+     * evaluation fails.
+     */
     public static Map evaluateConstrainedProperties(final Class type) {
-        try {
-            Class<?> validationSupport = Class.forName("org.grails.web.plugins.support.ValidationSupport");
-            Object constrainedProperties = validationSupport.getMethod("getConstrainedPropertiesForClass", Class.class, boolean.class).invoke(null, type, false);
-            if (constrainedProperties instanceof Map) {
-                return (Map) constrainedProperties;
+        final Method evaluation = ConstrainedPropertiesEvaluation.METHOD;
+        if (evaluation != null) {
+            try {
+                Object constrainedProperties = evaluation.invoke(null, type, false);
+                if (constrainedProperties instanceof Map) {
+                    return (Map) constrainedProperties;
+                }
+            } catch (Exception ignored) {
             }
-        } catch (Exception ignored) {
         }
         return Collections.emptyMap();
     }
 
+    /**
+     * The value of the {@code bindable} constraint of a constrained property: what its
+     * {@code getMetaConstraintValue("bindable")} answers, else the {@code bindable} entry of its {@code metaConstraints},
+     * else the value of the constrained {@code property} it delegates to.
+     */
     public static Object bindableConstraintValue(final Object constrainedProperty) {
-        MetaClass metaClass = GroovySystem.getMetaClassRegistry().getMetaClass(constrainedProperty.getClass());
-        try {
-            Object value = metaClass.invokeMethod(constrainedProperty, "getMetaConstraintValue", new Object[] { DefaultASTDatabindingHelper.BINDABLE_CONSTRAINT_NAME });
-            if (value != null) {
-                return value;
-            }
-        } catch (Exception ignored) {
+        final Object value = MetaClassLookups.invokeMethod(constrainedProperty, "getMetaConstraintValue",
+                new Object[] { DefaultASTDatabindingHelper.BINDABLE_CONSTRAINT_NAME }, String.class);
+        if (value != MetaClassLookups.NOT_FOUND && value != null) {
+            return value;
         }
-        try {
-            Object metaConstraints = metaClass.getProperty(constrainedProperty, "metaConstraints");
-            if (metaConstraints instanceof Map) {
-                return ((Map) metaConstraints).get(DefaultASTDatabindingHelper.BINDABLE_CONSTRAINT_NAME);
-            }
-        } catch (Exception ignored) {
+        final Object metaConstraints = MetaClassLookups.getProperty(constrainedProperty, "metaConstraints");
+        if (metaConstraints instanceof Map) {
+            return ((Map) metaConstraints).get(DefaultASTDatabindingHelper.BINDABLE_CONSTRAINT_NAME);
         }
-        try {
-            Object delegate = metaClass.getProperty(constrainedProperty, "property");
-            if (delegate != null && delegate != constrainedProperty) {
-                return bindableConstraintValue(delegate);
-            }
-        } catch (Exception ignored) {
+        final Object delegate = MetaClassLookups.getProperty(constrainedProperty, "property");
+        if (delegate != MetaClassLookups.NOT_FOUND && delegate != null && delegate != constrainedProperty) {
+            return bindableConstraintValue(delegate);
         }
         return null;
     }
 
     private static Class constrainedPropertyType(final Object constrainedProperty) {
-        MetaClass metaClass = GroovySystem.getMetaClassRegistry().getMetaClass(constrainedProperty.getClass());
-        try {
-            Object propertyType = metaClass.invokeMethod(constrainedProperty, "getPropertyType", new Object[0]);
-            if (propertyType instanceof Class) {
-                return (Class) propertyType;
-            }
-        } catch (Exception ignored) {
-        }
-        return null;
+        final Object propertyType = MetaClassLookups.invokeMethod(constrainedProperty, "getPropertyType", new Object[0]);
+        return propertyType instanceof Class ? (Class) propertyType : null;
     }
 
     private static boolean isSimpleType(final Class propertyType) {
@@ -430,6 +435,24 @@ public final class BindingIncludeLists {
             return Modifier.isPublic(field.getModifiers()) ? field : null;
         } catch (NoSuchFieldException ignored) {
             return null;
+        }
+    }
+
+    /**
+     * The evaluation of the validation support, looked up once: it is found where the validation support is on the
+     * class path, as it is in a Grails application.
+     */
+    private static final class ConstrainedPropertiesEvaluation {
+
+        private static final Method METHOD = find();
+
+        private static Method find() {
+            try {
+                return Class.forName("org.grails.web.plugins.support.ValidationSupport", true, BindingIncludeLists.class.getClassLoader())
+                        .getMethod("getConstrainedPropertiesForClass", Class.class, boolean.class);
+            } catch (ClassNotFoundException | NoSuchMethodException | LinkageError ignored) {
+                return null;
+            }
         }
     }
 

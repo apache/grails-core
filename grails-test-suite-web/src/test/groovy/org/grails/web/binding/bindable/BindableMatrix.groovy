@@ -284,6 +284,10 @@ final class BindableMatrix {
         String.valueOf(value)
     }
 
+    static Map copySource(Map source) {
+        copy(source)
+    }
+
     private static Map copy(Map source) {
         source.collectEntries { key, value -> [(key): value instanceof Map ? copy((Map) value) : value] }
     }

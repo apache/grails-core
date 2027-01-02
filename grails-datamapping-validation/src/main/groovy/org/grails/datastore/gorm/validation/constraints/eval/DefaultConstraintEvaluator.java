@@ -115,6 +115,13 @@ public class DefaultConstraintEvaluator implements ConstraintsEvaluator {
         return null;
     }
 
+    /**
+     * @return The mapping context whose entities the evaluator reads the types and the derived properties of
+     */
+    public MappingContext getMappingContext() {
+        return mappingContext;
+    }
+
     @Override
     public Map<String, ConstrainedProperty> evaluate(@SuppressWarnings("rawtypes") Class cls) {
         return evaluate(cls, false);

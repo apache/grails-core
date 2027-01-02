@@ -354,3 +354,11 @@ class BcPropertyMissingPogo {
         throw new MissingPropertyException(propertyName, BcPropertyMissingPogo)
     }
 }
+
+class BcBasePogo {
+    String name
+}
+
+class BcChildPogo extends BcBasePogo {
+    String secret
+}

@@ -46,6 +46,7 @@ class BindableRuntimeChangesSpec extends Specification implements ControllerUnit
     void cleanup() {
         GroovySystem.metaClassRegistry.removeMetaClass(BcPlainPogo)
         GroovySystem.metaClassRegistry.removeMetaClass(BcClosurePogo)
+        GroovySystem.metaClassRegistry.removeMetaClass(BcBasePogo)
         DataBindingUtils.clearBindingCaches()
     }
 
@@ -85,6 +86,31 @@ class BindableRuntimeChangesSpec extends Specification implements ControllerUnit
         then:
         bound.name == null
         bound.secret == 'v-secret'
+    }
+
+    void 'a constraints property added through the metaclass of a superclass is honoured by the next bind of a subclass'() {
+        when: 'the subclass constrains nothing'
+        def first = bind(new BcChildPogo())
+
+        then:
+        first.secret == 'v-secret'
+
+        when: 'the metaclass of its superclass gains constraints that leave secret out'
+        BcBasePogo.metaClass.getConstraints = { ->
+            [secret: BindableMatrixFixtures.constrained(BcChildPogo, 'secret', String, false)]
+        }
+        def second = bind(new BcChildPogo())
+
+        then:
+        second.secret == null
+        second.name == 'v-name'
+
+        when: 'that metaclass is removed'
+        GroovySystem.metaClassRegistry.removeMetaClass(BcBasePogo)
+        def third = bind(new BcChildPogo())
+
+        then:
+        third.secret == 'v-secret'
     }
 
     void 'a category that supplies getConstraintsMap is honoured while it is in use'() {
@@ -158,6 +184,7 @@ class BindableRuntimeChangesSpec extends Specification implements ControllerUnit
     void 'a domain class whose validator holds no constraints still leaves out what its constraints block does'() {
         given:
         PersistentEntity entity = grailsApplication.mappingContext.getPersistentEntity(BcAuthor.name)
+        Validator original = grailsApplication.mappingContext.getEntityValidator(entity)
         grailsApplication.mappingContext.addEntityValidator(entity, new NoConstraintsValidator())
 
         when:
@@ -167,11 +194,15 @@ class BindableRuntimeChangesSpec extends Specification implements ControllerUnit
         then:
         author.name == 'v-name'
         author.internalCode == null
+
+        cleanup:
+        grailsApplication.mappingContext.addEntityValidator(entity, original)
     }
 
     void 'a domain class whose validator is rebuilt leaves out what its constraints block does'() {
         given:
         PersistentEntity entity = grailsApplication.mappingContext.getPersistentEntity(BcAuthor.name)
+        Validator original = grailsApplication.mappingContext.getEntityValidator(entity)
         def evaluator = new DefaultConstraintEvaluator(applicationContext, grailsApplication.mappingContext)
         grailsApplication.mappingContext.addEntityValidator(entity, new PersistentEntityValidator(entity, applicationContext, evaluator))
 
@@ -182,6 +213,9 @@ class BindableRuntimeChangesSpec extends Specification implements ControllerUnit
         then:
         author.name == 'v-name'
         author.internalCode == null
+
+        cleanup:
+        grailsApplication.mappingContext.addEntityValidator(entity, original)
     }
 
     private static Object bind(Object target) {

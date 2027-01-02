@@ -22,7 +22,6 @@ import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 
 import org.springframework.beans.factory.BeanFactory
-import org.springframework.beans.factory.NoSuchBeanDefinitionException
 import org.springframework.validation.FieldError
 
 import grails.util.Holders
@@ -30,7 +29,10 @@ import grails.validation.Constrained
 import grails.validation.ConstrainedDelegate
 import grails.validation.ValidationErrors
 import org.grails.datastore.gorm.support.BeforeValidateHelper
+import org.grails.datastore.gorm.validation.constraints.eval.ConstraintsEvaluator
 import org.grails.datastore.gorm.validation.constraints.eval.DefaultConstraintEvaluator
+import org.grails.datastore.mapping.model.MappingContext
+import org.grails.datastore.mapping.model.PersistentEntity
 
 class ValidationSupport {
 
@@ -77,17 +79,8 @@ class ValidationSupport {
 
     @CompileStatic
     static Map<String, Constrained> getConstrainedPropertiesForClass(Class<?> clazz, boolean defaultNullable = false) {
-        BeanFactory ctx = Holders.findApplicationContext()
-
-        org.grails.datastore.gorm.validation.constraints.eval.ConstraintsEvaluator evaluator
-        if (ctx != null) {
-            try {
-                evaluator = ctx.getBean(org.grails.datastore.gorm.validation.constraints.eval.ConstraintsEvaluator)
-            } catch (NoSuchBeanDefinitionException e) {
-                evaluator = new DefaultConstraintEvaluator()
-            }
-        }
-        else {
+        ConstraintsEvaluator evaluator = findConstraintsEvaluator()
+        if (evaluator == null) {
             evaluator = new DefaultConstraintEvaluator()
         }
 
@@ -97,5 +90,34 @@ class ValidationSupport {
             finalConstraints.put(entry.key, new ConstrainedDelegate(entry.value))
         }
         return finalConstraints
+    }
+
+    /**
+     * Whether {@link #getConstrainedPropertiesForClass} evaluates the class of an entity as the validators of its
+     * mapping context do: with the framework's own evaluator, reading the types and the derived properties of the
+     * entity from the mapping context that maps it.
+     *
+     * @param entity the entity
+     * @return true where an evaluation of the entity's class finds the constraints its validator was built with
+     */
+    @CompileStatic
+    static boolean evaluatesAsValidatorsOf(PersistentEntity entity) {
+        ConstraintsEvaluator evaluator = findConstraintsEvaluator()
+        if (evaluator == null || evaluator.getClass() != DefaultConstraintEvaluator) {
+            return false
+        }
+        MappingContext mappingContext = ((DefaultConstraintEvaluator) evaluator).mappingContext
+        mappingContext != null && mappingContext.is(entity.mappingContext) &&
+                mappingContext.getPersistentEntity(entity.name).is(entity)
+    }
+
+    /**
+     * The constraints evaluator of the running application: the one of its type, the primary one among several, or
+     * {@code null} where there is no application context, none, or no single one.
+     */
+    @CompileStatic
+    private static ConstraintsEvaluator findConstraintsEvaluator() {
+        BeanFactory ctx = Holders.findApplicationContext()
+        ctx == null ? null : ctx.getBeanProvider(ConstraintsEvaluator).getIfUnique()
     }
 }
