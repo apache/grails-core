@@ -349,11 +349,11 @@ public final class BindingIncludeLists {
                 return constrainedProperties;
             }
         }
-        final Object constraintsMap = MetaClassLookups.invokeStaticMapMethod(type, CONSTRAINTS_MAP_ACCESSOR);
+        final Object constraintsMap = MetaClassLookups.invokeDeclaredStaticMethod(type, CONSTRAINTS_MAP_ACCESSOR);
         if (constraintsMap instanceof Map) {
             return (Map) constraintsMap;
         }
-        final Object constraints = MetaClassLookups.getStaticMapProperty(type, "constraints");
+        final Object constraints = MetaClassLookups.getDeclaredStaticProperty(type, "constraints");
         if (constraints instanceof Map) {
             return (Map) constraints;
         }

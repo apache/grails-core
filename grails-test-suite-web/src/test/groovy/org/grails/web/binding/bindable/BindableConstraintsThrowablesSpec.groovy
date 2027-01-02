@@ -93,7 +93,7 @@ class BindableConstraintsThrowablesSpec extends Specification implements Control
         lookupThrowables(thrown) == []
 
         where:
-        fixture << BindableMatrix.FIXTURES.keySet().toList() - 'BcPropertyMissingPogo'
+        fixture << BindableMatrix.FIXTURES.keySet().toList()
     }
 
     @Unroll
@@ -112,15 +112,15 @@ class BindableConstraintsThrowablesSpec extends Specification implements Control
         expected = fixture == 'BcPublisher' ? EMBEDDED_CONSTRAINTS_EVALUATED_ONCE : 0
     }
 
-    void 'a class with a propertyMissing method of its own is still asked for its constraints map on every bind'() {
+    void 'a class with a propertyMissing method of its own is not asked for its constraints, which it does not declare'() {
         given:
         bind('BcPropertyMissingPogo')
 
         when:
         ConstructedThrowables thrown = bindCounting('BcPropertyMissingPogo')
 
-        then: 'its propertyMissing throws for constraintsMap, which it does not answer, before it answers for constraints'
-        thrown.count(MissingPropertyException) == 1
+        then:
+        thrown.count(MissingPropertyException) == 0
     }
 
     void 'a domain class whose validator holds no constraints has its constraints block evaluated, on its first bind only'() {

@@ -183,7 +183,15 @@ public class DataBindingUtils {
             // The inherited Validateable accessor holds the superclass's constraints, so the class's own are evaluated once.
             return copyOf(getUnbindablePropertyNames(object.getClass()));
         }
-        return copyOf(BindableConstraints.of(object).getUnbindablePropertyNames());
+        final BindableConstraints constraints = BindableConstraints.of(object);
+        final String sourcePropertyName = constraints.getSourcePropertyName();
+        if (sourcePropertyName == null) {
+            return copyOf(constraints.getUnbindablePropertyNames());
+        }
+        // The property the instance holds its constraints in is never bound, so that a bind cannot change them
+        final List unbindablePropertyNames = new ArrayList(constraints.getUnbindablePropertyNames());
+        unbindablePropertyNames.add(sourcePropertyName);
+        return unbindablePropertyNames;
     }
 
     private static List copyOf(final List propertyNames) {

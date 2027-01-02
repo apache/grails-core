@@ -92,13 +92,27 @@ public final class BindableConstraints {
     private final List bindablePropertyNames;
     private final List unbindablePropertyNames;
     private final boolean unconstrained;
+    private final String sourcePropertyName;
 
     private BindableConstraints(final Map constrainedProperties) {
+        this(constrainedProperties, null);
+    }
+
+    private BindableConstraints(final Map constrainedProperties, final String sourcePropertyName) {
         this.bindablePropertyNames = Collections.unmodifiableList(
                 BindingIncludeLists.propertyNamesWithBindableValue(constrainedProperties, Boolean.TRUE));
         this.unbindablePropertyNames = Collections.unmodifiableList(
                 BindingIncludeLists.propertyNamesWithBindableValue(constrainedProperties, Boolean.FALSE));
         this.unconstrained = constrainedProperties == null || constrainedProperties.isEmpty();
+        this.sourcePropertyName = sourcePropertyName;
+    }
+
+    /**
+     * The property of the instance the constraints were read from, where an instance holds them in a property of its
+     * own, or {@code null}. Binding never binds that property, so that what is bound cannot change what may be bound.
+     */
+    public String getSourcePropertyName() {
+        return sourcePropertyName;
     }
 
     /**
@@ -117,7 +131,9 @@ public final class BindableConstraints {
     }
 
     /**
-     * The constraints binding finds for an instance, where an instance can answer with a map of its own.
+     * The constraints binding finds for an instance, where an instance can answer with a map of its own. Only what the
+     * class declares is read: a map a handler of unknown properties or methods, such as {@code propertyMissing} or the
+     * dynamic attributes of a GORM entity, answers with is data, not the class's constraints.
      *
      * @param object the instance bound
      */
@@ -127,13 +143,15 @@ public final class BindableConstraints {
             return of(type);
         }
         for (String name : INSTANCE_LOOKUPS) {
-            final Object constrainedProperties = CONSTRAINTS_MAP_ACCESSOR.equals(name) ?
-                    MetaClassLookups.invokeMethod(object, name, new Object[0]) :
-                    MetaClassLookups.getMapProperty(object, name);
+            final boolean accessor = CONSTRAINTS_MAP_ACCESSOR.equals(name);
+            final Object constrainedProperties = accessor ?
+                    MetaClassLookups.invokeDeclaredMethod(object, name) : MetaClassLookups.getDeclaredProperty(object, name);
             if (constrainedProperties instanceof Map) {
-                return CONSTRAINTS_MAP_ACCESSOR.equals(name) || !MetaClassLookups.isStaticProperty(object, name) ?
-                        new BindableConstraints((Map) constrainedProperties) :
-                        ofStaticMap(type, (Map) constrainedProperties);
+                if (accessor) {
+                    return new BindableConstraints((Map) constrainedProperties);
+                }
+                return MetaClassLookups.isStaticProperty(object, name) ?
+                        ofStaticMap(type, (Map) constrainedProperties) : new BindableConstraints((Map) constrainedProperties, name);
             }
         }
         return evaluated(type);
@@ -151,11 +169,11 @@ public final class BindableConstraints {
                 return evaluated;
             }
         }
-        final Object constraintsMap = MetaClassLookups.invokeStaticMapMethod(type, CONSTRAINTS_MAP_ACCESSOR);
+        final Object constraintsMap = MetaClassLookups.invokeDeclaredStaticMethod(type, CONSTRAINTS_MAP_ACCESSOR);
         if (constraintsMap instanceof Map) {
             return MetaClassLookups.isPlain(type) ? ofStaticMap(type, (Map) constraintsMap) : new BindableConstraints((Map) constraintsMap);
         }
-        final Object constraints = MetaClassLookups.getStaticMapProperty(type, CONSTRAINTS);
+        final Object constraints = MetaClassLookups.getDeclaredStaticProperty(type, CONSTRAINTS);
         if (constraints instanceof Map) {
             return MetaClassLookups.isPlain(type) ? ofStaticMap(type, (Map) constraints) : new BindableConstraints((Map) constraints);
         }

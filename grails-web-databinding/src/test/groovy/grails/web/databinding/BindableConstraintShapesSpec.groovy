@@ -33,7 +33,9 @@ import org.grails.web.databinding.BindingIncludeLists
  * <p>Each row binds every property of the class through an include list naming all of them, so that only the
  * properties the class constrains {@code bindable: false} are left out, and also describes the lists Grails computes
  * for the class. A class's constraints are found, in this order, through its {@code constraintsMap} property, its
- * {@code getConstraintsMap()} method and its {@code constraints} property, read through its metaclass; each value of
+ * {@code getConstraintsMap()} method and its {@code constraints} property, read through its metaclass where the class
+ * declares them; what a {@code propertyMissing} or {@code methodMissing} method or a {@code get(String)} method answers
+ * is data, so it is not read as the class's constraints. Each value of
  * the map they return is asked for its {@code bindable} constraint through its {@code getMetaConstraintValue} method,
  * then its {@code metaConstraints} map, then the {@code property} it delegates to.</p>
  */
@@ -76,9 +78,9 @@ class BindableConstraintShapesSpec extends Specification {
         ShapeConstraintsMapProperty | ['secret']           | []                | []
         ShapeStaticGetter           | ['secret']           | ['note', 'note_*', 'note.*'] | ['secret']
         ShapeInstanceGetter         | ['secret']           | []                | []
-        ShapePropertyMissing        | ['secret']           | []                | []
-        ShapeMethodMissing          | ['secret']           | []                | []
-        ShapeGenericGet             | ['secret']           | []                | []
+        ShapePropertyMissing        | []                   | []                | []
+        ShapeMethodMissing          | []                   | []                | []
+        ShapeGenericGet             | []                   | []                | []
         ShapeNonMapConstraints      | []                   | []                | []
         ShapeThrowingGetter         | []                   | []                | []
         ShapeMapAndValues           | ['secret', 'note']   | ['name', 'name_*', 'name.*'] | ['secret', 'note']

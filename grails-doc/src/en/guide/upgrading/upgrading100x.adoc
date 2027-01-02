@@ -552,3 +552,14 @@ Binding now evaluates the blocks with the shared constraints of the configuratio
 ===== Required Actions
 
 None for most applications. A property constrained `bindable: false` is no longer bound in the cases above. Correct a shared constraint the warning names, as validating the class fails until it is defined.
+
+[[upgradingBindableConstraintsDeclaredOnly]]
+==== 28. Data Binding Reads What May Be Bound Only From What a Class Declares
+
+Data binding reads what a class constrains `bindable: false` and `bindable: true` from the `constraintsMap`, `getConstraintsMap()` or `constraints` the class, or an instance of it, answers with. It also accepted what a lookup of those names the class did not declare answered with: a `propertyMissing`, `methodMissing` or `get(String)` method of the class, the entries of a map being bound, or a dynamic attribute of a GORM for MongoDB or GORM for Neo4j entity. Such an answer is data rather than a declaration, and a dynamic attribute named `constraintsMap` or `constraints`, which an application can set from request parameters or load from a stored document, replaced the constraints of its class for that bind, so that the properties the class constrains `bindable: false` were bound.
+
+Binding now reads only what the class declares: a property or method of the class, one added at runtime through the metaclass of the class or of a superclass, or one a category in use adds. The property an instance holds its constraints in, such as a `Map constraintsMap` property of a class that has no `constraints` block, is no longer bound, so that a bind cannot change what a later bind of the same instance leaves out.
+
+===== Required Actions
+
+None for most applications. A property constrained `bindable: false` is no longer bound in the cases above. A class that handed binding its constraints only through `propertyMissing`, `methodMissing` or a `get(String)` method declares them in a `constraints` block, in a static `constraints` map or through `grails.validation.Validateable` instead, as binding no longer reads them there.
