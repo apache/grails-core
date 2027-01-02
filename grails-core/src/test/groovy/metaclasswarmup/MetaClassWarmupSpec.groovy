@@ -200,6 +200,23 @@ class MetaClassWarmupSpec extends Specification {
         probe.itemsAtMostClasses == 'true'
     }
 
+    @Unroll
+    void 'the application class is first asked for its classes #when the plugins are loaded #setting'() {
+        when:
+        Map<String, String> probe = probe('classesOrder', variant)
+
+        then: 'first asked before or after the plugins are given the Grails application'
+        probe.firstClassesBeforePluginsLoaded == before
+
+        and: 'and before or after the plugin manager makes the plugins it loads'
+        probe.pluginsMadeAfterFirstClasses == madeAfter
+
+        where:
+        variant | before  | madeAfter | when     | setting
+        'off'   | 'false' | '0'       | 'once'   | 'without the setting'
+        'on'    | 'true'  | '1'       | 'before' | 'with the setting'
+    }
+
     /**
      * Runs a scenario of {@link MetaClassWarmupScenario} in a JVM of its own and returns what it reported.
      */

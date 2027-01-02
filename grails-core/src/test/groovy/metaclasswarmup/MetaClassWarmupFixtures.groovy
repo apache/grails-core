@@ -68,6 +68,7 @@ class MetaClassWarmupApplication extends GrailsAutoConfiguration {
 
     @Override
     Collection<Class> classes() {
+        WarmupGate.atClasses?.call()
         artefactClasses
     }
 }
@@ -201,6 +202,9 @@ final class WarmupGate {
     static volatile Closure<?> atProvidedArtefact
 
     static volatile Closure<?> atDynamicMethods
+
+    /** Called each time the application class is asked for its classes. */
+    static volatile Closure<?> atClasses
 
     private WarmupGate() {
     }

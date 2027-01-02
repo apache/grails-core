@@ -566,3 +566,5 @@ With the setting, the metaclasses the application created one after the other as
 ===== Required Actions
 
 None. An application that turns the setting on checks that no enum named in the value of an annotation of an artefact class, or of one of its methods, has a static initializer that needs a class of the application whose own static initializer needs the enum: with the setting, such an enum is initialized on another thread than the one that starts the application.
+
+With the setting, the application also calls the `classes()` method of its `Application` class, and with it the `packageNames()` and `packages()` methods the inherited `classes()` calls, earlier than without it: before it loads its plugins, rather than once the plugins are loaded and the artefact classes they provide are registered. An application class that overrides one of these methods with code that needs a plugin to have been loaded, or something a plugin sets up as it loads, leaves the setting off.
