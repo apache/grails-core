@@ -97,10 +97,8 @@ public class YamlPropertySourceLoader extends YamlProcessor implements PropertyS
                     map.put(entry.substring(prefix.length()), map.get(entry));
                 }
             }
-            if (filteredKeys != null) {
-                for (String filteredKey : filteredKeys) {
-                    map.remove(filteredKey);
-                }
+            if (filteredKeys != null && !filteredKeys.isEmpty()) {
+                map.keySet().removeIf(key -> isFilteredKey(key, filteredKeys));
             }
             // Spring Boot would evaluate these again against its own active profiles and drop the merged source.
             map.keySet().removeIf(YamlPropertySourceLoader::isProfileSelectorKey);
@@ -135,6 +133,26 @@ public class YamlPropertySourceLoader extends YamlProcessor implements PropertyS
         if (selector != null && !selector.trim().isEmpty()) {
             selectors.add(selector.trim());
         }
+    }
+
+    /**
+     * Whether a flattened key is a filtered key or lies under one. The document is flattened before it is filtered, so
+     * {@code dataSource} filters {@code dataSource}, {@code dataSource.url} and {@code dataSource[0]}, while
+     * {@code dataSources.url} and {@code sample.dataSource.url} are kept.
+     */
+    private static boolean isFilteredKey(String name, List<String> filteredKeys) {
+        for (String filteredKey : filteredKeys) {
+            if (filteredKey != null && name.startsWith(filteredKey)) {
+                if (name.length() == filteredKey.length()) {
+                    return true;
+                }
+                final char next = name.charAt(filteredKey.length());
+                if (next == '.' || next == '[') {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static boolean isProfileSelectorKey(String name) {

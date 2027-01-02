@@ -1252,6 +1252,12 @@ Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document th
 - `grails.mongodb.requireEmbeddedValueForNegation: true` leaves that owner out, as Hibernate does; `false` is the default in Grails 7 and 8 and keeps the previous result; Grails 9 turns it on and Grails 10 removes it. Search for `ne`, `not`, `notIn` and `!=` on embedded properties before turning it on. An owner whose embedded value exists with the property unset still matches.
 - With or without the setting: a `not` or an `or` inside an embedded block now returns the owners that satisfy it instead of none, a subquery inside an association block is run, and `eqProperty` and the other property comparisons inside an embedded block now throw `UnsupportedOperationException` where they matched no owner.
 
+## Plugins: the `dataSource` and `hibernate` settings of `plugin.yml`
+
+- Grails leaves the `dataSource` and `hibernate` settings of a plugin's `grails-app/conf/plugin.yml` out of the configuration, so that a plugin does not configure the application's data source. Only a `dataSource` or `hibernate` key with a single value was left out: the settings under it, as a block or a dotted key, also from an `environments` block or another document of the file, reached the application's configuration behind its own settings. As of 7.0.19 `dataSource` and `hibernate` are left out of `plugin.yml` with every setting under them.
+- Search the plugins the application uses for a `plugin.yml` at the root of the jar with settings under `dataSource` or `hibernate`, such as `dataSource.pooled` or `hibernate.cache.queries`, that the application does not set itself. Set the ones it needs in the application's own `application.yml` or `application.groovy`. There is no setting to restore the earlier result.
+- The other settings of `plugin.yml` are read as before, also `dataSources`, `hibernateSearch` and other keys that only begin like these, and a block under another key, such as `grails.hibernate`. The application's own configuration files are read as before.
+
 # After the Upgrade
 
 ## Verification Checklist
