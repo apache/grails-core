@@ -127,8 +127,9 @@ footer { margin-top: 22px; font-size: 12px; color: var(--muted); }
 .lanes-summary { margin: 0 0 10px; font-size: 13px; color: var(--muted); }
 .lane { margin: 0 0 8px; }
 .lane-name { display: block; overflow: hidden; font-size: 12px; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
-.track { position: relative; margin-top: 2px; border-radius: 3px; background: var(--track); }
-.seg { position: absolute; height: 14px; min-width: 2px; overflow: hidden; padding: 0 4px; border-radius: 2px; font-size: 10px; line-height: 14px; color: #fff; white-space: nowrap; text-overflow: ellipsis; background: var(--lane); }
+.track { position: relative; margin-top: 2px; overflow: hidden; border-radius: 3px; background: var(--track); }
+.seg { position: absolute; height: 14px; min-width: 3px; overflow: hidden; border-radius: 2px; font-size: 10px; line-height: 14px; color: #fff; white-space: nowrap; text-overflow: ellipsis; background: var(--lane); }
+.seg-label { padding: 0 4px; }
 .seg.phase { background: var(--accent); }
 .seg.phase.alt { opacity: .6; }
 .seg.bean { background: var(--lane-soft); }
@@ -211,6 +212,7 @@ td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
     var config = JSON.parse(document.getElementById('startup-config').textContent);
     var phases = ['PREPARING', 'LOADING_DEFINITIONS', 'CREATING_BEANS', 'STARTING_WEB_SERVER', 'INITIALIZING'];
     var ROW_HEIGHT = 16;
+    var MIN_BAR = '3px';
     var name = document.getElementById('name').textContent;
     var last = null;
     var misses = 0;
@@ -492,10 +494,12 @@ td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
             each.work.concat(each.waits).forEach(function (item) {
                 var segment = document.createElement('span');
                 segment.className = item.className;
-                segment.style.left = (item.startMillis * 100 / total) + '%';
-                segment.style.width = (item.millis * 100 / total) + '%';
+                place(segment, item, total);
                 segment.style.top = (item.row * ROW_HEIGHT + 1) + 'px';
-                segment.textContent = item.label;
+                var text = document.createElement('span');
+                text.className = 'seg-label';
+                text.textContent = item.label;
+                segment.append(text);
                 segment.title = item.title;
                 track.append(segment);
             });
@@ -555,6 +559,23 @@ td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
         });
 
         el('parallel-summary').textContent = summary(work, parallel, report);
+    }
+
+    /**
+     * Places a bar on its track, from where the item began to where it ended on the time scale, kept within the track:
+     * a bar is at least MIN_BAR wide, so an item too short to see is still shown, and one that ended at the end of the
+     * scale, or began there, is drawn against the end of the track rather than past it. A browser without min() and
+     * max() keeps the plain percentages, and the track clips a bar that would run past it.
+     */
+    function place(segment, item, total) {
+        var start = Math.min(Math.max(item.startMillis / total, 0), 1);
+        var end = Math.min(Math.max((item.startMillis + item.millis) / total, start), 1);
+        var left = (start * 100) + '%';
+        var width = ((end - start) * 100) + '%';
+        segment.style.left = left;
+        segment.style.width = width;
+        segment.style.left = 'min(' + left + ', calc(100% - ' + MIN_BAR + '))';
+        segment.style.width = 'max(' + MIN_BAR + ', ' + width + ')';
     }
 
     /** The name of the phase at the index, as the list of phases names it. */
