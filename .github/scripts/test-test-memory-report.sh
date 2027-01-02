@@ -46,6 +46,8 @@ g1_jdk17() {
     cat << 'EOF'
 [0.006s][info][gc] Using G1
 [0.007s][info][gc,init] Version: 17.0.18+10-LTS (release)
+[0.007s][info][gc,init] CPUs: 4 total, 4 available
+[0.007s][info][gc,init] Memory: 16G
 [0.007s][info][gc,init] Heap Max Capacity: 768M
 [0.009s][info][gc,metaspace] CDS archive(s) mapped at: [0x0000009000000000-0x0000009000bc4000-0x0000009000bc4000), size 12337152, SharedBaseAddress: 0x0000009000000000, ArchiveRelocationMode: 1.
 [0.477s][info][gc,metaspace] GC(0) Metaspace: 11522K(11776K)->11522K(11776K) NonClass: 10083K(10240K)->10083K(10240K) Class: 1438K(1536K)->1438K(1536K)
@@ -69,6 +71,8 @@ g1_jdk25() {
 [0.007s][info][gc,init] CardTable entry size: 512
 [0.007s][info][gc     ] Using G1
 [0.008s][info][gc,init] Version: 25.0.4+9-LTS (release)
+[0.008s][info][gc,init] CPUs: 4 total, 4 available
+[0.008s][info][gc,init] Memory: 16384M
 [0.008s][info][gc,init] Heap Max Capacity: 768M
 [0.278s][info][gc,metaspace] GC(0) Metaspace: 9790K(9984K)->9790K(9984K) NonClass: 8600K(8704K)->8600K(8704K) Class: 1190K(1280K)->1190K(1280K)
 [0.278s][info][gc          ] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 400M->150M(600M) 2.861ms
@@ -185,6 +189,8 @@ window groovyc :old:compileGroovy 1999999000000 1999999000100 1999999000900
 window javac :a:compileJava $since 2000000000100 2000000000900
 cat > "$compile_dir/groovyc-301.log" << 'EOF'
 [0.005s][2000000001010ms][info][gc          ] Using G1
+[0.006s][2000000001010ms][info][gc,init     ] CPUs: 3 total, 3 available
+[0.006s][2000000001010ms][info][gc,init     ] Memory: 7G
 [0.006s][2000000001010ms][info][gc,init     ] Heap Max Capacity: 2G
 [0.400s][2000000001400ms][info][gc,metaspace] GC(0) Metaspace: 30000K(30720K)->30000K(30720K) NonClass: 27000K(27648K)->27000K(27648K) Class: 3000K(3072K)->3000K(3072K)
 [0.400s][2000000001400ms][info][gc          ] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 300M->200M(512M) 5.000ms
@@ -225,21 +231,37 @@ j='.tasks[] | select(.kind == "compile" and .task == "javac")'
 check "a reused Java compiler daemon counts only from the start of the build, and has no exit record to miss" \
     field "$job" "[$j | .workers, .exited, .peakAfterGc] | join(\" \")" "1 0 40960"
 check "every test task is a row of kind test" field "$job" '[.tasks[] | select(.kind == "test")] | length' "5"
+check "a task names the processors and the memory of the machine its JVMs logged" \
+    field "$job" '[.tasks[] | select(.task == ":mod-a:test") | .cpus, .memory] | join(" ")' "4 16777216"
+check "a compiler names them too" field "$job" "[$g | .cpus, .memory] | join(\" \")" "3 7340032"
+check "a JVM that did not log them names no machine" field "$job" '.tasks[] | select(.task == ":mod-a:integrationTest") | .cpus' "null"
+compiles_id() { jq -r ".tasks[] | select(.kind == \"compile\" and .task == \"$1\") | .compilesId" "$job"; }
+first_id=$(compiles_id groovyc)
+window groovyc :d:compileGroovy $since 2000000009600 2000000009700
+"$report" collect "Build (ubuntu, Java 17)" "$job" "$ws"
+check "a compiler names which compiles ran: one more compile is another set" test "$(compiles_id groovyc)" != "$first_id"
+rm "$compile_dir/tasks/groovyc_d_compileGroovy.json"
+"$report" collect "Build (ubuntu, Java 17)" "$job" "$ws"
+check "the same compiles again are the same set" test "$(compiles_id groovyc)" == "$first_id"
+check "the Java compiler's compiles are another set" test "$(compiles_id javac)" != "$first_id"
 
 # Reports are written directly from here on. row <job> <task> <after GC MiB> [<heap limit MiB>] [<workers> <exited>]
 # [<footprint MiB>] [<build>] [<kind>] [<full GCs>] gives one record; a compile row is named by its compiler, groovyc or
-# javac.
+# javac. COMPILES_ID names the compiles a compile row ran (the same, 1, unless given), and MACHINE="<processors> <GiB>"
+# the machine a row ran on (none unless given).
 row() {
     local job=$1 task=$2 after=$3 limit=${4:-768} workers=${5:-1} exited=${6:-1} footprint=${7:-900} build=${8:-root} kind=${9:-test} full=${10:-0}
     jq -nc --arg job "$job" --arg task "$task" --arg build "$build" --argjson after "$after" --argjson limit "$limit" \
         --argjson workers "$workers" --argjson exited "$exited" --argjson footprint "$footprint" --arg kind "$kind" \
-        --argjson full "$full" \
+        --argjson full "$full" --argjson compilesId "${COMPILES_ID:-1}" --arg machine "${MACHINE:-}" \
         '{job: $job, task: ({kind: $kind, build: $build, task: $task, workers: $workers, exited: $exited, heapMax: ($limit * 1024),
           peakUsed: (if $after < 0 then null else ($after + 100) * 1024 end),
           peakAfterGc: (if $after < 0 then null else $after * 1024 end),
           metaspaceCommitted: (100 * 1024), footprint: ($footprint * 1024), fullPauses: $full}
           + (if $kind == "compile" then {lastAfterGc: (if $after < 0 then null else ($after - 50) * 1024 end), compiles: 12,
-               during: [":x:compileTestGroovy"]} else {} end))}'
+               compilesId: $compilesId, during: [":x:compileTestGroovy"]} else {} end)
+          + (if $machine == "" then {} else ($machine | split(" ") | map(tonumber)) as [$cpus, $gib]
+               | {cpus: $cpus, memory: ($gib * 1048576)} end))}'
 }
 # run_report <file> <rows...>: the report of a run, from rows.
 run_report() {
@@ -376,6 +398,51 @@ check "the legend says how full GCs are compared, and why" bash -c "'$report' le
 run_report "$work/cur.json" "$(row "Job A" :limit-grew:test 767 768 1 1 900 root test 1)"
 "$report" render --baseline "$work/base.json" "$work/cur.json" > "$md"
 check "the same count of full GCs in both runs is not written in the change" has "$md" '| 767 MiB | ±0 MiB (±0 %) |'
+
+echo "== Only what is comparable is compared"
+# Rows measured in CI runs of the same code. The Groovy compiler of the macOS core build ran 320 compiles in one run and
+# 146 in the next, the others coming from the build cache; that of the job rerunning every task ran the same 354 in both.
+# The macOS runner of one run was a larger machine: 4 test JVMs where the others had 3, and no test JVM committed less
+# than 226 MiB of heap, where the others committed 114 MiB.
+compare_rows() {
+    COMPILES_ID=320 row "Job A" groovyc "$1" 2048 8 8 2607 root compile
+    COMPILES_ID=354 row "Job A" javac "$2" 2048 21 21 2000 root compile
+    MACHINE="$3" row "Job A" :grails-datastore-core:test "$4" 768 1 1 "$5"
+    MACHINE="$3" row "Job A" :machine-after:test "$6" 768 1 1 900
+    row "Job A" :machine-unknown:test 100 768 1 1 "$7"
+}
+mapfile -t lines < <(compare_rows 1878 405 "4 14" 37 268 300 900)
+run_report "$work/base.json" "${lines[@]}"
+cur_rows() {
+    COMPILES_ID=146 row "Job A" groovyc 204 2048 13 13 1314 root compile
+    COMPILES_ID=354 row "Job A" javac 403 2048 22 22 2000 root compile
+    MACHINE="3 7" row "Job A" :grails-datastore-core:test 45 768 1 1 157
+    MACHINE="3 7" row "Job A" :machine-after:test 450 768 1 1 900
+    MACHINE="3 7" row "Job A" :machine-unknown:test 100 768 1 1 1100
+}
+mapfile -t lines < <(cur_rows)
+run_report "$work/cur.json" "${lines[@]}"
+"$report" render --baseline "$work/base.json" "$work/cur.json" > "$md"
+check "a compiler that ran other compiles in the baseline is not compared" \
+    has "$md" '|  | compile | Groovy compiler, 13 daemons, 12 compiles'
+check "its change says why" has "$md" '| 1878 MiB | not compared: other compiles ran |'
+check "nor is its footprint" has "$md" '| 1314 MiB | 154 MiB in use, 1894 MiB free |'
+check "a compiler that ran the same compiles is compared" has "$md" '| 405 MiB | −2 MiB (±0 %) |'
+check "a footprint on a machine of another size is not compared" has "$md" '|  | test | `:grails-datastore-core:test` | 768 MiB | 45 MiB (6 %) | 145 MiB | 100 MiB | 157 MiB (other machine) |'
+check "the heap after GC is, on a machine of another size too" has "$md" '| 📈 | test | `Job A` | `:machine-after:test` |'
+check "a footprint is compared when a run did not log its machine" has "$md" '| 📈 | test | `Job A` | `:machine-unknown:test` |'
+check "nothing else is marked" test "$(grep -cE '^\| [^| ]' "$md")" -eq 2
+run_report "$work/base.json" "$(MACHINE="3 7" row "Job A" :grails-datastore-core:test 37 768 1 1 268)"
+run_report "$work/cur.json" "$(MACHINE="3 7" row "Job A" :grails-datastore-core:test 45 768 1 1 157)"
+"$report" render --baseline "$work/base.json" "$work/cur.json" > "$md"
+check "the same footprints on machines of the same size are compared" has "$md" '| 📉 | test | `Job A` | `:grails-datastore-core:test` | 768 MiB | 45 MiB (6 %) | 145 MiB | 100 MiB | 157 MiB (−111) |'
+run_report "$work/base.json" "$(COMPILES_ID=146 row "Job A" groovyc 204 2048 13 13 1314 root compile)"
+run_report "$work/cur.json" "$(COMPILES_ID=320 row "Job A" groovyc 1878 2048 8 8 2607 root compile)"
+"$report" render --baseline "$work/base.json" "$work/cur.json" > "$md"
+check "a compiler whose heap grew ninefold with other compiles is not marked, but near its limit it still is" \
+    has "$md" '| 🔴 | compile | `Job A` | Groovy compiler, 8 daemons, 12 compiles'
+check "the legend says what is compared only when comparable" bash -c "'$report' legend | grep -qF 'A compiler row is compared only when the same compile tasks ran in both runs' \
+    && '$report' legend | grep -qF 'The *Footprint* is compared only when both runs had a machine with the same memory and processors'"
 
 echo "== Several jobs"
 run_report "$work/base.json" "$(row "Linux" :a:test 100)" "$(row "Windows" :a:test 100)" "$(row "macOS" :a:test 100)"

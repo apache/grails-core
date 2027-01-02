@@ -73,7 +73,8 @@ reduce (inputs | first_match("^(?<dec>(?:\\[[^\\]]*\\])+) (?<msg>.*)$") // empty
         | .tags = (.dec | first_match("\\[(?<t>[^\\]]*)\\]$") | .t | gsub(" "; ""))
         | .ms = (.dec | first_match("\\[(?<m>\\d+)ms\\]") | if . == null then null else .m | tonumber end)) as $l (
   {heapMax: null, peakUsed: null, peakAfterGc: null, peakAfterGcAt: null, lastAfterGc: null, peakCommitted: null,
-   metaspaceCommitted: null, fullPauses: 0, collections: 0, startedAt: null, exited: false, exitUsed: 0, exitCommitted: 0};
+   metaspaceCommitted: null, fullPauses: 0, collections: 0, startedAt: null, exited: false, exitUsed: 0, exitCommitted: 0,
+   cpus: null, memory: null};
   .startedAt //= $l.ms
   # A compiler daemon may have served earlier builds: only what it logged from $since on counts.
   | if $since != null and $l.ms != null and $l.ms < $since and ($l.tags == "gc" or $l.tags == "gc,metaspace") then .
@@ -94,7 +95,12 @@ reduce (inputs | first_match("^(?<dec>(?:\\[[^\\]]*\\])+) (?<msg>.*)$") // empty
       else . end
   elif $l.tags == "gc,init" then
     ($l.msg | first_match("^(Heap )?Max Capacity: (?<n>\\d+)(?<u>[KMG])")) as $m
-    | if $m then .heapMax = kib($m.n; $m.u) else . end
+    | ($l.msg | first_match("^CPUs: \\d+ total, (?<n>\\d+) available")) as $cpus
+    | ($l.msg | first_match("^Memory: (?<n>\\d+)(?<u>[KMG])")) as $memory
+    | if $m then .heapMax = kib($m.n; $m.u)
+      elif $cpus then .cpus = ($cpus.n | tonumber)
+      elif $memory then .memory = kib($memory.n; $memory.u)
+      else . end
   elif $l.tags == "gc,metaspace" then
     ($l.msg | first_match("^GC\\(\\d+\\) Metaspace: \\d+[KMG]\\((?<b>\\d+)(?<bu>[KMG])\\)->\\d+[KMG]\\((?<a>\\d+)(?<au>[KMG])\\)")) as $m
     | if $m then .metaspaceCommitted = top(.metaspaceCommitted; top(kib($m.b; $m.bu); kib($m.a; $m.au))) else . end
@@ -127,7 +133,9 @@ def highest(f): reduce ($workers[] | f) as $x (null; top(.; $x));
   peakAfterGc: highest(.peakAfterGc),
   footprint: highest(.footprint),
   metaspaceCommitted: highest(.metaspaceCommitted),
-  fullPauses: ([$workers[].fullPauses] | add // 0)
+  fullPauses: ([$workers[].fullPauses] | add // 0),
+  cpus: highest(.cpus),
+  memory: highest(.memory)
 }
 EOF
 
@@ -157,7 +165,12 @@ if ($daemons | length) == 0 then empty else
       footprint: highest(.footprint),
       metaspaceCommitted: highest(.metaspaceCommitted),
       fullPauses: ([$daemons[].fullPauses] | add // 0),
+      cpus: highest(.cpus),
+      memory: highest(.memory),
       compiles: ($windows | length),
+      # Which compile tasks ran, as a checksum of their paths: the daemons of two runs did comparable work only when the
+      # same compiles ran in both, and not some of them from the build cache in one.
+      compilesId: ([$windows[].task | strings] | sort | join("\n") | reduce explode[] as $c (0; (. * 31 + $c) % 1000000007)),
       during: (if $top.peakAfterGcAt == null then [] else
         [$windows[] | select(.start != null and .start <= $top.peakAfterGcAt and (.end == null or .end >= $top.peakAfterGcAt)) | .task]
         | sort end)
@@ -183,6 +196,8 @@ def task_record:
      heapMax: (.heapMax | kib), peakUsed: (.peakUsed | kib), peakAfterGc: (.peakAfterGc | kib),
      metaspaceCommitted: (.metaspaceCommitted | kib), footprint: (.footprint | kib), fullPauses: (.fullPauses | count),
      lastAfterGc: (.lastAfterGc | kib), compiles: (.compiles | count),
+     compilesId: (.compilesId | if type == "number" and . >= 0 and . < 1000000007 then floor else null end),
+     cpus: (.cpus | if type == "number" and . >= 1 and . <= 100000 then floor else null end), memory: (.memory | kib),
      during: (if (.during | type) == "array" then [.during[:5][] | task_path | select(. != null)] else [] end)}
   | select(.kind != null and .build != null and .task != null);
 def job_record:
@@ -227,11 +242,18 @@ rows($cur) as $rows
 | (reduce ($base // [])[] as $j ({}; .[$j.job] = true)) as $bjobs
 | (reduce $cur[] as $j ({}; .[$j.job] = true)) as $cjobs
 | [$rows[] | $bidx[key] as $b
-    | (if $b.peakAfterGc != null and .peakAfterGc != null then .peakAfterGc - $b.peakAfterGc else null end) as $delta
-    | (if $b.footprint != null and .footprint != null then .footprint - $b.footprint else null end) as $footDelta
+    # A compiler row is compared only when the same compile tasks ran in both runs: when some of them came from the
+    # build cache, or were up to date, in one run, its daemons did other work.
+    | ($b != null and compiler and (.compilesId == null or .compilesId != $b.compilesId)) as $otherWork
+    # A JVM sizes its heap from the memory of the machine, and a runner label does not always give a machine of the
+    # same size, so the footprint is compared only when both runs logged the same memory and processors.
+    | ($b != null and .cpus != null and $b.cpus != null and (.cpus != $b.cpus or .memory != $b.memory)) as $otherMachine
+    | (if $otherWork then null else $b end) as $same
+    | (if $same.peakAfterGc != null and .peakAfterGc != null then .peakAfterGc - $same.peakAfterGc else null end) as $delta
+    | (if $same.footprint != null and .footprint != null and ($otherMachine | not) then .footprint - $same.footprint else null end) as $footDelta
     | (.peakUsed == null and .peakAfterGc == null) as $empty
     | . + {baseline: $b, delta: $delta, deltaPct: pct($delta; $b.peakAfterGc), limitPct: pct(.peakAfterGc; .heapMax),
-           footDelta: $footDelta,
+           footDelta: $footDelta, otherWork: $otherWork, otherMachine: $otherMachine,
            # A compiler daemon may live on after the build, as a Java compiler daemon does, so it has no exit record
            # to miss; one that collected nothing ran only small compiles.
            nodata: ((compiler | not) and (.workers == 0 or $empty)),
@@ -242,9 +264,9 @@ rows($cur) as $rows
       # More full collections: at least as many more as notable, and at least twice as many.
       def more_full($now; $was): $now != null and $was != null and $now - $was >= $o.notableFullGcs and $now >= 2 * $was;
       . + {near: (.limitPct != null and .limitPct >= $o.near),
-           up: (grew(.delta; .baseline.peakAfterGc) or grew(.footDelta; .baseline.footprint)
-                or more_full(.fullPauses; .baseline.fullPauses)),
-           down: (((grew(.delta; .baseline.peakAfterGc) or grew(.footDelta; .baseline.footprint)
+           up: ((.otherWork | not) and (grew(.delta; .baseline.peakAfterGc) or grew(.footDelta; .baseline.footprint)
+                or more_full(.fullPauses; .baseline.fullPauses))),
+           down: ((.otherWork | not) and ((grew(.delta; .baseline.peakAfterGc) or grew(.footDelta; .baseline.footprint)
                     or more_full(.fullPauses; .baseline.fullPauses)) | not)
                   and ((.delta != null and grew(-.delta; .baseline.peakAfterGc)) or (.footDelta != null and grew(-.footDelta; .baseline.footprint))
                        or more_full(.baseline.fullPauses; .fullPauses)))}
@@ -281,10 +303,12 @@ rows($cur) as $rows
     if (compiler | not) or .removed or .lastAfterGc == null then "–"
     else "\(.lastAfterGc | mib) in use, \((if .heapMax == null then null else .heapMax - .lastAfterGc end) | mib) free" end;
   def footprint_cell:
-    (.footprint | mib) + (if compared and .footDelta != null then " (\(((.footDelta / 1024) | round) | signed))" else "" end);
+    (.footprint | mib) + (if compared and .footDelta != null then " (\(((.footDelta / 1024) | round) | signed))"
+                          elif .otherMachine then " (other machine)" else "" end);
   def change_cell:
     if .removed then "removed"
     elif .new then "new"
+    elif .otherWork then "not compared: other compiles ran"
     elif .delta == null then "–"
     else "\(((.delta / 1024) | round) | signed) MiB (\(.deltaPct // 0 | signed) %)"
       + (if .baseline.fullPauses != .fullPauses then ", \(.baseline.fullPauses) → \(plural(.fullPauses; "full GC"))" else "" end) end;
@@ -372,7 +396,7 @@ Every test JVM that a Gradle \`Test\` task starts, and every compiler daemon tha
 - **Metaspace**: the memory the JVM took for the classes it loaded. The heap limit does not bound it, so classes that are never unloaded make it grow for as long as the JVM runs.
 - **Footprint**: the heap the JVM had taken from the system at its peak plus its metaspace, with its change since the baseline in MiB. It leaves out the code cache, thread stacks, direct buffers and the collector's own structures, so the process is larger still.
 - **At the end**, for a compiler: the heap in use after the last collection of that daemon in the build, and how much of the limit was then free. A log has values only at collections, so this is the value after the last one, and "–" when there was none; nothing forces a collection.
-- **Baseline** and **Change**: the *After GC* of the same row in the same job of the baseline run, and how much it changed, with the full collections of both runs when their number changed. 📈 and 📉 mark a change of the *After GC* or of the *Footprint* of ≥ ${NOTABLE_PERCENT} % and ≥ $(( NOTABLE_KIB / 1024 )) MiB, or of the full collections to at least twice or at most half as many and by ≥ ${NOTABLE_FULL_GCS}; smaller differences are usual between two runs of the same code. The full collections are compared because a JVM at its limit keeps its *After GC* when its tests grow, and needs more full collections instead. 🆕 is a test task the baseline job did not have, ➖ one it had that this run does not; a compiler is neither, as its compiles may come from the build cache in one run and not in the other.
+- **Baseline** and **Change**: the *After GC* of the same row in the same job of the baseline run, and how much it changed, with the full collections of both runs when their number changed. 📈 and 📉 mark a change of the *After GC* or of the *Footprint* of ≥ ${NOTABLE_PERCENT} % and ≥ $(( NOTABLE_KIB / 1024 )) MiB, or of the full collections to at least twice or at most half as many and by ≥ ${NOTABLE_FULL_GCS}; smaller differences are usual between two runs of the same code. The full collections are compared because a JVM at its limit keeps its *After GC* when its tests grow, and needs more full collections instead. A compiler row is compared only when the same compile tasks ran in both runs: when some came from the build cache, or were up to date, in one of them, its daemons did other work. The *Footprint* is compared only when both runs had a machine with the same memory and processors, as a JVM sizes its heap from the memory, and a runner label does not always give a machine of the same size. 🆕 is a test task the baseline job did not have, ➖ one it had that this run does not; a compiler is neither, as its compiles may come from the build cache in one run and not in the other.
 - ⚠️ counts the test JVMs that ended without the summary a JVM logs when it exits: killed (by the system for lack of memory, or at a timeout) or crashed. Their values reach up to the point they ended. A compiler daemon may live on after the build, as a Java compiler daemon does, so it is not counted. ❔ is a task that started no test JVM.
 - **Order**: the rows compared with the baseline come first, the largest increase of the *After GC* first, in MiB and then in percent, so the decreases come last among them; then the rows without a baseline value, those near their limit first. A table cut to fit a comment keeps this order, and lists below it the rows near their limit that the cut left out.
 
