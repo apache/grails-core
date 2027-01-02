@@ -18,3 +18,5 @@ under the License.
 ////
 
 This section is for advanced users and those who are interested in how Grails integrates with and builds on the https://spring.io/[Spring Framework]. It is also useful for link:plugins.html[plugin developers] considering doing runtime configuration Grails.
+
+How an application has Spring look for `@EventListener` methods only on the beans whose classes declare one, and why the listeners of controllers are then not registered, is described in <<eventListenerPreCheck,Looking for Event Listeners Only Where There Can Be One>>, with the other <<deploymentFasterStartup,faster startup settings>>.

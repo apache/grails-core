@@ -17,7 +17,7 @@ specific language governing permissions and limitations
 under the License.
 ////
 
-An application does most of the work of its start on one thread, the thread that starts it. The settings on this page hand parts of that work to threads of their own, which do it while the thread that starts the application goes on with the rest of the start. They complement <<deploymentAot,ahead-of-time processing>> and <<deploymentAotCache,ahead-of-time caching>>, which move work from the start to the build. They take effect wherever the application starts: under `./gradlew bootRun` in development as well as from its executable archive or in a servlet container.
+An application does most of the work of its start on one thread, the thread that starts it. The settings on this page take work off that thread: most hand parts of it to threads of their own, which do it while the thread that starts the application goes on with the rest of the start, and one leaves out work that finds nothing. They complement <<deploymentAot,ahead-of-time processing>> and <<deploymentAotCache,ahead-of-time caching>>, which move work from the start to the build. They take effect wherever the application starts: under `./gradlew bootRun` in development as well as from its executable archive or in a servlet container.
 
 *Every setting on this page is off by default.* An application that turns none of them on does this work on the thread that starts it. Each section below says what the setting asks of the application; turn a setting on only once the application meets that.
 
@@ -44,6 +44,11 @@ An application does most of the work of its start on one thread, the thread that
 |Database migration plugin
 |`false`
 |The change logs of the update on start are parsed on a thread of their own from when their data source is created.
+
+|<<eventListenerPreCheck,`grails.spring.eventListeners.preCheck`>>
+|Grails
+|`false`
+|Spring looks for `@EventListener` methods only on the beans whose classes declare one, and the listeners of controllers are not registered.
 |===
 
 Without any setting, Grails also leaves out some work of every start, such as Groovy's lookup of custom metaclasses. `grails.groovy.customMetaClassLookup`, listed in <<builtInOptions,Built-in Properties>>, only keeps that lookup on for an application that needs it.
@@ -56,12 +61,13 @@ Measure before turning anything on. The startup report of the `grails-startup-pr
 * `Reading the change logs`, a task within the update on start of the database migration plugin, `Running database migrations`, is mostly the parsing that `grails.plugin.databasemigration.parseChangeLogsInBackground` moves to another thread. It is worth turning on in an application that updates its database on start and has many Groovy change logs.
 * The creation of the metaclasses is not reported without `grails.groovy.metaClassWarmup`, since it is spread over the reading of the artefacts' static properties and the mapping of the domain classes. It is worth trying in an application with thousands of artefact classes.
 * A bean high in the slowest beans that no other bean needs while the start goes on is a candidate for background initialization.
+* Spring's search for `@EventListener` methods, which `grails.spring.eventListeners.preCheck` narrows, is not a task of the startup report. The `startup` endpoint of Spring Boot Actuator lists it as Spring's `spring.beans.smart-initialize` step of the bean `org.springframework.context.event.internalEventListenerProcessor`. It is worth trying in an application with many controllers, services and tag libraries, once no controller declares an `@EventListener` method.
 
 Turn the settings on one at a time and compare the reports. Work the start never waits for takes nothing from the time the start takes, while work the start waits for saves only the part of it that ran before the wait began. The `waits` of the report, and its `waitedMillis`, say how long the start waited for each, and `elapsedMillis` how long the start took (see <<startupProgressParallel,Work Running in Parallel>>). A setting whose work the start waits for from the moment it begins saves nothing, and only takes processor time from the rest of the start.
 
 === Checking That a Setting Is in Use
 
-Each setting shows its work in the startup report as the work of a thread other than the one that starts the application: on the progress page, in a lane of that thread, and in the JSON report under `parallel.tasks`, with the name of the thread in `thread`:
+Each setting that hands work to another thread shows it in the startup report as the work of that thread: on the progress page, in a lane of the thread, and in the JSON report under `parallel.tasks`, with the name of the thread in `thread`:
 
 [cols="2,3,3",options="header"]
 |===
@@ -85,9 +91,13 @@ Each setting shows its work in the startup report as the work of a thread other 
 |`grails.plugin.databasemigration.parseChangeLogsInBackground`
 |`Parsing the change logs`, or `Parsing the change logs of dataSource_<name>` for a data source other than the default one
 |`database-migration-changelog-dataSource`, or `database-migration-changelog-dataSource_<name>`
+
+|`grails.spring.eventListeners.preCheck`
+|None. At debug level the application logs `Left <n> of <m> beans to Spring's search for @EventListener methods: the classes of <k> declare none, and <x> were excluded`, and at warn level each listener it does not register.
+|The thread that starts the application
 |===
 
-When the work of a setting is reported as a task of the thread that starts the application, or not at all, the setting is off, or the work was done on the starting thread for one of the reasons its section gives under _When It Falls Back_. Without the `grails-startup-progress` module, the `startup` endpoint of Spring Boot Actuator, when the application records its start for it, lists the same tasks as `grails.startup.task` steps, each tagged with its `description` and the `thread` it ran on.
+When the work of a setting that hands it to another thread is reported as a task of the thread that starts the application, or not at all, the setting is off, or the work was done on the starting thread for one of the reasons its section gives under _When It Falls Back_. Without the `grails-startup-progress` module, the `startup` endpoint of Spring Boot Actuator, when the application records its start for it, lists the same tasks as `grails.startup.task` steps, each tagged with its `description` and the `thread` it ran on.
 
 [[backgroundInit]]
 === Creating Beans in the Background
@@ -314,3 +324,134 @@ Nothing is parsed in the background for a data source that is not created before
 ==== On the Startup Progress Page
 
 The parsing is shown as the task `Parsing the change logs`, or `Parsing the change logs of dataSource_<name>` for a data source other than the default one, in the lane of its thread, `database-migration-changelog-dataSource` or `database-migration-changelog-dataSource_<name>`, and in red, with its exception, when it failed. The update waiting for it, before the update begins, is shown as a wait of the thread that starts the application. When the update takes the change logs parsed in the background, its own `Reading the change logs` task no longer parses them.
+
+[[eventListenerPreCheck]]
+=== Looking for Event Listeners Only Where There Can Be One
+
+Once the singletons of the application context are created, Spring looks for the methods annotated with `@EventListener`, or with an annotation that carries it, such as `@TransactionalEventListener`, and registers a listener for each. It looks at every bean: for each, at every method of the bean's class, of its superclasses and of its interfaces, and for each method at the methods it overrides. With `grails.spring.eventListeners.preCheck`, the application first checks whether any method the class of a bean declares, or a superclass or an interface of it declares, carries `@EventListener` or an annotation that carries it at any depth, and leaves the beans whose class has none out of Spring's search:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    spring:
+        eventListeners:
+            preCheck: true
+----
+
+Like any setting, it can also be given as a system property, such as `-Dgrails.spring.eventListeners.preCheck=true`, or as the environment variable `GRAILS_SPRING_EVENTLISTENERS_PRECHECK`.
+
+[cols="1,4"]
+|===
+|Setting
+|`grails.spring.eventListeners.preCheck`, and `grails.spring.eventListeners.excludedArtefactTypes`, the artefact types whose listeners are not registered with it (see <<eventListenerExclusions,Choosing What Is Left Out>>).
+
+|Default
+|`false`. `grails.spring.eventListeners.excludedArtefactTypes` defaults to `Controller`; an empty list leaves out none.
+
+|Module
+|Grails, which lists both settings in <<builtInOptions,Built-in Properties>>.
+|===
+
+Spring's search cannot find a listener on a class the check leaves out, because each method it looks at, and each method it looks at the annotations of, is declared there. The same listeners are therefore registered, in the same order, with or without the check, except those of the artefact types the setting leaves out: by default, the listeners of Grails controllers are not registered, and a warning names each (see <<eventListenerControllers,Listeners on Controllers>>). Everything else about the listeners is Spring's: a listener that is registered is registered by Spring's own processor, with its conditions, its order and the event types it declares. Nothing runs on another thread: the check runs where Spring's search runs, on the thread that starts the application.
+
+==== When It Helps
+
+The classes of the artefacts of a Grails application have many methods, and implement many interfaces through the traits Grails gives them, so in an application with many controllers, services and tag libraries Spring's search takes a noticeable part of the start, although almost none of these classes has a listener. The check reads the methods of each class and interface once, so the classes that implement the same traits share the work. The duration of Spring's `spring.beans.smart-initialize` step of the bean `org.springframework.context.event.internalEventListenerProcessor`, which the `startup` endpoint of Spring Boot Actuator lists, tells how long the search takes with the setting and without it.
+
+==== What the Application Must Not Do
+
+No bean of an artefact type `grails.spring.eventListeners.excludedArtefactTypes` lists, which is a controller by default, may rely on its `@EventListener` methods being registered: with the setting they are not. Move such a listener to a service or another bean, as <<eventListenerControllers,Listeners on Controllers>> explains, or have it registered with the list or a filter, as <<eventListenerExclusions,Choosing What Is Left Out>> explains.
+
+==== When Its Work Fails
+
+The check never leaves out a bean it cannot tell about: a class or an annotation it cannot read is left to Spring's search, and a bean whose class cannot be resolved is left out only as Spring's own processor leaves it out. A filter that throws, described in <<eventListenerExclusions,Choosing What Is Left Out>>, stops the startup on the thread that starts the application, with a `BeanInitializationException` that names the bean and the filter.
+
+==== When It Falls Back
+
+Spring's own processor is kept, and the setting has no effect:
+
+* when the application or a library declares an event listener processor in place of Spring's, under Spring's bean name, or Spring's processor is created by a supplier or a factory method, or has already been created
+* when the application context registers no event listener processor
+* while the application is processed ahead of time, when it runs on what that generated, or in a native image
+
+An entry of `grails.spring.eventListeners.excludedArtefactTypes` that is not an artefact type of the application leaves nothing out. A unit test whose configuration turns the setting on, with `doWithConfig`, looks for listeners as an application does, and asks the filters it declares as beans.
+
+==== On the Startup Progress Page
+
+The check runs on the thread that starts the application, so it has no task or lane of its own: the time it saves shows in how long the start takes. At debug level the application logs how many beans it left to Spring's search, as `Left <n> of <m> beans to Spring's search for @EventListener methods: the classes of <k> declare none, and <x> were excluded`.
+
+[[eventListenerControllers]]
+==== Listeners on Controllers
+
+With the setting, the `@EventListener` methods of controllers are not registered, and for each controller that declares one, the application logs a warning that names the methods and the setting that registers them:
+
+----
+The @EventListener methods com.example.BookController.onBookSaved(BookSavedEvent) of bean 'com.example.BookController' are not registered: it is a Grails Controller artefact, and grails.spring.eventListeners.excludedArtefactTypes lists Controller. Handle these events in a service or another bean, or remove Controller from grails.spring.eventListeners.excludedArtefactTypes to register them.
+----
+
+The warning is logged once for each class, and names only the methods Spring's own search would have registered.
+
+Controllers are left out by default because of what Spring does with a listener on a controller without the setting:
+
+* A controller is a singleton that is created lazily, when it is first needed, unless it declares otherwise. The listener's bean is looked up each time the event is published, so the first event creates the controller, wherever and whenever it is published: while the application starts, on a background thread, or in a request for another controller. That controller is then kept, and used for every request as well. A controller whose scope is `prototype`, declared with `static scope = 'prototype'` or with `grails.controllers.defaultScope`, is created anew for each event, and that instance is never used for a request.
+* The listener does not run in a request of its own. An event published at start or from a background thread has no request bound at all: a listener that reads `params`, or anything else of the request, such as `request`, `response`, `session` or `flash`, then fails with an `IllegalStateException` (`No thread-bound request found`), which is thrown to the code that published the event. An event published while a request is handled, such as from a service an action calls, runs the listener with that request bound, so the listener reads the parameters of whichever action published the event.
+* An action is a request handler: its parameters are bound from the request, and what it returns is rendered as the response. A listener method takes the event and returns nothing the request sees.
+
+Handle an event in a service, or in a bean declared for it, and call that service from the controller where a request needs the result.
+
+Leaving out the controllers saves no time beyond the check: a controller that declares no listener is left out by the check whatever the list says, so the list changes only what happens to the listeners of a controller that declares one. The default says where listeners belong; it is not a further saving.
+
+[[eventListenerExclusions]]
+==== Choosing What Is Left Out
+
+`grails.spring.eventListeners.excludedArtefactTypes` lists the artefact types whose listeners are not registered. It defaults to `Controller`; each entry is the name of an artefact type, such as `Controller`, `Service`, `TagLib` or `Interceptor`, in any case, and names the classes the application registered as artefacts of that type. A Spring MVC class annotated with `@Controller` that is not a Grails controller is not one of them. To register the listeners of controllers as well, and keep the check:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    spring:
+        eventListeners:
+            preCheck: true
+            excludedArtefactTypes: []
+----
+
+The setting takes artefact types rather than classes or packages, because a class without a listener is already left out by the check: listing it would change nothing, and listing a class that has a listener would only drop its listener.
+
+To decide in code, declare a bean that implements `grails.boot.config.EventListenerBeanFilter`, as an application or a plugin declares any other bean. The application asks the filters only about the beans whose class can have a listener, one after the other, in the order `@Order` or `Ordered` gives them: the first is given what the setting decided for the bean, each one after it what the one before it returned, and what the last one returns is final. A filter can therefore leave out a bean the setting registers the listeners of, or register those of a bean the setting leaves out:
+
+[source,groovy]
+.src/main/groovy/com/example/LegacyListenerFilter.groovy
+----
+package com.example
+
+import groovy.transform.CompileStatic
+
+import grails.boot.config.EventListenerBeanFilter
+
+@CompileStatic
+class LegacyListenerFilter implements EventListenerBeanFilter {
+
+    @Override
+    boolean include(String beanName, Class<?> beanClass, boolean included) {
+        // the listeners of this controller are registered, those of the legacy listeners are not
+        if (beanClass.is(AuditController)) {
+            return true
+        }
+        beanClass.name.startsWith('com.example.legacy.') ? false : included
+    }
+}
+----
+
+[source,groovy]
+.grails-app/conf/spring/resources.groovy
+----
+beans = {
+    legacyListenerFilter(com.example.LegacyListenerFilter)
+}
+----
+
+The listeners of a bean a filter leaves out are not registered, and a warning names them and the filter. Write filters statically compiled, as above: a filter is given the class of every bean that can have a listener, and a dynamically dispatched call on a `Class` creates the Groovy metaclass of the class it is made on. Without the setting, Spring registers the listeners of every bean and the filters are not asked.
+
+Other code that searches the methods of many classes for an annotation can use the same check: `grails.util.MethodAnnotationCandidates` tells whether any method declared in the hierarchy of a class carries a given annotation, or one that carries it.
