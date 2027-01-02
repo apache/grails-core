@@ -1252,6 +1252,14 @@ Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document th
 - `grails.mongodb.requireEmbeddedValueForNegation: true` leaves that owner out, as Hibernate does; `false` is the default in Grails 7 and 8 and keeps the previous result; Grails 9 turns it on and Grails 10 removes it. Search for `ne`, `not`, `notIn` and `!=` on embedded properties before turning it on. An owner whose embedded value exists with the property unset still matches.
 - With or without the setting: a `not` or an `or` inside an embedded block now returns the owners that satisfy it instead of none, a subquery inside an association block is run, and `eqProperty` and the other property comparisons inside an embedded block now throw `UnsupportedOperationException` where they matched no owner.
 
+## GORM for MongoDB: a compound index gets its `indexAttributes` in every database
+
+- With more than one connection (such as `grails.mongodb.connections`), each connection builds the indexes from the same mapping, the named connections before the default one, and reading a `compoundIndex`'s `indexAttributes` took them out of the mapping. So only the first database got options such as `unique: true`; the default connection's database got the index without them. As of 7.0.19 every database gets the index as declared, as with one connection. Applications with one connection are not affected.
+- Search the mappings for `compoundIndex` with `indexAttributes` in an application with more than one connection.
+- A database without the index gets it with its options. A `unique` index over documents with the same values for its keys fails the start with `DuplicateKeyException`, as with one connection: remove those documents first.
+- A database that already holds the index without its options keeps it; the start logs `Failed to create compound index for entity [...]` with `IndexKeySpecsConflict` and continues. Drop that index (`db.<collection>.dropIndex(...)`) and remove documents it would refuse to get it with its options on the next start.
+- No setting keeps the earlier result, which contradicted the mapping. To start without the error, drop the index, or remove from `indexAttributes` the options the existing index does not have.
+
 # After the Upgrade
 
 ## Verification Checklist
