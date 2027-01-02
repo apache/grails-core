@@ -23,6 +23,7 @@ import jakarta.persistence.criteria.Predicate;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 
+import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.query.Query;
 
 /**
@@ -35,6 +36,10 @@ class PropertyNameCriterionHandler implements InternalCriterionHandler<Query.Pro
         JpaQueryContext fromsByProvider = context.getQueryContext();
         HibernateCriteriaBuilder criteriaBuilder = context.getCriteriaBuilder();
         Expression<?> propertyPath = fromsByProvider.getFullyQualifiedExpression(c.getProperty());
+        if (propertyPath == null) {
+            throw new ConfigurationException("Cannot use property criteria on non-existent property [" + c.getProperty() + "] of class [" +
+                    context.getEntity().getJavaClass().getName() + "]");
+        }
         if (((Object) c) instanceof Query.IsNull) {
             return criteriaBuilder.isNull(propertyPath);
         } else if (((Object) c) instanceof Query.IsNotNull) {

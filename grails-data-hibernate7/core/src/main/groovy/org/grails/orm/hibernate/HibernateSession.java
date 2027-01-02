@@ -50,6 +50,8 @@ import org.hibernate.proxy.HibernateProxy;
 import org.hibernate.query.MutationQuery;
 import org.hibernate.type.CollectionType;
 import org.hibernate.type.OneToOneType;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.convert.ConversionService;
@@ -98,6 +100,8 @@ import org.grails.orm.hibernate.query.MutationHqlQuery;
  */
 @SuppressWarnings({"rawtypes", "PMD.DataflowAnomalyAnalysis", "PMD.AvoidDuplicateLiterals"})
 public class HibernateSession extends AbstractAttributeStoringSession implements QueryAliasAwareSession {
+
+    private static final Logger LOG = LoggerFactory.getLogger(HibernateSession.class);
 
     /**
      * The number of identifiers that a delete by identifiers deletes with one statement, below the number of
@@ -345,6 +349,10 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
     public long deleteAll(final QueryableCriteria criteria) {
         rejectPagination(criteria, "deleteAll()");
         return getHibernateTemplate().execute((GrailsHibernateTemplate.HibernateCallback<Integer>) session -> {
+            if (comparesWithInstances(criteria.getPersistentEntity(), criteria.getCriteria())) {
+                rejectWhatTheStatementRejects(criteria.getPersistentEntity(), criteria.getCriteria(), null);
+                return modifyByIdentifiers(session, criteria, null);
+            }
             JpaQueryBuilder builder = new JpaQueryBuilder(criteria);
             builder.setConversionService(getMappingContext().getConversionService());
             builder.setHibernateCompatible(true);
@@ -357,6 +365,7 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
                 return modifyByIdentifiers(session, criteria, null);
             }
 
+            warnTextOrderedBySubquery(criteria.getPersistentEntity(), criteria.getCriteria());
             var query = createMutationQuery(session, jpaQueryInfo);
 
             HqlQueryContext ctx = HqlQueryContext.prepare(criteria.getPersistentEntity(), jpaQueryInfo.getQuery(), null, null, null, new HashMap<>(), false, true);
@@ -531,6 +540,93 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             changed += result;
         }
         return changed;
+    }
+
+    /**
+     * Whether the criteria compare an association with the instances of a subquery of the entity that the association
+     * targets, by {@code eq} or {@code ne} without a projection. The update and delete statements cannot express that,
+     * so the instances are selected first, as a query of the criteria selects them.
+     */
+    private boolean comparesWithInstances(PersistentEntity entity, List<Query.Criterion> criteria) {
+        for (Query.Criterion criterion : criteria) {
+            if (criterion instanceof Query.Junction junction && comparesWithInstances(entity, junction.getCriteria())) {
+                return true;
+            }
+            if ((criterion instanceof Query.Equals || criterion instanceof Query.NotEquals) &&
+                    ((Query.PropertyCriterion) criterion).getValue() instanceof QueryableCriteria<?> subquery &&
+                    subquery.getProjections().isEmpty() &&
+                    entity.getPropertyByName(((Query.PropertyCriterion) criterion).getProperty()) instanceof Association<?> association &&
+                    association.getAssociatedEntity() != null &&
+                    sameHierarchy(association.getAssociatedEntity().getJavaClass(), subquery.getPersistentEntity().getJavaClass())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Builds the statement of the criteria without their instance comparisons, which the statement cannot express, so
+     * that what else it cannot be built from, or an assignment that is not valid, fails as it does without them, also
+     * when no instance is selected.
+     */
+    private void rejectWhatTheStatementRejects(PersistentEntity entity, List<Query.Criterion> criteria,
+            Map<String, Object> properties) {
+        JpaQueryBuilder builder = new JpaQueryBuilder(entity, withoutInstanceComparisons(entity, criteria));
+        builder.setConversionService(getMappingContext().getConversionService());
+        builder.setHibernateCompatible(true);
+        if (properties == null) {
+            builder.buildDelete();
+        }
+        else {
+            builder.buildUpdate(properties);
+        }
+    }
+
+    private List<Query.Criterion> withoutInstanceComparisons(PersistentEntity entity, List<Query.Criterion> criteria) {
+        List<Query.Criterion> others = new ArrayList<>(criteria.size());
+        for (Query.Criterion criterion : criteria) {
+            if (criterion instanceof Query.Junction junction) {
+                Query.Junction copy = junction instanceof Query.Negation ? new Query.Negation() :
+                        junction instanceof Query.Disjunction ? new Query.Disjunction() : new Query.Conjunction();
+                withoutInstanceComparisons(entity, junction.getCriteria()).forEach(copy::add);
+                others.add(copy);
+            }
+            else if (comparesWithInstances(entity, Collections.singletonList(criterion))) {
+                others.add(new Query.IsNotNull(((Query.PropertyCriterion) criterion).getProperty()));
+            }
+            else {
+                others.add(criterion);
+            }
+        }
+        return others;
+    }
+
+    private static boolean sameHierarchy(Class<?> target, Class<?> selected) {
+        return target.isAssignableFrom(selected) || selected.isAssignableFrom(target);
+    }
+
+    /**
+     * Logs that the statement of an update or a delete compares a text property by order with a subquery as the text
+     * of the criteria object, not with its results.
+     */
+    private static void warnTextOrderedBySubquery(PersistentEntity entity, List<Query.Criterion> criteria) {
+        for (Query.Criterion criterion : criteria) {
+            if (criterion instanceof Query.Junction junction) {
+                warnTextOrderedBySubquery(entity, junction.getCriteria());
+            }
+            else if (criterion instanceof Query.PropertyCriterion comparison &&
+                    comparison.getValue() instanceof QueryableCriteria<?> subquery) {
+                boolean byOrder = criterion instanceof Query.GreaterThan || criterion instanceof Query.GreaterThanEquals ||
+                        criterion instanceof Query.LessThan || criterion instanceof Query.LessThanEquals;
+                PersistentProperty<?> property = entity.getPropertyByName(comparison.getProperty());
+                if (byOrder && property != null && property.getType() == String.class) {
+                    LOG.warn("An updateAll or deleteAll of [{}] compares [{}] by order with a subquery. It compares with " +
+                            "the text of the criteria object and not with the results of the subquery, so it can write " +
+                            "all instances or none", entity.getName(), comparison.getProperty());
+                }
+                warnTextOrderedBySubquery(subquery.getPersistentEntity(), subquery.getCriteria());
+            }
+        }
     }
 
     private boolean hasRequestedSubqueryJoin(List<Query.Criterion> criteria) {
@@ -791,12 +887,17 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
                 properties.put(GormProperties.LAST_UPDATED, timestampProvider.createTimestamp(type));
             }
 
+            if (comparesWithInstances(targetEntity, criteria.getCriteria())) {
+                rejectWhatTheStatementRejects(targetEntity, criteria.getCriteria(), properties);
+                return modifyByIdentifiers(session, criteria, properties);
+            }
             JpaQueryInfo built = builder.buildUpdate(properties);
             if (hasRequestedSubqueryJoin(criteria.getCriteria()) || joinsSiblingTable(criteria)) {
                 return modifyByIdentifiers(session, criteria, properties);
             }
             JpaQueryInfo jpaQueryInfo = new JpaQueryInfo(applyRequestedJoins(built.getQuery(), criteria), built.getParameters());
 
+            warnTextOrderedBySubquery(targetEntity, criteria.getCriteria());
             var query = createMutationQuery(session, jpaQueryInfo);
 
             HqlQueryContext ctx = HqlQueryContext.prepare(targetEntity, jpaQueryInfo.getQuery(), null, null, null, new HashMap<>(), false, true);
