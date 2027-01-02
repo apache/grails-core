@@ -219,6 +219,51 @@ databaseChangeLog = {
         type = BIGINT'''
     }
 
+    void 'a change log is built as a plain script when the class loader it is compiled with cannot see the plugin'() {
+        given:
+        ClassLoader previous = Thread.currentThread().contextClassLoader
+        Thread.currentThread().contextClassLoader = new ClassLoader(previous) {
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                if (name == DatabaseChangeLogScript.name) {
+                    throw new ClassNotFoundException(name)
+                }
+                super.loadClass(name, resolve)
+            }
+        }
+
+        when:
+        String built = null
+        ConstructedThrowables constructed = ConstructedThrowables.during {
+            built = render(parse('''
+databaseChangeLog = {
+    changeSet(author: 'a', id: '1') {
+        createTable(tableName: 'book') {
+            column(name: 'id', type: 'BIGINT')
+        }
+    }
+}
+'''))
+        }
+
+        then: 'the elements reach the builder through the missing method handling of a plain script'
+        constructed.count(MissingPropertyException) > 0
+
+        and:
+        built == '''databaseChangeLog
+  changeSet
+    author = a
+    id = 1
+    createTable
+      tableName = book
+      column
+        name = id
+        type = BIGINT'''
+
+        cleanup:
+        Thread.currentThread().contextClassLoader = previous
+    }
+
     void 'the data source name and application context are given to Groovy changes and preconditions'() {
         given:
         ChangeLogParameters parameters = new ChangeLogParameters()
