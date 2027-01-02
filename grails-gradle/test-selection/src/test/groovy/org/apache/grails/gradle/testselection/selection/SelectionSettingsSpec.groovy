@@ -163,6 +163,86 @@ class SelectionSettingsSpec extends Specification {
         none.expandChanges(new File('.'), null, changes).is(changes)
     }
 
+    void 'a default defaultsOff lists no longer decides, and the build\'s own patterns still do'() {
+        given:
+        SelectionSettings grails = new SelectionSettings(conventions: [new GrailsSelectionConventions()], ignorablePaths: ['etc/**'],
+                fullRunPaths: ['test-support/**'])
+
+        expect:
+        grails.isIgnorable('README.md')
+        grails.isFullRunPath('build.gradle')
+        grails.isFullRunPath('app/grails-app/conf/application.yml')
+
+        when:
+        grails.defaultsOff.addAll([SelectionSettings.IGNORABLE_PATHS, SelectionSettings.FULL_RUN_PATHS, GrailsSelectionConventions.FULL_RUN_PATHS_DEFAULT])
+
+        then:
+        !grails.isOn(SelectionSettings.IGNORABLE_PATHS)
+        grails.isOn(SelectionSettings.RESOURCE_DIRECTORIES)
+        !grails.isIgnorable('README.md')
+        !grails.isFullRunPath('build.gradle')
+        !grails.isFullRunPath('app/grails-app/conf/application.yml')
+        grails.isIgnorable('etc/deploy.sh')
+        grails.isFullRunPath('test-support/Fixtures.groovy')
+    }
+
+    void 'conventions with a name are one default, and conventions with parts one default per part'() {
+        given:
+        SelectionSettings with = new SelectionSettings(conventions: [new WipConventions(), new DraftConventions(), new GrailsSelectionConventions()])
+
+        expect:
+        with.activeConventions()*.getClass()*.simpleName ==
+                ['WipConventions', 'DraftConventions', 'FullRunPaths', 'AddedInterceptors', 'Views', 'BrowserResources', 'Templates']
+        with.isIgnorable('notes/plan.wip')
+        with.knownDefaults() == (SelectionSettings.DEFAULTS + ['wip', 'grails-full-run-paths', 'grails-added-interceptors', 'grails-views',
+                                                               'grails-browser-resources', 'grails-templates']) as Set
+
+        when:
+        with.defaultsOff.addAll(['wip', GrailsSelectionConventions.TEMPLATES, GrailsSelectionConventions.VIEWS])
+
+        then:
+        with.activeConventions()*.getClass()*.simpleName == ['DraftConventions', 'FullRunPaths', 'AddedInterceptors', 'BrowserResources']
+        !with.isIgnorable('notes/plan.wip')
+        with.isIgnorable('notes/plan.draft')
+        with.conventionRules()*.getClass()*.simpleName == ['GrailsAddedInterceptorRule', 'BrowserResourceRule']
+        with.unknownDefaultsOff().isEmpty()
+
+        and: 'conventions have neither a name nor parts by default'
+        new DraftConventions().name == null
+        new DraftConventions().parts.isEmpty()
+    }
+
+    void 'the names of the defaults that are off survive serialization'() {
+        given:
+        SelectionSettings original = new SelectionSettings(conventions: [new GrailsSelectionConventions()],
+                defaultsOff: [SelectionSettings.NAMED_TESTS, GrailsSelectionConventions.VIEWS] as Set)
+
+        when:
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream()
+        new ObjectOutputStream(bytes).withCloseable { ObjectOutputStream out -> out.writeObject(original) }
+        SelectionSettings copy = (SelectionSettings) new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray())).readObject()
+
+        then:
+        copy == original
+        copy.defaultsOff == [SelectionSettings.NAMED_TESTS, GrailsSelectionConventions.VIEWS] as Set
+        copy.conventionRules()*.getClass()*.simpleName == ['GrailsAddedInterceptorRule', 'BrowserResourceRule']
+        new SelectionSettings(defaultsOff: [SelectionSettings.NAMED_TESTS] as Set) != new SelectionSettings()
+    }
+
+    /** Work in progress nobody reads, a default a build can turn off. */
+    static class WipConventions extends SelectionConventions {
+
+        @Override
+        String getName() {
+            'wip'
+        }
+
+        @Override
+        List<String> getIgnorablePaths() {
+            ['**/*.wip']
+        }
+    }
+
     /** Draft notes nobody reads. */
     static class DraftConventions extends SelectionConventions {
 

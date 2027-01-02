@@ -40,11 +40,14 @@ import org.apache.grails.gradle.testselection.selection.TestSelector
  *   contains the index's commit), the change is diffed from that merge base and the index selects without the ancestry
  *   check below; on a tie the base ref wins when the check passes there.</li>
  *   <li>Otherwise an index built from a commit that is not an ancestor of the base ref's merge base (or of HEAD, when
- *   the base ref is not in the checkout) describes other code, and everything runs.</li>
+ *   the base ref is not in the checkout) describes other code, and everything runs, unless
+ *   {@link SelectionSettings#INDEX_ANCESTRY} is off.</li>
  *   <li>When it is an ancestor, the change is diffed from the index's commit, not from the merge base: everything that
  *   changed since the index was built is selected, the commits of the base branch between the two included, since
  *   what they changed about which tests reach which classes is not in the index. On the base branch itself the merge
- *   base is HEAD, and the change since the index is selected the same way.</li>
+ *   base is HEAD, and the change since the index is selected the same way. With
+ *   {@link SelectionSettings#CHANGES_SINCE_INDEX} off, the change is diffed from the merge base instead, when the base
+ *   ref is in the checkout.</li>
  *   <li>The changes are {@code git diff --name-status -M --relative} against the base, which includes the working tree,
  *   plus the untracked files as additions. Paths are relative to the build's root directory, also when it is not the
  *   root of the git repository.</li>
@@ -53,7 +56,7 @@ import org.apache.grails.gradle.testselection.selection.TestSelector
  * <p>With {@link #changes} set, git is not used at all: the listed changes are selected against the index as they
  * are.</p>
  *
- * <p>Before the rules run, the {@link SelectionSettings#conventions} widen the changes (see
+ * <p>Before the rules run, the {@link SelectionSettings#activeConventions() conventions} widen the changes (see
  * {@link SelectionConventions#expandChanges}).</p>
  *
  * <p>The changes are those of the whole checkout; {@link TestSelector} leaves out the ones in the projects of other
@@ -146,14 +149,20 @@ class SelectionPlanner {
             note = "; merge base ${abbreviate(base)} is on ${onCandidate.ref}, selected with the index from ${abbreviate(index.commit)}".toString()
         } else {
             String mergeBase = onBase?.commit
-            if (!isAncestor(index.commit, mergeBase ?: 'HEAD')) {
+            if (settings.isOn(SelectionSettings.INDEX_ANCESTRY) && !isAncestor(index.commit, mergeBase ?: 'HEAD')) {
                 String of = mergeBase ? "the merge base ${mergeBase}" : "HEAD, and ${ref} is not in this checkout"
                 return full("index commit ${index.commit} is not an ancestor of ${of}; rebuild the index or rebase".toString(), mergeBase ?: head, head)
             }
-            // what the base branch changed between the index and the merge base is not in the index either: which tests
-            // reach a class it changed, or a class it added, may differ from what the index says, so it is selected too
-            base = index.commit
-            note = indexBaseNote(ref, mergeBase, head)
+            if (mergeBase != null && !settings.isOn(SelectionSettings.CHANGES_SINCE_INDEX)) {
+                base = mergeBase
+                note = mergeBase == index.commit ? '' : "; diffed from the merge base ${abbreviate(mergeBase)}, not from the index commit ${abbreviate(index.commit)}".toString()
+            } else {
+                // what the base branch changed between the index and the merge base is not in the index either: which
+                // tests reach a class it changed, or a class it added, may differ from what the index says, so it is
+                // selected too
+                base = index.commit
+                note = indexBaseNote(ref, mergeBase, head)
+            }
         }
 
         List<ChangedFile> found = ChangedFile.parseAll(git.run(NO_PATH_QUOTING + ['diff', '--name-status', '-M', '--relative', '--no-color', base]))
@@ -170,7 +179,7 @@ class SelectionPlanner {
 
     private TestSelection select(List<ChangedFile> listed, String base, String head) {
         List<ChangedFile> expanded = listed
-        for (SelectionConventions conventions : settings.conventions) {
+        for (SelectionConventions conventions : settings.activeConventions()) {
             expanded = conventions.expandChanges(rootDir, layout, expanded)
         }
         new TestSelector(index, layout, settings, groups).select(expanded, base, head)

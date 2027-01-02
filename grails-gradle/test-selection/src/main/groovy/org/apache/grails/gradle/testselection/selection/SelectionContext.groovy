@@ -99,8 +99,11 @@ class SelectionContext {
         classes
     }
 
-    /** The indexed tests named after the class. */
+    /** The indexed tests named after the class; none when {@link SelectionSettings#NAMED_TESTS} is off. */
     Set<String> testsNamedAfter(String className) {
+        if (!settings.isOn(SelectionSettings.NAMED_TESTS)) {
+            return Collections.<String> emptySet()
+        }
         index.tests.keySet().findAll { String test -> settings.isNamedAfter(test, className) } as Set<String>
     }
 

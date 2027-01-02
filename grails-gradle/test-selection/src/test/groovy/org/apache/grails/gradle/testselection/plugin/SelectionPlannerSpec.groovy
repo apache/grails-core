@@ -114,6 +114,54 @@ class SelectionPlannerSpec extends Specification {
         selection.reason == "selected from the test index; diffed from the index commit ${indexCommit.take(11)}, which is older than the merge base ${mergeBase.take(11)}"
     }
 
+    void 'with changes-since-index off, a branch is diffed from its merge base, not from an older index commit'() {
+        given: 'the base branch changes Bar after the index was built, and a branch cut after that changes Foo'
+        String indexCommit = head()
+        change(BAR)
+        commitAll('change Bar on the base branch')
+        String mergeBase = head()
+        git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        git('checkout', '-q', '-b', 'feature/x')
+        change(FOO)
+        commitAll('change Foo')
+
+        when:
+        TestSelection selection = planner(repo) { SelectionPlanner planner -> planner.settings.defaultsOff.add(SelectionSettings.CHANGES_SINCE_INDEX) }.plan()
+
+        then: 'what the base branch changed since the index is not selected'
+        selection.tasks == [':test': ['com.example.FooSpec'] as Set]
+        selection.base == mergeBase
+        selection.reason == "selected from the test index; diffed from the merge base ${mergeBase.take(11)}, not from the index commit ${indexCommit.take(11)}"
+    }
+
+    void 'with index-ancestry off, an index of a commit that is not an ancestor selects with the change since its commit'() {
+        given: 'the index is built from a side branch, which changed Bar, and the base branch changes Foo'
+        String start = head()
+        git('checkout', '-q', '-b', 'side')
+        change(BAR)
+        commitAll('change Bar on the side')
+        index.commit = head()
+        git('checkout', '-q', start)
+        change(FOO)
+        commitAll('change Foo')
+        git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+
+        when:
+        TestSelection checked = planner().plan()
+
+        then:
+        !checked.selective
+        checked.reason == "index commit ${index.commit} is not an ancestor of the merge base ${head()}; rebuild the index or rebase"
+
+        when:
+        TestSelection unchecked = planner(repo) { SelectionPlanner planner -> planner.settings.defaultsOff.add(SelectionSettings.INDEX_ANCESTRY) }.plan()
+
+        then: 'every file that differs from the index commit is selected, the side branch\'s change undone included'
+        unchecked.selective
+        unchecked.tasks == [':test': ['com.example.BarSpec', 'com.example.FooSpec'] as Set]
+        unchecked.base == index.commit
+    }
+
     void 'a build script the base branch changed after the index was built runs everything until the next index'() {
         given:
         String indexCommit = head()

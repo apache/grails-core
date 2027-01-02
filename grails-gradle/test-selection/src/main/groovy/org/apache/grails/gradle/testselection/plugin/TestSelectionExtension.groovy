@@ -177,6 +177,16 @@ abstract class TestSelectionExtension {
      */
     abstract ListProperty<String> getFullRunPaths()
 
+    /**
+     * The names of the defaults this build turns off: those of the generic selection
+     * ({@link SelectionSettings#DEFAULTS}) and those of the {@link #getConventions() conventions} (with the Grails
+     * plugins, {@code grails-full-run-paths}, {@code grails-added-interceptors}, {@code grails-views},
+     * {@code grails-browser-resources} and {@code grails-templates}). A change a default that is off would have decided
+     * for goes on to the next rule, so the build's own patterns and rules decide. Empty by default. A name that is no
+     * default fails the build. Read from the aggregator.
+     */
+    abstract SetProperty<String> getDefaultsOff()
+
     /** Whether the unit test tasks are narrowed too. Convention: {@code true}, or {@code -Pgrails.test.selection.units=false}. */
     abstract Property<Boolean> getSelectUnitTests()
 

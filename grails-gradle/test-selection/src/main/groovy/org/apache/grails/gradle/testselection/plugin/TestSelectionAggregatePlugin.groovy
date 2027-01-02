@@ -21,6 +21,7 @@ package org.apache.grails.gradle.testselection.plugin
 import groovy.transform.CompileStatic
 import org.apache.grails.gradle.testselection.selection.SelectionConventions
 import org.apache.grails.gradle.testselection.selection.SelectionSettings
+import org.gradle.api.InvalidUserDataException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.artifacts.ArtifactView
@@ -89,7 +90,7 @@ class TestSelectionAggregatePlugin implements Plugin<Project> {
             task.candidateBaseRefs.set(extension.candidateBaseRefs)
             task.branch.set(extension.branch)
             task.alwaysFullBranches.set(extension.alwaysFullBranches)
-            task.settings.set(aggregator.provider { settings(extension) })
+            task.settings.set(aggregator.provider { settings(aggregator, extension) })
             task.detectBrowserTasks.set(extension.detectBrowserTasks)
             task.githubActions.set(extension.githubActions)
             task.selectionJson.set(aggregator.layout.buildDirectory.file(TestSelectionPlugin.SELECTION_FILE))
@@ -153,10 +154,11 @@ class TestSelectionAggregatePlugin implements Plugin<Project> {
         artifacts.map { Set<ResolvedArtifactResult> results -> results.collect { ResolvedArtifactResult result -> result.file } }
     }
 
-    private static SelectionSettings settings(TestSelectionExtension extension) {
+    private static SelectionSettings settings(Project aggregator, TestSelectionExtension extension) {
         SelectionSettings settings = new SelectionSettings()
-        settings.ignorablePaths = new ArrayList<String>(SelectionSettings.DEFAULT_IGNORABLE_PATHS + extension.ignorablePaths.get())
-        settings.fullRunPaths = new ArrayList<String>(SelectionSettings.DEFAULT_FULL_RUN_PATHS + extension.fullRunPaths.get())
+        settings.ignorablePaths = new ArrayList<String>(extension.ignorablePaths.get())
+        settings.fullRunPaths = new ArrayList<String>(extension.fullRunPaths.get())
+        settings.defaultsOff = new LinkedHashSet<String>(extension.defaultsOff.get())
         settings.selectUnitTests = extension.selectUnitTests.get()
         settings.unitTaskNames = new LinkedHashSet<String>(extension.unitTaskNames.get())
         settings.browserTaskNames = new LinkedHashSet<String>(extension.browserTaskNames.get())
@@ -167,6 +169,11 @@ class TestSelectionAggregatePlugin implements Plugin<Project> {
         settings.sourceExtensions = new ArrayList<String>(extension.sourceExtensions.get())
         settings.unmappedFiles = extension.unmappedFiles.get()
         settings.conventions = new ArrayList<SelectionConventions>(extension.conventions.get())
+        Set<String> unknown = settings.unknownDefaultsOff()
+        if (unknown) {
+            throw new InvalidUserDataException("testSelection.defaultsOff of project '${aggregator.path}' names no default: ${unknown.join(', ')}. " +
+                    "The defaults are: ${settings.knownDefaults().join(', ')}".toString())
+        }
         settings
     }
 }

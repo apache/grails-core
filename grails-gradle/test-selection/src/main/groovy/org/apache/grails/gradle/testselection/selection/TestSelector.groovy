@@ -52,6 +52,10 @@ import org.apache.grails.gradle.testselection.layout.BuildLayout
  * projects, nothing of the group is selected. Unit test tasks are selected like the others unless
  * {@link SelectionSettings#selectUnitTests} is off; advisory tasks are never selected, only recommended.</p>
  *
+ * <p>Each decision the build did not ask for is a default it can turn off by name ({@link SelectionSettings#defaultsOff}):
+ * a file a default that is off would have decided for goes on to the next rule, and a change with nothing relevant, or
+ * one that adds classes and selects nothing, then selects nothing.</p>
+ *
  * <p>The selector reads no files and runs no commands: the caller lists the changes (see {@link ChangedFile#parseAll})
  * and widens them with the conventions first (see {@link SelectionConventions#expandChanges}).</p>
  */
@@ -119,6 +123,10 @@ class TestSelector {
                 selection.reason = "no change in the projects of this group; ${outside.size()} changed files are in other groups' projects: ${listed(outside)}".toString()
                 return selection
             }
+            if (!settings.isOn(SelectionSettings.IRRELEVANT_CHANGES)) {
+                selection.reason = 'no relevant changes against the base, nothing selected'
+                return selection
+            }
             return runEverything(newSelection(base, head, outside), 'no relevant changes against the base, running everything')
         }
         if (context.fullRunFiles) {
@@ -135,7 +143,7 @@ class TestSelector {
             }
             selection.reason = "${selection.reason}; ${selection.unmappedFiles.size()} changed files no rule maps are left for review: ${listed(selection.unmappedFiles)}".toString()
         }
-        if (context.addedClasses && selection.tasks.isEmpty() && selection.advisoryTasks.isEmpty()) {
+        if (context.addedClasses && selection.tasks.isEmpty() && selection.advisoryTasks.isEmpty() && settings.isOn(SelectionSettings.ADDED_CLASSES)) {
             // an added class takes effect through a class that references it, which is in the change too; a change
             // that reaches no test at all would otherwise skip every task
             return runEverything(selection, "the change adds classes no test is known to reach, and selects no test: ${listed(context.addedClasses)}".toString())

@@ -74,6 +74,7 @@ Contents
 - [Tasks](#tasks)
 - [Properties](#properties)
 - [The testSelection extension](#the-testselection-extension)
+- [Turning the defaults off](#turning-the-defaults-off)
 - [How a selection is made](#how-a-selection-is-made)
 - [The Grails conventions](#the-grails-conventions)
 - [Adding a framework's conventions](#adding-a-frameworks-conventions)
@@ -302,6 +303,7 @@ testSelection {
     alwaysFullBranches = ['release/**']
     ignorablePaths = ['etc/**']
     fullRunPaths = ['test-support/**']
+    defaultsOff = ['test-resource-directories']
     advisoryTaskNames = ['nightlyTest']
     unmappedFiles = REPORT
 
@@ -320,13 +322,14 @@ testSelection {
 | `changedFiles` | `-Pgrails.test.changedFiles` | aggregator | A list of changes that replaces git. |
 | `ignorablePaths` | `[]` | aggregator | Path patterns added after the default ignorable paths and the conventions' ones; a `!` pattern takes a path out of those again. |
 | `fullRunPaths` | `[]` | aggregator | Path patterns added after the default full-run paths and the conventions' ones; a `!` pattern takes a path out of those again. |
-| `conventions` | `[]`; the Grails plugins add the Grails conventions | aggregator | What the frameworks the build uses contribute to a selection; see [Adding a framework's conventions](#adding-a-frameworks-conventions). |
+| `defaultsOff` | `[]` | aggregator | The names of the defaults the build turns off; see [Turning the defaults off](#turning-the-defaults-off). A name that is no default fails the build. |
+| `conventions` | `[]`; the Grails plugins add the Grails conventions | aggregator | What the frameworks the build uses contribute to a selection; see [Adding a framework's conventions](#adding-a-frameworks-conventions). Setting it replaces them as a whole: `conventions = []` drops them. |
 | `selectUnitTests` | `true`, or `-Pgrails.test.selection.units=false` | aggregator | Whether unit test tasks are narrowed too. |
 | `unitTaskNames` | `['test']` | aggregator | The names of the unit test tasks. |
 | `browserTaskNames` | `[]` | aggregator | Names of test tasks whose tests drive a browser. |
 | `detectBrowserTasks` | `true` | aggregator | Also count the tasks the projects' layouts report as browser tasks (with the Grails plugins, the test tasks with a `grails-geb` dependency). |
 | `advisoryTaskNames` | `[]` | aggregator | Names of test tasks that are never selected, only recommended. |
-| `unindexedLimit` | `10` | aggregator | How many modified source files may have no class in the index before everything runs. The class each one's path names is listed in the selection (`unindexedClasses`). A file with a class whose use coverage cannot record does not count: it runs everything by itself. |
+| `unindexedLimit` | `10` | aggregator | How many modified source files may have no class in the index before everything runs. The class each one's path names is listed in the selection (`unindexedClasses`). A file with a class whose use coverage cannot record does not count: it runs everything by itself. `Integer.MAX_VALUE` never runs everything for this reason. |
 | `testClassSuffixes` | `['Spec', 'Test', 'Tests']` | aggregator | Simple-name suffixes of a runnable test class. |
 | `nonRunnablePrefixes` | `['Abstract', 'Base']` | aggregator | Simple-name prefixes of a test base class. |
 | `sourceExtensions` | `['groovy', 'java']` | aggregator | Extensions of the source files the rules match to the classes compiled from them. |
@@ -356,6 +359,74 @@ Path patterns are Ant-style globs relative to the root directory: `*` within one
 root only (`*.gradle` is a root build script). Patterns apply in order and the last match decides; a pattern that
 starts with `!` takes a path out again.
 
+Turning the defaults off
+------------------------
+
+The plugins decide some things for a build without being asked: which files select nothing and which run everything,
+and when a change runs everything because the index cannot speak for it. These defaults are there so that a selection
+does not miss a failure, and they pay for it by running more than a change needs. A build that knows its own code
+better turns a default off by its name in `defaultsOff` (read from the aggregator) and puts its own decision in its
+place: its own `ignorablePaths` and `fullRunPaths`, its own rule (see
+[Adding a framework's conventions](#adding-a-frameworks-conventions)), or a review step with `unmappedFiles = REPORT`.
+A build that turns a default off owns that decision: the failures the default was there to catch are then the build's
+to catch.
+
+```groovy
+testSelection {
+    // grails-app/init is code that runs while the application starts: select the tests that start it, not every test
+    defaultsOff = ['configuration-directories']
+    fullRunPaths = ['!**/grails-app/init/**']
+}
+```
+
+A change a default that is off would have decided for goes on to the next rule (see [The rules](#the-rules)), so the
+build's own patterns and rules decide; a file no rule maps is unmapped, which runs everything unless `unmappedFiles =
+REPORT`. Each default is turned off by itself, and `ignorablePaths` and `fullRunPaths` mean the same with a default on
+or off: the build's own patterns, matched after the defaults'. A name that is no default fails the build, listing the
+names there are. The last column is the kind of failure the default is there to catch, which the build's own decision
+in its place has to catch instead; a file a default that is off leaves unmapped still runs everything while
+`unmappedFiles` is `FULL_RUN`.
+
+| Name | What it decides | With it off | What turning it off gives up |
+|---|---|---|---|
+| `ignorable-paths` | The default ignorable paths select nothing: `docs/**`, `.github/**`, `.idea/**`, `.vscode/**`, `**/*.{md,adoc,txt,png,jpg,jpeg,gif,svg,ico,pdf}`, and every file at the root but `*.gradle`, `*.kts`, `*.properties` and `*.groovy`. | They go through the other rules; most are unmapped. | Nothing a test can observe; the selection only runs more. |
+| `full-run-paths` | Build logic runs everything: `**/*.gradle`, `**/*.gradle.kts`, `**/gradle.properties`, `gradle/**`, `buildSrc/**`, `build-logic/**`. | A build script is unmapped. | A change to the build that fails tests: a dependency version, a compiler option, a test task setting, a plugin. |
+| `configuration-directories` | A file under a configuration directory of the layout runs everything (with the Grails plugins `grails-app/conf`, `grails-app/init` and `grails-app/migrations`). | The file goes on: a full-run pattern decides for it, a class under it is a production class, any other file is unmapped. | Configuration every test depends on, read while the application starts, so that coverage credits it to the first test class of each JVM only. |
+| `resource-directories` | A file under a main resource directory runs everything, but one in the views, message bundle, assets or configuration directories inside it. | The file is unmapped. | A resource read at run time (a configuration file, a template, data), which coverage cannot attribute to a class. |
+| `test-resource-directories` | A file under a resource directory of a test task runs everything. | The file is unmapped. | A fixture or a test configuration (`logback-test.xml`, `junit-platform.properties`, `SpockConfig.groovy`) that any test of the task may read. |
+| `named-tests` | A changed production class also selects the tests named after it (`BookServiceSpec` and `BookServiceIntegrationSpec` for `BookService`), and with the Grails plugins a view those named after its controller. | Only the tests the index saw execute the class. | A test that depends on the class without executing it, such as one that mocks it. |
+| `startup-classes` | A class only startup tests executed (the first test class of a test JVM, see [The recorder](#the-recorder)) selects every indexed test of the tasks they ran in. | It selects the startup tests that executed it. | A later test of the same JVM that depends on what the class did while the JVM started, such as the application context it built. |
+| `unrecordable-classes` | A modified source file no recorded test reaches runs everything when it holds a class whose use coverage cannot record (see [Classes coverage cannot record](#classes-coverage-cannot-record)). | It counts towards `unindexedLimit` like any other file no test reaches. | A test that depends on an annotation's values or on a constant a compiler copied into its code. |
+| `added-classes` | A change that adds production classes, but selects no test and recommends no advisory task, runs everything. | It selects nothing. | A class that takes effect by being there: found by classpath scanning, a service loader or a framework's naming convention, with no other file of the change referring to it. |
+| `irrelevant-changes` | A change none of whose files is relevant, every file ignorable or no file at all, runs everything. | It selects nothing: "no relevant changes against the base, nothing selected". | A change the diff does not show: a base ref that is not the branch's base, or a checkout that does not have the change. |
+| `index-ancestry` | An index whose commit is not an ancestor of the merge base with the base ref runs everything (see [Finding the base](#finding-the-base)). | The change is diffed from the index commit whatever the history of the two; an index commit the checkout does not have still runs everything ("selection failed: ..."). | What any index older than the checkout can miss (see "Index staleness" under [Known limitations](#known-limitations)), the more so the less history the index shares with the checkout, whose changes are all selected. |
+| `changes-since-index` | The change is diffed from the index commit, so what the base branch changed between the index commit and the merge base is selected too. | The change is diffed from the merge base: the branch's own change. | A test that reaches the branch's change through code the base branch changed after the index was built, which the index does not know. |
+| `grails-full-run-paths` | The Grails full-run paths run everything: `**/grails-app/conf/**`, `**/grails-app/init/**`, `**/grails-app/migrations/**` and `**/grails-app/**/*UrlMappings.groovy`. | The URL mappings are a production class; the other three are configuration directories of the layout too, which `configuration-directories` decides for. | The URL mappings, which are read once while the application starts and so are credited to the first test class of each JVM only. |
+| `grails-added-interceptors` | An interceptor added under `grails-app` runs everything. | It is an added class like any other (`added-classes`). | A controller whose requests an added interceptor matches by convention, without any other file of the change referring to it. |
+| `grails-views` | A view selects the tests of its controller; another file under the views directory the browser tests. | The file is unmapped. | What a page that renders the view shows. |
+| `grails-browser-resources` | An asset or a message bundle selects the browser tests. | The file is unmapped. | What a page shows or runs in the browser. |
+| `grails-templates` | A changed GSP template also changes the views, controllers and tag libraries that render it by its absolute path (see [The Grails conventions](#the-grails-conventions)). | The template selects what the view rule selects for its own directory. | A page of another controller that renders the template. |
+
+The `grails-*` defaults are those of the Grails plugins; a framework's plugin names its own (see
+[Adding a framework's conventions](#adding-a-frameworks-conventions)). Some defaults have a setting of their own:
+
+- `unmappedFiles = REPORT`: a file no rule maps no longer runs everything, it is listed for a review step;
+- `unindexedLimit`: how many modified classes may be missing from the index; `Integer.MAX_VALUE` never runs
+  everything for this reason;
+- `detectBrowserTasks = false`: the tasks the layouts report as browser tasks (with the Grails plugins, those with a
+  `grails-geb` dependency) no longer count; `browserTaskNames` lists them instead;
+- `includes`: an explicit list replaces the package roots derived from the sources and the classpath;
+- `conventions`: setting it replaces the frameworks' conventions as a whole, and `conventions = []` drops them. The
+  layout the framework's plugin contributes stays, so with the Grails plugins a view, an asset or a message bundle is
+  then unmapped, and the configuration directories still run everything unless `configuration-directories` is off.
+- `baseRef` and `changedFiles` decide where the change is measured from and what it is.
+
+What cannot be turned off runs everything because there is nothing to select with: no index, an index file that does
+not exist, an index that records no commit (with git), and a selection that fails. When a selection is applied, a test
+task it does not cover, and one that filters its tests by name in its build script, run every test class: the
+selection says nothing about the first, and could only widen the second. A changed test that selects itself, and a
+changed class that selects the tests the index saw execute it, are what the index is for.
+
 How a selection is made
 -----------------------
 
@@ -366,7 +437,8 @@ How a selection is made
    fewest commits behind `HEAD`.
 3. When the cut is the base ref's merge base, or the base ref is not in the checkout, the index must describe the
    code: when the index commit is not an ancestor of the merge base (of `HEAD`, without the base ref), everything runs
-   ("index commit ... is not an ancestor of the merge base ...; rebuild the index or rebase").
+   ("index commit ... is not an ancestor of the merge base ...; rebuild the index or rebase"), unless `index-ancestry`
+   is off (see [Turning the defaults off](#turning-the-defaults-off)).
 4. Then the change is diffed from the **index commit**, not from the merge base: everything that changed since the
    index was built is selected, including what the base branch changed between the index commit and the merge base.
    The index cannot know what those commits changed about which tests reach which classes, so their changes are
@@ -375,7 +447,8 @@ How a selection is made
    a full-run file the base branch changed after the index was built, such as a build script, runs everything in every
    change build until the next index is built. The reason says where the diff started: "diffed from the index commit
    ..., which is older than the merge base ...", "HEAD is on ..., diffed from the index commit", or "... is not in this
-   checkout, diffed from the index commit".
+   checkout, diffed from the index commit". With `changes-since-index` off, the change is diffed from the merge base
+   when the base ref is in the checkout: "diffed from the merge base ..., not from the index commit ...".
 5. When the cut is a candidate ref's (a branch cut from a release branch, which never contains the index's commit),
    the change is diffed from that merge base, and the index selects without the ancestry check. On a tie, the base ref
    wins when the check passes there.
@@ -443,15 +516,17 @@ views that render a changed template; see [The Grails conventions](#the-grails-c
 
 Then each changed file goes through these rules, and the first that applies decides:
 
-1. **Ignorable** files select nothing. Defaults: `docs/**`, `.github/**`, `.idea/**`, `.vscode/**`,
-   `**/*.{md,adoc,txt,png,jpg,jpeg,gif,svg,ico,pdf}`, and every file at the root but `*.gradle`, `*.kts`,
-   `*.properties` and `*.groovy`; then the conventions' ignorable paths and `ignorablePaths`. Ignorable paths are
+1. **Ignorable** files select nothing: the conventions' ignorable paths, then the defaults (`docs/**`, `.github/**`,
+   `.idea/**`, `.vscode/**`, `**/*.{md,adoc,txt,png,jpg,jpeg,gif,svg,ico,pdf}`, and every file at the root but
+   `*.gradle`, `*.kts`, `*.properties` and `*.groovy`; `ignorable-paths`), then `ignorablePaths`. Ignorable paths are
    checked first, so a Markdown file in a configuration directory is ignored.
-2. **Full-run** files select everything. Defaults: `**/*.gradle`, `**/*.gradle.kts`, `**/gradle.properties`,
-   `gradle/**`, `buildSrc/**`, `build-logic/**`; then the conventions' full-run paths and `fullRunPaths`. And, from the
-   layout, any file under a project's configuration directories, its main resource directories (other than the views,
-   message bundle and assets directories inside them), or a test task's resource directories. The reason is "build,
-   configuration or resources changed: ...".
+2. **Full-run** files select everything: the conventions' full-run paths, then the defaults (`**/*.gradle`,
+   `**/*.gradle.kts`, `**/gradle.properties`, `gradle/**`, `buildSrc/**`, `build-logic/**`; `full-run-paths`), then
+   `fullRunPaths`. And, from the layout, any file under a project's configuration directories
+   (`configuration-directories`), its main resource directories other than the views, message bundle, assets and
+   configuration directories inside them (`resource-directories`), or a test task's resource directories
+   (`test-resource-directories`), whatever the patterns say. The reason is "build, configuration or resources changed:
+   ...".
 3. **A test source** (under a test task's source directory), for each of its classes: a test the index ran selects
    itself in every task that runs that directory, so a unit and an integration test of the same name are told apart.
    Test support the index saw tests execute (a helper, an abstract base) selects those tests. When the index knows none
@@ -465,17 +540,21 @@ Then each changed file goes through these rules, and the first that applies deci
    `BookService`). When every test that executed a class was a startup test, the first test class of a test JVM (see
    [The recorder](#the-recorder)), the class is code that runs while a JVM starts, which every later test of the JVM
    depends on without executing it: it selects every indexed test of the tasks those tests ran in ("only startup
-   executes ..."). A deleted file selects the tests that executed its classes. A modified file none of whose classes a
-   test executed runs everything when one of its classes is one whose use coverage cannot record (see
-   [Classes coverage cannot record](#classes-coverage-cannot-record)); otherwise its code ran in no test, it counts
-   towards `unindexedLimit`, and the class its path names is listed in `unindexedClasses`. An added file selects the
-   tests named after the class its path names: it takes effect through a class that references it, which is part of
-   the change too.
+   executes ..."; `startup-classes`). A deleted file selects the tests that executed its classes. A modified file none
+   of whose classes a test executed runs everything when one of its classes is one whose use coverage cannot record
+   (see [Classes coverage cannot record](#classes-coverage-cannot-record); `unrecordable-classes`); otherwise its code
+   ran in no test, it counts towards `unindexedLimit`, and the class its path names is listed in `unindexedClasses`. An
+   added file selects the tests named after the class its path names: it takes effect through a class that references
+   it, which is part of the change too. The tests named after a class are `named-tests`.
 6. **Anything else is unmapped**: with `unmappedFiles = FULL_RUN` it selects everything, with `REPORT` it is listed in
    the selection for a later step.
 
 A change that adds a production class, but selects no test and recommends no advisory task, runs everything rather
-than skipping every task: "the change adds classes no test is known to reach, and selects no test: ...".
+than skipping every task: "the change adds classes no test is known to reach, and selects no test: ..."
+(`added-classes`).
+
+The names in parentheses are the defaults a build can turn off; see
+[Turning the defaults off](#turning-the-defaults-off).
 
 "The project's browser tests", which a framework's rules select for files only a browser sees, are the indexed tests
 of the project's browser tasks. A project with no browser tests of its own (a plugin, a shared module) selects every
@@ -503,32 +582,38 @@ sets them.
 matched by task name across the group: when `:app:integrationTest` declares `grails-geb`, every project's
 `integrationTest` counts as a browser task.
 
-**Full-run paths.** `**/grails-app/conf/**`, `**/grails-app/init/**`, `**/grails-app/migrations/**`, and the URL
-mappings, `**/grails-app/**/*UrlMappings.groovy`: the mappings are evaluated once, while the application starts, so
-coverage credits them to the first test class of each JVM only, while every later test depends on them. These come
-from the conventions, not from `fullRunPaths`, so setting `fullRunPaths` keeps them; a `!` pattern in `fullRunPaths`
-takes one out.
+**Full-run paths** (`grails-full-run-paths`). `**/grails-app/conf/**`, `**/grails-app/init/**`,
+`**/grails-app/migrations/**`, and the URL mappings, `**/grails-app/**/*UrlMappings.groovy`: the mappings are
+evaluated once, while the application starts, so coverage credits them to the first test class of each JVM only, while
+every later test depends on them. These come from the conventions, not from `fullRunPaths`, so setting `fullRunPaths`
+keeps them. A `!` pattern in `fullRunPaths` takes the URL mappings out; `grails-app/conf`, `grails-app/init` and
+`grails-app/migrations` are configuration directories of the layout too, which run everything whatever the patterns
+say, so a `!` pattern takes a file of them out only with `configuration-directories` off.
+
+Each of the Grails conventions is a default of its own, turned off by the name in parentheses (see
+[Turning the defaults off](#turning-the-defaults-off)); `conventions = []` in the aggregator drops them all.
 
 **Rules**, tried after the test-source rule and before the production-class rule:
 
-1. **An interceptor added under `grails-app`** (a class named `*Interceptor` in a source directory below a
-   `grails-app` directory) runs everything: Grails applies an interceptor to the requests it matches by convention, so
-   it changes what existing controllers do without any other file of the change referring to it. The reason is "an
-   added interceptor matches requests by convention, without any other file changing: ...". An interceptor renamed or
-   moved there counts as added. Any other added artefact (a controller, a service, a tag library, a domain class) only
-   takes effect through code that uses it, so it is left to the production-class rule like a class added anywhere
-   else, as is a modified or deleted interceptor.
-2. **A view** under `grails-app/views/<controller>/` (`.gsp`, `.gson`, `.gml`) selects the tests that executed
-   `<Controller>Controller` and the tests named after it. Layouts, shared directories (`views/layouts`, a directory
-   starting with `_`), views at the top of the views directory, other files there, and views of a controller the index
-   does not know select the project's browser tests.
-3. **An asset or a message bundle** (`grails-app/assets`, `src/main/webapp`, `grails-app/i18n`) selects the project's
-   browser tests.
+1. **An interceptor added under `grails-app`** (`grails-added-interceptors`; a class named `*Interceptor` in a source
+   directory below a `grails-app` directory) runs everything: Grails applies an interceptor to the requests it matches
+   by convention, so it changes what existing controllers do without any other file of the change referring to it. The
+   reason is "an added interceptor matches requests by convention, without any other file changing: ...". An
+   interceptor renamed or moved there counts as added. Any other added artefact (a controller, a service, a tag library,
+   a domain class) only takes effect through code that uses it, so it is left to the production-class rule like a class
+   added anywhere else, as is a modified or deleted interceptor.
+2. **A view** (`grails-views`) under `grails-app/views/<controller>/` (`.gsp`, `.gson`, `.gml`) selects the tests
+   that executed `<Controller>Controller` and the tests named after it. Layouts, shared directories (`views/layouts`, a
+   directory starting with `_`), views at the top of the views directory, other files there, and views of a controller
+   the index does not know select the project's browser tests.
+3. **An asset or a message bundle** (`grails-browser-resources`; `grails-app/assets`, `src/main/webapp`,
+   `grails-app/i18n`) selects the project's browser tests.
 
-**Templates.** A changed GSP template is followed to the views, controllers and tag libraries, in every project of
-the group, that render it by its absolute path (`template="/book/summary"`, `render(template: '/book/summary')`),
-transitively; each of those is added as a change of its own, with the template as the reason. A relative reference
-stays in its own views directory, which the view rule already covers; a reference built at runtime cannot be followed.
+**Templates** (`grails-templates`). A changed GSP template is followed to the views, controllers and tag libraries,
+in every project of the group, that render it by its absolute path (`template="/book/summary"`,
+`render(template: '/book/summary')`), transitively; each of those is added as a change of its own, with the template as
+the reason. A relative reference stays in its own views directory, which the view rule already covers; a reference
+built at runtime cannot be followed.
 
 The view rule maps `views/<controller>/` to `<Controller>Controller` by name; a view rendered by another controller,
 or a template referenced by a path built at runtime, is only found through coverage of the browser tests.
@@ -548,7 +633,12 @@ needs; every method contributes nothing by default:
 - `getRules()`: `SelectionRule`s, tried after the ignorable, full-run and test-source rules and before the
   production-class rule;
 - `expandChanges(rootDir, layout, changes)`: returns the changes with the files a change also affects added, before
-  any rule runs; an added change carries the file it came from in `via`.
+  any rule runs; an added change carries the file it came from in `via`;
+- `getName()`: the name a build turns the conventions off with in `defaultsOff` (see
+  [Turning the defaults off](#turning-the-defaults-off)); without one, only replacing `conventions` drops them;
+- `getParts()`: conventions of their own, each with a name, for a framework whose contributions a build should be able
+  to turn off one by one, as the Grails conventions are. The selection uses the parts that are on in place of the
+  conventions' own hooks, which default to those of the parts together.
 
 A `SelectionRule` decides for one changed file, `boolean apply(ChangedFile change, SelectionContext context)`, and
 returns false to leave it to the next rule. The context has the `index`, the group's `layout` (`layout.find(path,
@@ -636,6 +726,9 @@ When everything runs
   test is known to reach, and selects no test: ...";
 - anything fails while selecting (no git, an unreadable index or layout, a missing list of changes):
   "selection failed: ...". The build does not fail.
+
+All but the missing index, the index without a commit and a failure have a setting or a default a build can turn off;
+see [Turning the defaults off](#turning-the-defaults-off).
 
 With several groups these are decided per group: the first three before the changes are known, so a group without an
 index runs everything whatever changed; the others with the group's own changes. When the only relevant changes are in
@@ -1057,7 +1150,7 @@ Known limitations
   by another controller, or a template referenced by a path built at runtime, is only found through coverage of the
   browser tests.
 - **Documentation-only changes** select everything (every change is ignorable, so nothing is "relevant"). The same
-  rule makes an empty change set select everything.
+  rule makes an empty change set select everything. With `irrelevant-changes` off, both select nothing.
 - **Runtime-generated classes** in the included packages, such as proxies a test framework creates, appear in the
   index under a name derived from theirs (`BookController_` for a `BookController_$$_jvst...` proxy). They never match
   a changed file and do no harm.

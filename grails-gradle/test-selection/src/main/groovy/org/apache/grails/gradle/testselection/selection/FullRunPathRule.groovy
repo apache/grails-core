@@ -26,7 +26,10 @@ import org.apache.grails.gradle.testselection.layout.DirKind
 /**
  * A file whose change can affect any test runs everything: build logic and the other full-run patterns (see
  * {@link SelectionSettings#isFullRunPath}), a project's configuration directories, its main resources (but the views,
- * message bundles and assets among them, which a framework's rules map), and the resources of its test tasks.
+ * message bundles, assets and configuration among them, which a framework's rules and the configuration directories
+ * decide for), and the resources of its test tasks. Each of the three kinds of directory is a default of its own
+ * ({@link SelectionSettings#CONFIGURATION_DIRECTORIES}, {@link SelectionSettings#RESOURCE_DIRECTORIES},
+ * {@link SelectionSettings#TEST_RESOURCE_DIRECTORIES}).
  */
 @CompileStatic
 @PackageScope
@@ -39,18 +42,22 @@ class FullRunPathRule implements SelectionRule {
 
     @Override
     boolean apply(ChangedFile change, SelectionContext context) {
-        if (!context.settings.isFullRunPath(change.path) && !inFullRunDir(context.layout, change.path)) {
+        if (!context.settings.isFullRunPath(change.path) && !inFullRunDir(context.layout, context.settings, change.path)) {
             return false
         }
         context.runEverything(change.path, REASON)
         true
     }
 
-    private static boolean inFullRunDir(BuildLayout layout, String path) {
-        if (layout.find(path, DirKind.CONFIG) || layout.find(path, DirKind.TEST_RESOURCE)) {
+    private static boolean inFullRunDir(BuildLayout layout, SelectionSettings settings, String path) {
+        boolean config = layout.find(path, DirKind.CONFIG) != null
+        if (config && settings.isOn(SelectionSettings.CONFIGURATION_DIRECTORIES)) {
             return true
         }
-        layout.find(path, DirKind.RESOURCE) &&
+        if (settings.isOn(SelectionSettings.TEST_RESOURCE_DIRECTORIES) && layout.find(path, DirKind.TEST_RESOURCE)) {
+            return true
+        }
+        settings.isOn(SelectionSettings.RESOURCE_DIRECTORIES) && layout.find(path, DirKind.RESOURCE) && !config &&
                 !layout.find(path, DirKind.VIEWS) && !layout.find(path, DirKind.I18N) && !layout.find(path, DirKind.ASSETS)
     }
 }

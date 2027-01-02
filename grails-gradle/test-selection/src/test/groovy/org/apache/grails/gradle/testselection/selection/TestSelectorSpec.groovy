@@ -817,6 +817,62 @@ class TestSelectorSpec extends Specification {
         select([['M', 'common/grails-app/services/com/example/book/BookService.groovy']]).selective
     }
 
+    @Unroll
+    void 'with #name off, #files goes on to the next rule'() {
+        given: 'a class only the startup test BookControllerSpec executed, and a constant holder no test executed'
+        index.tests['com.example.book.ShelfControllerSpec'] = [':app:integrationTest'] as Set
+        index.classes['com.example.StartupConfig'] = ['com.example.book.BookControllerSpec'] as Set
+        index.startupTests.add('com.example.book.BookControllerSpec')
+        index.unrecordable['com/example/shop/Limit.java'] = ['com.example.shop.Limit'] as Set
+        settings.fullRunPaths.addAll(patterns)
+
+        when:
+        Object on = outcome(select(files))
+        settings.defaultsOff.add(name)
+        Object off = outcome(select(files))
+
+        then:
+        on == whenOn
+        off == whenOff
+
+        where:
+        name                        | files                                                                                      | patterns                   || whenOn                                                                                                                                                 | whenOff
+        'ignorable-paths'           | [['M', 'README.md'], ['M', 'api/grails-app/services/com/example/api/OrderService.groovy']] | []                         || [':api:integrationTest': ['com.example.api.OrderApiSpec'] as Set]                                                                                      | 'no rule maps 1 changed files: README.md'
+        'full-run-paths'            | [['M', 'app/build.gradle']]                                                                | []                         || 'build, configuration or resources changed: app/build.gradle'                                                                                          | 'no rule maps 1 changed files: app/build.gradle'
+        'configuration-directories' | [['M', 'app/grails-app/init/com/example/BootStrap.groovy']]                                | ['!**/grails-app/init/**'] || 'build, configuration or resources changed: app/grails-app/init/com/example/BootStrap.groovy'                                                          | [:]
+        'resource-directories'      | [['M', 'app/src/main/resources/logback.xml']]                                              | []                         || 'build, configuration or resources changed: app/src/main/resources/logback.xml'                                                                        | 'no rule maps 1 changed files: app/src/main/resources/logback.xml'
+        'resource-directories'      | [['M', 'app/grails-app/conf/application.yml']]                                             | []                         || 'build, configuration or resources changed: app/grails-app/conf/application.yml'                                                                       | 'build, configuration or resources changed: app/grails-app/conf/application.yml'
+        'test-resource-directories' | [['M', 'app/src/integration-test/resources/fixture.json']]                                 | []                         || 'build, configuration or resources changed: app/src/integration-test/resources/fixture.json'                                                           | 'no rule maps 1 changed files: app/src/integration-test/resources/fixture.json'
+        'named-tests'               | [['A', 'common/src/main/groovy/com/example/author/Author.groovy']]                         | []                         || [':common:test': ['com.example.author.AuthorSpec'] as Set, ':common:integrationTest': ['com.example.author.AuthorSpec'] as Set]                        | 'the change adds classes no test is known to reach, and selects no test: com.example.author.Author'
+        'startup-classes'           | [['M', 'app/src/main/groovy/com/example/StartupConfig.groovy']]                            | []                         || [':app:integrationTest': ['com.example.book.BookControllerSpec', 'com.example.book.ShelfControllerSpec'] as Set]                                       | [':app:integrationTest': ['com.example.book.BookControllerSpec'] as Set]
+        'unrecordable-classes'      | [['M', 'common/src/main/groovy/com/example/shop/Limit.java']]                              | []                         || "${UNRECORDABLE}: common/src/main/groovy/com/example/shop/Limit.java".toString()                                                                       | [:]
+        'added-classes'             | [['A', 'app/src/main/groovy/com/example/PriceRounding.groovy']]                            | []                         || 'the change adds classes no test is known to reach, and selects no test: com.example.PriceRounding'                                                    | [:]
+        'irrelevant-changes'        | [['M', 'README.md'], ['M', 'docs/design/x.md']]                                            | []                         || 'no relevant changes against the base, running everything'                                                                                             | [:]
+        'grails-full-run-paths'     | [['M', 'app/grails-app/controllers/com/example/UrlMappings.groovy']]                       | []                         || 'build, configuration or resources changed: app/grails-app/controllers/com/example/UrlMappings.groovy'                                                 | [:]
+        'grails-added-interceptors' | [['A', 'app/grails-app/controllers/com/example/AuditInterceptor.groovy']]                  | []                         || 'an added interceptor matches requests by convention, without any other file changing: app/grails-app/controllers/com/example/AuditInterceptor.groovy' | 'the change adds classes no test is known to reach, and selects no test: com.example.AuditInterceptor'
+        'grails-views'              | [['M', 'app/grails-app/views/book/show.gsp']]                                              | []                         || [':app:integrationTest': ['com.example.book.BookControllerSpec'] as Set, ':app:gebTest': ['com.example.book.BookGebSpec'] as Set]                      | 'no rule maps 1 changed files: app/grails-app/views/book/show.gsp'
+        'grails-browser-resources'  | [['M', 'api/grails-app/assets/javascripts/order.js']]                                      | []                         || [':api:gebTest': ['com.example.api.OrderGebSpec'] as Set]                                                                                              | 'no rule maps 1 changed files: api/grails-app/assets/javascripts/order.js'
+    }
+
+    void 'the defaults that are off are listed by name, and each Grails part is turned off by its own'() {
+        expect:
+        settings.knownDefaults() == (SelectionSettings.DEFAULTS + ['grails-full-run-paths', 'grails-added-interceptors', 'grails-views',
+                                                                   'grails-browser-resources', 'grails-templates']) as Set
+        settings.unknownDefaultsOff().isEmpty()
+
+        when:
+        settings.defaultsOff.addAll(['grails-views', 'resource-directory'])
+
+        then:
+        settings.unknownDefaultsOff() == ['resource-directory'] as Set
+        settings.conventionRules()*.getClass()*.simpleName == ['GrailsAddedInterceptorRule', 'BrowserResourceRule']
+    }
+
+    /** The tests of each task when the selection is selective, else the reason everything runs. */
+    static Object outcome(TestSelection selection) {
+        selection.selective ? selection.tasks : selection.reason
+    }
+
     /** A framework that regenerates code in a build step no coverage sees: a change to it runs everything. */
     static class GeneratedCodeConventions extends SelectionConventions {
 

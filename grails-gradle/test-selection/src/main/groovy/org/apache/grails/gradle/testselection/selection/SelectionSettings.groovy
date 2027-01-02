@@ -29,13 +29,18 @@ import org.apache.grails.gradle.testselection.layout.BuildLayout
  *
  * <p>Path patterns are Ant-style globs relative to the build's root, matched by {@link PathPatterns}: the last pattern
  * that matches decides, and a pattern that starts with {@code !} takes a path out again. The conventions' patterns are
- * matched first, then {@link #ignorablePaths} or {@link #fullRunPaths}, so the build's own patterns decide last.
- * Ignorable paths are checked first, so a Markdown file in a configuration directory is ignored rather than running
- * everything.</p>
+ * matched first, then the defaults ({@link #DEFAULT_IGNORABLE_PATHS}, {@link #DEFAULT_FULL_RUN_PATHS}), then
+ * {@link #ignorablePaths} or {@link #fullRunPaths}, so the build's own patterns decide last. Ignorable paths are checked
+ * first, so a Markdown file in a configuration directory is ignored rather than running everything.</p>
  *
  * <p>Besides the full-run patterns, a change under a directory the {@link BuildLayout} lists as configuration, as a
- * main resource directory (other than the views, message bundle and assets directories inside it), or as a test task's
- * resource directory always runs everything.</p>
+ * main resource directory (other than the views, message bundle, assets and configuration directories inside it), or as
+ * a test task's resource directory runs everything.</p>
+ *
+ * <p>Every decision the selection takes without the build asking for it is a default with a name, which the build
+ * turns off by listing it in {@link #defaultsOff}: the names in {@link #DEFAULTS}, and those of the
+ * {@link #conventions} ({@link SelectionConventions#getName()}). A change a default that is off would have decided for
+ * goes on to the next rule.</p>
  */
 @CompileStatic
 @EqualsAndHashCode
@@ -68,10 +73,46 @@ class SelectionSettings implements Serializable {
             'build-logic/**',
     ].asImmutable()
 
-    /** Changes that carry no behaviour a test could observe; they select nothing. */
-    List<String> ignorablePaths = new ArrayList<>(DEFAULT_IGNORABLE_PATHS)
-    /** Changes that can affect any test; one of them runs everything. */
-    List<String> fullRunPaths = new ArrayList<>(DEFAULT_FULL_RUN_PATHS)
+    /** {@link #DEFAULT_IGNORABLE_PATHS} select nothing. */
+    static final String IGNORABLE_PATHS = 'ignorable-paths'
+    /** {@link #DEFAULT_FULL_RUN_PATHS} run everything. */
+    static final String FULL_RUN_PATHS = 'full-run-paths'
+    /** A file under a configuration directory of the layout runs everything. */
+    static final String CONFIGURATION_DIRECTORIES = 'configuration-directories'
+    /** A file under a main resource directory runs everything, but in the views, message bundle, assets and configuration directories inside it. */
+    static final String RESOURCE_DIRECTORIES = 'resource-directories'
+    /** A file under a test task's resource directory runs everything. */
+    static final String TEST_RESOURCE_DIRECTORIES = 'test-resource-directories'
+    /** A changed production class also selects the tests named after it. */
+    static final String NAMED_TESTS = 'named-tests'
+    /** A class only startup tests executed selects every indexed test of the tasks they ran in. */
+    static final String STARTUP_CLASSES = 'startup-classes'
+    /** A modified file no recorded test reaches runs everything when coverage cannot record the use of one of its classes. */
+    static final String UNRECORDABLE_CLASSES = 'unrecordable-classes'
+    /** A change that adds production classes, but selects no test and recommends no advisory task, runs everything. */
+    static final String ADDED_CLASSES = 'added-classes'
+    /** A change none of whose files is relevant (all ignorable, or none at all) runs everything. */
+    static final String IRRELEVANT_CHANGES = 'irrelevant-changes'
+    /** An index whose commit is not an ancestor of the merge base with the base ref runs everything. */
+    static final String INDEX_ANCESTRY = 'index-ancestry'
+    /** The change is diffed from the index commit, so what the base branch changed since the index is selected too. */
+    static final String CHANGES_SINCE_INDEX = 'changes-since-index'
+
+    /** The names of the defaults of the generic selection, which {@link #defaultsOff} can list. */
+    static final List<String> DEFAULTS = [
+            IGNORABLE_PATHS, FULL_RUN_PATHS, CONFIGURATION_DIRECTORIES, RESOURCE_DIRECTORIES, TEST_RESOURCE_DIRECTORIES, NAMED_TESTS,
+            STARTUP_CLASSES, UNRECORDABLE_CLASSES, ADDED_CLASSES, IRRELEVANT_CHANGES, INDEX_ANCESTRY, CHANGES_SINCE_INDEX,
+    ].asImmutable()
+
+    /** The build's own patterns of changes that select nothing, matched after the defaults and the conventions' patterns. */
+    List<String> ignorablePaths = []
+    /** The build's own patterns of changes that run everything, matched after the defaults and the conventions' patterns. */
+    List<String> fullRunPaths = []
+    /**
+     * The names of the defaults the build turns off ({@link #DEFAULTS}, and the names of the {@link #conventions}): a
+     * change such a default would have decided for goes on to the next rule. Empty by default.
+     */
+    Set<String> defaultsOff = new LinkedHashSet<>()
     /**
      * Whether the unit test tasks are narrowed like the others. Off, they never appear in a selection and run whole:
      * a heavily mocked unit test executes little production code, so the index can underestimate what it depends on.
@@ -111,19 +152,54 @@ class SelectionSettings implements Serializable {
      */
     List<SelectionConventions> conventions = []
 
-    /** Whether a change to the path selects nothing: the conventions' ignorable patterns, then {@link #ignorablePaths}. */
+    /** Whether the default of the given name is on: it is, unless {@link #defaultsOff} lists it. */
+    boolean isOn(String name) {
+        !defaultsOff.contains(name)
+    }
+
+    /**
+     * The conventions the selection uses: those of {@link #conventions} whose name {@link #defaultsOff} does not list,
+     * each replaced by its parts that are on when it has parts ({@link SelectionConventions#getParts()}), in their
+     * order.
+     */
+    List<SelectionConventions> activeConventions() {
+        conventions.collectMany { SelectionConventions c -> active(c) }
+    }
+
+    /** The names of every default {@link #defaultsOff} can list: {@link #DEFAULTS}, and those of the conventions and their parts. */
+    Set<String> knownDefaults() {
+        Set<String> known = new LinkedHashSet<>(DEFAULTS)
+        conventions.each { SelectionConventions c -> known.addAll(names(c)) }
+        known
+    }
+
+    /** The names {@link #defaultsOff} lists that are no default (see {@link #knownDefaults()}); a misspelt name would leave its default on. */
+    Set<String> unknownDefaultsOff() {
+        Set<String> known = knownDefaults()
+        new TreeSet<String>(defaultsOff.findAll { String name -> !known.contains(name) })
+    }
+
+    /**
+     * Whether a change to the path selects nothing: the active conventions' ignorable patterns, then
+     * {@link #DEFAULT_IGNORABLE_PATHS} unless {@value #IGNORABLE_PATHS} is off, then {@link #ignorablePaths}.
+     */
     boolean isIgnorable(String path) {
-        PathPatterns.matches(conventions.collectMany { SelectionConventions c -> c.ignorablePaths } + ignorablePaths, path)
+        PathPatterns.matches(activeConventions().collectMany { SelectionConventions c -> c.ignorablePaths } +
+                (isOn(IGNORABLE_PATHS) ? DEFAULT_IGNORABLE_PATHS : []) + ignorablePaths, path)
     }
 
-    /** Whether a change to the path runs everything: the conventions' full-run patterns, then {@link #fullRunPaths}. */
+    /**
+     * Whether a change to the path runs everything: the active conventions' full-run patterns, then
+     * {@link #DEFAULT_FULL_RUN_PATHS} unless {@value #FULL_RUN_PATHS} is off, then {@link #fullRunPaths}.
+     */
     boolean isFullRunPath(String path) {
-        PathPatterns.matches(conventions.collectMany { SelectionConventions c -> c.fullRunPaths } + fullRunPaths, path)
+        PathPatterns.matches(activeConventions().collectMany { SelectionConventions c -> c.fullRunPaths } +
+                (isOn(FULL_RUN_PATHS) ? DEFAULT_FULL_RUN_PATHS : []) + fullRunPaths, path)
     }
 
-    /** The conventions' rules, in the order of the conventions. */
+    /** The active conventions' rules, in the order of the conventions. */
     List<SelectionRule> conventionRules() {
-        conventions.collectMany { SelectionConventions c -> c.rules }
+        activeConventions().collectMany { SelectionConventions c -> c.rules }
     }
 
     boolean isUnitTask(String taskPath) {
@@ -156,5 +232,21 @@ class SelectionSettings implements Serializable {
 
     static String simpleName(String className) {
         className.substring(className.lastIndexOf('.') + 1)
+    }
+
+    private List<SelectionConventions> active(SelectionConventions conventions) {
+        if (conventions.name != null && !isOn(conventions.name)) {
+            return Collections.<SelectionConventions> emptyList()
+        }
+        conventions.parts ? conventions.parts.collectMany { SelectionConventions part -> active(part) } : [conventions]
+    }
+
+    private static Set<String> names(SelectionConventions conventions) {
+        Set<String> found = new LinkedHashSet<>()
+        if (conventions.name != null) {
+            found.add(conventions.name)
+        }
+        conventions.parts.each { SelectionConventions part -> found.addAll(names(part)) }
+        found
     }
 }

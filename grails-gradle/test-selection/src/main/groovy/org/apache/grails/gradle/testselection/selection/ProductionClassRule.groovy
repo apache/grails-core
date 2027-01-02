@@ -39,6 +39,12 @@ import org.apache.grails.gradle.testselection.layout.DirMatch
  * {@link org.apache.grails.gradle.testselection.index.TestIndex#startupTests}) is code that runs while a test JVM
  * starts, which every later test of that JVM depends on without executing it: it selects every indexed test of the
  * tasks those tests ran in.</p>
+ *
+ * <p>The tests named after a class ({@link SelectionSettings#NAMED_TESTS}), the startup classes
+ * ({@link SelectionSettings#STARTUP_CLASSES}) and the files coverage cannot record
+ * ({@link SelectionSettings#UNRECORDABLE_CLASSES}) are defaults a build can turn off: then a class selects only the
+ * tests that executed it, a startup class only the startup tests that executed it, and such a file counts towards
+ * {@link SelectionSettings#unindexedLimit} like any other file no test reaches.</p>
  */
 @CompileStatic
 @PackageScope
@@ -62,7 +68,8 @@ class ProductionClassRule implements SelectionRule {
         context.classesOf(match).each { String declared ->
             Set<String> covering = context.index.testsCovering(declared)
             reached = reached || !covering.isEmpty()
-            if (covering && covering.every { String test -> context.index.isStartupTest(test) }) {
+            if (covering && context.settings.isOn(SelectionSettings.STARTUP_CLASSES) &&
+                    covering.every { String test -> context.index.isStartupTest(test) }) {
                 Set<String> tasks = new TreeSet<String>(covering.collectMany { String test -> context.index.tasksOf(test) })
                 tasks.each { String taskPath ->
                     context.index.testsOf(taskPath).each { String test ->
@@ -76,7 +83,7 @@ class ProductionClassRule implements SelectionRule {
             context.testsNamedAfter(declared).each { String test -> context.select(test, "named after ${simple}".toString()) }
         }
         if (!reached && !change.added && !change.deleted) {
-            if (context.index.unrecordableIn(match.relativePath)) {
+            if (context.settings.isOn(SelectionSettings.UNRECORDABLE_CLASSES) && context.index.unrecordableIn(match.relativePath)) {
                 context.runEverything(change.path, UNRECORDABLE)
             } else {
                 context.unindexed.add(className)
