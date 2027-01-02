@@ -29,6 +29,9 @@ import org.apache.grails.data.testing.tck.domains.ChildEntity
 import org.apache.grails.data.testing.tck.domains.ClassWithListArgBeforeValidate
 import org.apache.grails.data.testing.tck.domains.ClassWithNoArgBeforeValidate
 import org.apache.grails.data.testing.tck.domains.ClassWithOverloadedBeforeValidate
+import org.apache.grails.data.testing.tck.domains.Kennel
+import org.apache.grails.data.testing.tck.domains.KennelDog
+import org.apache.grails.data.testing.tck.domains.KennelPuppy
 import org.apache.grails.data.testing.tck.domains.Task
 import org.apache.grails.data.testing.tck.domains.TestEntity
 import org.grails.datastore.gorm.validation.CascadingValidator
@@ -41,7 +44,8 @@ class ValidationSpec extends GrailsDataTckSpec {
 
     void setupSpec() {
         manager.registerDomainClasses(ClassWithListArgBeforeValidate, ClassWithNoArgBeforeValidate,
-                                 ClassWithOverloadedBeforeValidate, TestEntity, ChildEntity, Task)
+                                 ClassWithOverloadedBeforeValidate, TestEntity, ChildEntity, Task,
+                                 Kennel, KennelDog, KennelPuppy)
      }
 
     void 'Test existing ObjectErrors are reset by Hibernate and retained by other datastores'() {
@@ -262,6 +266,37 @@ class ValidationSpec extends GrailsDataTckSpec {
         [:]                   | true
         [deepValidate: true]  | true
 
+    }
+
+    // the simple datastore of the core TCK has a validator for one test entity only
+    @IgnoreIf({ Boolean.getBoolean('simple.gorm.suite') })
+    @Unroll
+    void 'the errors of a kennel are reported once, whatever the class of the #count dogs leading back to it'() {
+        given: 'a kennel without a name, whose dogs are instances of the declared type of the association and of a subclass'
+        def kennel = new Kennel()
+        count.times { int number ->
+            kennel.addToDogs(number % 2 == 0 ? new KennelPuppy(name: 'puppy' + number, age: 1) : new KennelDog(name: 'dog' + number))
+        }
+
+        expect: 'the missing name is reported once, not again under each dog'
+        !kennel.validate()
+        kennel.errors.errorCount == 1
+        kennel.errors.getFieldError('name').code == 'nullable'
+
+        and: 'validated again, it is still reported once'
+        !kennel.validate()
+        kennel.errors.errorCount == 1
+
+        when: 'the kennel is given a name'
+        kennel.name = 'kennel'
+
+        then: 'it is valid, the errors it had not being reported under its dogs'
+        kennel.validate()
+        !kennel.hasErrors()
+        kennel.save(flush: true) != null
+
+        where:
+        count << [1, 3, 5]
     }
 
     private PersistentEntity persistentEntityFor(Class c) {
