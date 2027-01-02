@@ -40,7 +40,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.aop.framework.autoproxy.AutoProxyUtils;
 import org.springframework.aop.scope.ScopedObject;
 import org.springframework.aop.scope.ScopedProxyUtils;
-import org.springframework.aot.AotDetector;
 import org.springframework.beans.factory.BeanInitializationException;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.config.BeanDefinition;
@@ -55,7 +54,6 @@ import org.springframework.context.annotation.AnnotationConfigUtils;
 import org.springframework.context.event.EventListener;
 import org.springframework.context.event.EventListenerMethodProcessor;
 import org.springframework.core.MethodIntrospector;
-import org.springframework.core.NativeDetector;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.core.annotation.AnnotationUtils;
 import org.springframework.core.env.Environment;
@@ -69,6 +67,7 @@ import grails.core.ArtefactHandler;
 import grails.core.GrailsApplication;
 import grails.core.GrailsClass;
 import grails.util.MethodAnnotationCandidates;
+import org.apache.grails.common.aot.AheadOfTimeProcessing;
 
 /**
  * Spring's {@link EventListenerMethodProcessor}, which looks for the {@code @EventListener} methods only of the
@@ -101,8 +100,6 @@ public class GrailsEventListenerMethodProcessor extends EventListenerMethodProce
 
     private static final Logger LOG = LoggerFactory.getLogger(GrailsEventListenerMethodProcessor.class);
 
-    private static final String AOT_PROCESSING = "spring.aot.processing";
-
     private static final Method GET_BEAN_NAMES_FOR_TYPE;
 
     static {
@@ -123,16 +120,25 @@ public class GrailsEventListenerMethodProcessor extends EventListenerMethodProce
     /**
      * Whether the given environment turns on {@link Settings#SPRING_EVENT_LISTENERS_PRE_CHECK}, and the application
      * can have it: it is not being processed ahead of time, does not run on what that generated, and does not run in
-     * a native image, where the bean definitions Spring's processor was registered with are code.
+     * a native image, where the bean definitions Spring's processor was registered with are code. When the setting is
+     * on but the application cannot have it, a line at info level says so.
      *
      * @param environment the environment of the application context
      * @return whether the processor replaces Spring's
      */
     public static boolean isEnabled(Environment environment) {
-        if (AotDetector.useGeneratedArtifacts() || Boolean.getBoolean(AOT_PROCESSING) || NativeDetector.inNativeImage()) {
+        if (!environment.getProperty(Settings.SPRING_EVENT_LISTENERS_PRE_CHECK, Boolean.class, false)) {
             return false;
         }
-        return environment.getProperty(Settings.SPRING_EVENT_LISTENERS_PRE_CHECK, Boolean.class, false);
+        String aheadOfTime = AheadOfTimeProcessing.describeAheadOfTimeStart();
+        if (aheadOfTime != null) {
+            LOG.info("{} is on, but Spring's own processor looks for the @EventListener methods of every bean and " +
+                    "registers them all, those of the artefact types {} lists included: {}",
+                    Settings.SPRING_EVENT_LISTENERS_PRE_CHECK, Settings.SPRING_EVENT_LISTENERS_EXCLUDED_ARTEFACT_TYPES,
+                    aheadOfTime);
+            return false;
+        }
+        return true;
     }
 
     /**

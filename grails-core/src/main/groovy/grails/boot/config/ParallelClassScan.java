@@ -34,13 +34,11 @@ import groovy.lang.Closure;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import org.springframework.aot.AotDetector;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.support.DefaultSingletonBeanRegistry;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.event.ContextRefreshedEvent;
-import org.springframework.core.NativeDetector;
 import org.springframework.core.Ordered;
 import org.springframework.core.io.Resource;
 import org.springframework.core.metrics.ApplicationStartup;
@@ -50,6 +48,7 @@ import grails.boot.StartupTask;
 import grails.boot.StartupWait;
 import grails.boot.config.tools.ClassPathScanner;
 import grails.config.Settings;
+import org.apache.grails.common.aot.AheadOfTimeProcessing;
 
 /**
  * Scans the class files of an application for its artefact classes on a few threads of their own, when
@@ -96,8 +95,6 @@ final class ParallelClassScan implements ApplicationListener<ContextRefreshedEve
 
     private static final Logger LOG = LoggerFactory.getLogger(ParallelClassScan.class);
 
-    private static final String AOT_PROCESSING = "spring.aot.processing";
-
     /** How long a stop waits for the threads to finish the class files they are on. */
     private static final long STOP_TIMEOUT_MILLIS = 10_000;
 
@@ -133,13 +130,20 @@ final class ParallelClassScan implements ApplicationListener<ContextRefreshedEve
 
     /**
      * Whether the given context asks for the scan on threads of its own, and can have it: it is not being processed
-     * ahead of time, does not run on what that generated, and does not run in a native image.
+     * ahead of time, does not run on what that generated, and does not run in a native image. When it asks for the
+     * scan but cannot have it, a line at info level says so.
      */
     static boolean isEnabled(ConfigurableApplicationContext applicationContext) {
-        if (AotDetector.useGeneratedArtifacts() || Boolean.getBoolean(AOT_PROCESSING) || NativeDetector.inNativeImage()) {
+        if (!Boolean.TRUE.equals(applicationContext.getEnvironment().getProperty(Settings.CLASS_SCAN_PARALLEL, Boolean.class))) {
             return false;
         }
-        return Boolean.TRUE.equals(applicationContext.getEnvironment().getProperty(Settings.CLASS_SCAN_PARALLEL, Boolean.class));
+        String aheadOfTime = AheadOfTimeProcessing.describeAheadOfTimeStart();
+        if (aheadOfTime != null) {
+            LOG.info("{} is on, but no thread of its own reads the class files of the application: {}",
+                    Settings.CLASS_SCAN_PARALLEL, aheadOfTime);
+            return false;
+        }
+        return true;
     }
 
     /**

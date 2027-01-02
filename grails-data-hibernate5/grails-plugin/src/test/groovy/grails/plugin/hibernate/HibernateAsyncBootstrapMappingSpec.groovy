@@ -22,9 +22,12 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+import org.springframework.aot.AotDetector
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.Bean
+import org.springframework.context.aot.AbstractAotProcessor
+import org.springframework.core.SpringProperties
 
 import grails.boot.config.GrailsAutoConfiguration
 import grails.core.GrailsApplication
@@ -55,7 +58,9 @@ import spock.lang.Unroll
  * their own from the moment the Hibernate plugin registers its beans, while the application context goes on reading
  * its bean definitions, and the datastore uses that mapping context. A failure of the mapping stops the startup with
  * what the mapping threw, a bean of the application that changes what the classes are mapped from has them mapped
- * again on the thread that creates the datastore, and the thread has ended once the context has failed to start.
+ * again on the thread that creates the datastore, and the thread has ended once the context has failed to start. An
+ * application processed ahead of time, or running on what that generated, has them mapped on the thread that creates
+ * the datastore.
  *
  * <p>Each domain class is mapped to a table named after the thread that maps it, so the table the datastore binds
  * tells which mapping context it uses.</p>
@@ -111,6 +116,30 @@ class HibernateAsyncBootstrapMappingSpec extends Specification {
 
         and: 'the thread has ended'
         !mappingThreadAlive()
+    }
+
+    @Unroll
+    void 'with the setting the domain classes are mapped on the thread that starts the context when the application #how'() {
+        given:
+        SpringProperties.setProperty(flag, 'true')
+
+        when:
+        context = start(AsyncMappingApplication, "aheadOfTime${database}", [(ASYNC_BOOTSTRAP): true])
+
+        then:
+        tableOf(AsyncMappedAuthor) == FOREGROUND
+        AsyncMappings.threads.every { it == Thread.currentThread().name }
+        !context.containsBean(HibernateMappingContextPreinitializer.BEAN_NAME)
+        !mappingThreadAlive()
+        AsyncMappedAuthor.withTransaction { AsyncMappedAuthor.count() } == 0
+
+        cleanup:
+        SpringProperties.setProperty(flag, null)
+
+        where:
+        how                                                    | flag                                | database
+        'is processed ahead of time'                           | AbstractAotProcessor.AOT_PROCESSING | 'Processed'
+        'runs on the bean definitions generated ahead of time' | AotDetector.AOT_ENABLED             | 'Generated'
     }
 
     void 'with the setting a failure to map the domain classes stops the startup with what the mapping threw'() {

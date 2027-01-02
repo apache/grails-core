@@ -35,19 +35,18 @@ import groovy.lang.GroovySystem;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import org.springframework.aot.AotDetector;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.support.DefaultSingletonBeanRegistry;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.event.ContextRefreshedEvent;
-import org.springframework.core.NativeDetector;
 import org.springframework.core.Ordered;
 import org.springframework.core.metrics.ApplicationStartup;
 
 import grails.boot.StartupTask;
 import grails.boot.StartupWait;
 import grails.config.Settings;
+import org.apache.grails.common.aot.AheadOfTimeProcessing;
 import org.grails.core.artefact.DomainClassArtefactHandler;
 
 /**
@@ -101,8 +100,6 @@ final class MetaClassWarmup implements ApplicationListener<ContextRefreshedEvent
     static final int MAX_THREADS = 4;
 
     private static final Logger LOG = LoggerFactory.getLogger(MetaClassWarmup.class);
-
-    private static final String AOT_PROCESSING = "spring.aot.processing";
 
     /** How long a stop waits for the threads to finish the classes they are on. */
     private static final long STOP_TIMEOUT_MILLIS = 10_000;
@@ -159,13 +156,20 @@ final class MetaClassWarmup implements ApplicationListener<ContextRefreshedEvent
 
     /**
      * Whether the given context asks for the warm-up, and can have it: it is not being processed ahead of time, does
-     * not run on what that generated, and does not run in a native image.
+     * not run on what that generated, and does not run in a native image. When it asks for the warm-up but cannot have
+     * it, a line at info level says so.
      */
     static boolean isEnabled(ConfigurableApplicationContext applicationContext) {
-        if (AotDetector.useGeneratedArtifacts() || Boolean.getBoolean(AOT_PROCESSING) || NativeDetector.inNativeImage()) {
+        if (!Boolean.TRUE.equals(applicationContext.getEnvironment().getProperty(Settings.GROOVY_METACLASS_WARMUP, Boolean.class))) {
             return false;
         }
-        return Boolean.TRUE.equals(applicationContext.getEnvironment().getProperty(Settings.GROOVY_METACLASS_WARMUP, Boolean.class));
+        String aheadOfTime = AheadOfTimeProcessing.describeAheadOfTimeStart();
+        if (aheadOfTime != null) {
+            LOG.info("{} is on, but no thread creates the metaclasses of the artefact classes in advance, and each is " +
+                    "created when it is first needed: {}", Settings.GROOVY_METACLASS_WARMUP, aheadOfTime);
+            return false;
+        }
+        return true;
     }
 
     /**

@@ -18,7 +18,11 @@
  */
 package org.apache.grails.common.aot;
 
+import org.jspecify.annotations.Nullable;
+
+import org.springframework.aot.AotDetector;
 import org.springframework.context.aot.AbstractAotProcessor;
+import org.springframework.core.NativeDetector;
 import org.springframework.core.SpringProperties;
 
 /**
@@ -49,6 +53,29 @@ public final class AheadOfTimeProcessing {
      */
     public static boolean isGeneratingCode() {
         return SpringProperties.getFlag(AbstractAotProcessor.AOT_PROCESSING);
+    }
+
+    /**
+     * Says why the application does not start as it was compiled, for a setting that leaves out work
+     * ahead-of-time processing has done already, or cannot carry, to name in the line it logs: the
+     * application runs in a native image, is being processed ahead of time, or runs on the bean
+     * definitions that processing generated.
+     *
+     * @return why, as a clause that completes a sentence, or {@code null} when the application starts
+     *         as it was compiled
+     * @since 10.0
+     */
+    public static @Nullable String describeAheadOfTimeStart() {
+        if (NativeDetector.inNativeImage()) {
+            return "the application runs in a native image";
+        }
+        if (isGeneratingCode()) {
+            return "the application is being processed ahead of time";
+        }
+        if (AotDetector.useGeneratedArtifacts()) {
+            return "the application runs on the bean definitions generated ahead of time";
+        }
+        return null;
     }
 
 }

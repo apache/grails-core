@@ -562,6 +562,7 @@ project(':grails-test-examples-redis').projectDir = new File(settingsDir, 'grail
 // Functional Tests
 include(
         'grails-test-examples-aot',
+        'grails-test-examples-aot-startup-settings',
         'grails-test-examples-ai',
         'grails-test-examples-app1',
         'grails-test-examples-app2',
@@ -623,6 +624,7 @@ project(':grails-test-examples-benchmarks').projectDir = file('grails-test-examp
 project(':grails-test-examples-beans-dsl').projectDir = file('grails-test-examples/beans-dsl')
 project(':grails-test-examples-beans-dsl-plugin').projectDir = file('grails-test-examples/beans-dsl-plugin')
 project(':grails-test-examples-aot').projectDir = file('grails-test-examples/aot')
+project(':grails-test-examples-aot-startup-settings').projectDir = file('grails-test-examples/aot-startup-settings')
 project(':grails-test-examples-ai').projectDir = file('grails-test-examples/ai')
 project(':grails-test-examples-app1').projectDir = file('grails-test-examples/app1')
 project(':grails-test-examples-app2').projectDir = file('grails-test-examples/app2')

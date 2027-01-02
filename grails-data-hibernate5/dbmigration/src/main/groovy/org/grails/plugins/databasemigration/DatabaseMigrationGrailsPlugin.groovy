@@ -24,14 +24,16 @@ import javax.sql.DataSource
 
 import liquibase.parser.ChangeLogParser
 import liquibase.parser.ChangeLogParserFactory
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 
-import org.springframework.aot.AotDetector
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.context.ApplicationContext
 import org.springframework.core.env.Environment
 
 import grails.plugins.Plugin
+import org.apache.grails.common.aot.AheadOfTimeProcessing
 import org.grails.plugins.databasemigration.liquibase.BackgroundChangeLog
 import org.grails.plugins.databasemigration.liquibase.GrailsLiquibase
 import org.grails.plugins.databasemigration.liquibase.GrailsLiquibaseFactory
@@ -48,6 +50,8 @@ class DatabaseMigrationGrailsPlugin extends Plugin {
      * @since 10.0
      */
     static final String PARSE_CHANGE_LOGS_IN_BACKGROUND = 'parseChangeLogsInBackground'
+
+    private static final Logger LOG = LoggerFactory.getLogger(DatabaseMigrationGrailsPlugin)
 
     /** Starts reading the change logs in the background, when the setting is on for a data source updated on start. */
     private BackgroundChangeLogs backgroundChangeLogs
@@ -162,16 +166,24 @@ class DatabaseMigrationGrailsPlugin extends Plugin {
     /**
      * The post-processor that reads the change logs of the data sources updated on start whose
      * {@code parseChangeLogsInBackground} setting is on, or {@code null} when there is none, or the application is
-     * processed ahead of time or runs on what that generated.
+     * processed ahead of time, runs on what that generated or runs in a native image, which a line at info level then
+     * says.
      */
     private BackgroundChangeLogs newBackgroundChangeLogs() {
         def updateAllOnStart = config.getProperty("${CONFIG_MAIN_PREFIX}.updateAllOnStart", Boolean, false)
         Set<String> names = dataSourceNames
-        boolean anyInBackground = names.any { String dataSourceName ->
+        List<String> settingsOn = names.collect { String dataSourceName ->
             String configPrefix = updateAllOnStart || isDefaultDataSource(dataSourceName) ? CONFIG_MAIN_PREFIX : "${CONFIG_MAIN_PREFIX}.${dataSourceName}"
-            config.getProperty("${configPrefix}.${PARSE_CHANGE_LOGS_IN_BACKGROUND}", Boolean, false)
+            String setting = "${configPrefix}.${PARSE_CHANGE_LOGS_IN_BACKGROUND}"
+            config.getProperty(setting, Boolean, false) ? setting : null
+        }.findAll().unique()
+        if (!settingsOn) {
+            return null
         }
-        if (!anyInBackground || AotDetector.useGeneratedArtifacts() || Boolean.getBoolean('spring.aot.processing')) {
+        String aheadOfTime = AheadOfTimeProcessing.describeAheadOfTimeStart()
+        if (aheadOfTime != null) {
+            LOG.info('{} is on, but the update on start parses the change logs itself, on the thread that starts the application: {}',
+                    settingsOn.join(', '), aheadOfTime)
             return null
         }
         def mainClassName = deduceApplicationMainClassName()

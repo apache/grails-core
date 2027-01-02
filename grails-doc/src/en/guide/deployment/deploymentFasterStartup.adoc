@@ -109,6 +109,17 @@ Each setting that hands work to another thread shows it in the startup report as
 
 When the work of a setting that hands it to another thread is reported as a task of the thread that starts the application, or not at all, the setting is off, or the work was done on the starting thread for one of the reasons its section gives under _When It Falls Back_. Without the `grails-startup-progress` module, the `startup` endpoint of Spring Boot Actuator, when the application records its start for it, lists the same tasks as `grails.startup.task` steps, each tagged with its `description` and the `thread` it ran on.
 
+[[fasterStartupAheadOfTime]]
+==== With Ahead-of-Time Processing
+
+The settings are read when the application is processed ahead of time and when it starts, and none of them keeps `processAot` from generating the bean definitions: the bean definitions it generates are the same with the settings as without them. `grails.gorm.hibernate.asyncBootstrap`, `grails.groovy.metaClassWarmup`, `grails.classScan.parallel`, `grails.plugin.databasemigration.parseChangeLogsInBackground` and `grails.spring.eventListeners.preCheck` back off while the application is processed ahead of time and when it runs on what that generated, started with `-Dspring.aot.enabled=true` (see <<deploymentAot,Ahead-of-Time Processing>>), each as its section says under _When It Falls Back_, and the application then starts as it does without them. Each of them that is on logs one line at info level that names it, says what is done instead, and ends with the reason, `the application is being processed ahead of time` or `the application runs on the bean definitions generated ahead of time`, such as:
+
+----
+grails.groovy.metaClassWarmup is on, but no thread creates the metaclasses of the artefact classes in advance, and each is created when it is first needed: the application runs on the bean definitions generated ahead of time
+----
+
+Two kinds of work are still done in the background by an application that runs on what ahead-of-time processing generated: the creation of the beans marked for background initialization, and the build of the session factories with `grails.gorm.hibernate.asyncBootstrap`.
+
 [[backgroundInit]]
 === Creating Beans in the Background
 
@@ -154,6 +165,8 @@ Spring waits for the beans created in the background once it has created the oth
 ==== When It Falls Back
 
 Without a `bootstrapExecutor` bean, a bean marked for background initialization is created on the thread that starts the application, as any other bean is.
+
+The bean definitions <<deploymentAot,ahead-of-time processing>> generates keep the mark, so an application that runs on them creates a marked bean on a thread of its `bootstrapExecutor` bean as well.
 
 ==== On the Startup Progress Page
 
@@ -213,7 +226,7 @@ The thread that starts the application meets the failure with the exception the 
 
 * The domain classes are mapped in the background only when `grails.gorm.hibernate.asyncBootstrap` itself is set. A data source that sets only `dataSources.<name>.hibernate.asyncBootstrap` has its session factory built in the background, and the domain classes are mapped on the thread that creates the datastore.
 * The datastore uses the mapping made in the background only when it was made from what the datastore is built from: the same domain classes, the same `grails.gorm.default.mapping`, `grails.gorm.default.constraints` and `grails.gorm.default.nullable`, the same multi-tenancy mode and the same custom types. Otherwise it maps the domain classes again on the thread that creates it, once the thread of the first mapping has ended. It does so as well when the application or a plugin declares its own `hibernateConnectionSourceFactory` or `hibernateDatastore` bean.
-* Nothing is mapped in the background while the application is processed ahead of time, or when it runs on what that generated.
+* Nothing is mapped in the background while the application is processed ahead of time, or when it runs on what that generated (see <<fasterStartupAheadOfTime,With Ahead-of-Time Processing>>), and the application logs at info level `grails.gorm.hibernate.asyncBootstrap is on, but the domain classes are mapped on the thread that creates the datastore`, with the reason. Processing builds no session factory, and an application that runs on what it generated maps the domain classes on the thread that creates the datastore, but builds the session factories in the background as without ahead-of-time processing.
 * A session factory the `bootstrapExecutor` bean refuses to build is built on the thread that creates the datastore.
 * A `hibernate.configClass` that overrides `buildSessionFactory()` without calling the inherited method builds the session factory its own way, and the setting has no effect on it.
 * A data source added to the datastore once the application is running is built before the call that adds it returns.
@@ -270,7 +283,8 @@ The threads never fail the start themselves. A class whose metaclass they cannot
 
 * A metaclass the application needs before the threads have created it, and every metaclass not created when the threads stop, is created on the thread that needs it.
 * When the JVM cannot start the threads, the application starts without them.
-* Nothing is started in unit tests, which do not start an application, while the application is processed ahead of time, when it runs on what that generated, or in a native image.
+* Nothing is started in unit tests, which do not start an application.
+* Nothing is started while the application is processed ahead of time, or when it runs on what that generated (see <<fasterStartupAheadOfTime,With Ahead-of-Time Processing>>), and the application logs at info level `grails.groovy.metaClassWarmup is on, but no thread creates the metaclasses of the artefact classes in advance, and each is created when it is first needed`, with the reason.
 
 ==== On the Startup Progress Page
 
@@ -329,7 +343,9 @@ The application reads its class files on the thread that starts it, as without t
 * when its `Application` class overrides `classes()`, or returns `false` from `limitScanningToApplication()` to scan more than the application
 * when `classes()` names other packages, or gives another answer of `limitScanningToApplication()`, than before the plugins were loaded
 * when the threads' scan failed, as above, or the JVM cannot start the threads
-* in unit tests, which do not start an application, while the application is processed ahead of time, when it runs on what that generated, or in a native image
+* in unit tests, which do not start an application
+
+No thread reads the class files either while the application is processed ahead of time, or when it runs on what that generated (see <<fasterStartupAheadOfTime,With Ahead-of-Time Processing>>), and the application logs at info level `grails.classScan.parallel is on, but no thread of its own reads the class files of the application`, with the reason.
 
 ==== On the Startup Progress Page
 
@@ -388,7 +404,9 @@ The update parses the change logs itself, on the thread that starts the applicat
 * when the thread that starts the application has another context class loader than when the parsing began
 * when the parsing waits for a lock the thread that starts the application holds
 
-Nothing is parsed in the background for a data source that is not created before its update, or while the application is processed ahead of time or runs on what that generated.
+Nothing is parsed in the background for a data source that is not created before its update.
+
+Nothing is parsed in the background either while the application is processed ahead of time, or when it runs on what that generated (see <<fasterStartupAheadOfTime,With Ahead-of-Time Processing>>): the update on start of an application that runs on what was generated parses the change logs itself, and the application logs at info level `grails.plugin.databasemigration.parseChangeLogsInBackground is on, but the update on start parses the change logs itself, on the thread that starts the application`, with the reason.
 
 ==== On the Startup Progress Page
 
@@ -442,7 +460,7 @@ Spring's own processor is kept, and the setting has no effect:
 
 * when the application or a library declares an event listener processor in place of Spring's, under Spring's bean name, or Spring's processor is created by a supplier or a factory method, or has already been created
 * when the application context registers no event listener processor
-* while the application is processed ahead of time, when it runs on what that generated, or in a native image
+* while the application is processed ahead of time, or when it runs on what that generated (see <<fasterStartupAheadOfTime,With Ahead-of-Time Processing>>). Spring's processor then looks for the listeners of every bean and registers them all, those of the artefact types `grails.spring.eventListeners.excludedArtefactTypes` lists included, such as the listeners of a controller, and the application logs at info level `grails.spring.eventListeners.preCheck is on, but Spring's own processor looks for the @EventListener methods of every bean and registers them all, those of the artefact types grails.spring.eventListeners.excludedArtefactTypes lists included`, with the reason.
 
 An entry of `grails.spring.eventListeners.excludedArtefactTypes` that is not an artefact type of the application leaves nothing out. A unit test whose configuration turns the setting on, with `doWithConfig`, looks for listeners as an application does, and asks the filters it declares as beans.
 

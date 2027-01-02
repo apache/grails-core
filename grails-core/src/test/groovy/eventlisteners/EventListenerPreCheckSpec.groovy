@@ -21,6 +21,7 @@ package eventlisteners
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.ILoggingEvent
 
+import org.springframework.aot.AotDetector
 import org.springframework.beans.factory.config.BeanDefinition
 import org.springframework.beans.factory.support.AbstractBeanDefinition
 import org.springframework.beans.factory.support.RootBeanDefinition
@@ -35,8 +36,10 @@ import org.springframework.context.ApplicationListener
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.annotation.AnnotationConfigUtils
+import org.springframework.context.aot.AbstractAotProcessor
 import org.springframework.context.event.ApplicationListenerMethodAdapter
 import org.springframework.context.event.EventListenerMethodProcessor
+import org.springframework.core.SpringProperties
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.MapPropertySource
 
@@ -54,8 +57,9 @@ import org.grails.plugins.CoreGrailsPlugin
  * Verifies {@code grails.spring.eventListeners.preCheck}: off by default; with it on and no artefact type left out,
  * the same listeners as Spring's own processor registers, over a corpus with a listener in each place Spring finds
  * one, while Spring's search is skipped for the beans whose classes declare none; by default the listeners of a
- * Grails controller left out with a warning; and the artefact types listed and the filters declared deciding which
- * beans are searched.
+ * Grails controller left out with a warning; the artefact types listed and the filters declared deciding which
+ * beans are searched; and Spring's own processor kept, with a line saying why, while the application is processed
+ * ahead of time or runs on what that generated.
  */
 class EventListenerPreCheckSpec extends Specification {
 
@@ -276,6 +280,31 @@ class EventListenerPreCheckSpec extends Specification {
         checked.ids.count('eventlisteners.DirectListener.onPing(eventlisteners.Ping)') == 2
         checked.calls.containsAll(['directListener.onPing', 'manualListener.onPing'])
         !log.events.any { it.level == Level.WARN }
+    }
+
+    @Unroll
+    void 'with the setting, Spring\'s own processor is kept, with the listeners of controllers, and a line says why, when the application #how'() {
+        given:
+        SpringProperties.setProperty(flag, 'true')
+
+        when:
+        Map<String, Object> checked = listenersOf(startByHand([(PRE_CHECK): 'true']))
+
+        then:
+        context.getBean(PROCESSOR).getClass() == EventListenerMethodProcessor
+        checked.ids.containsAll([CONTROLLER_LISTENER, SERVICE_LISTENER, SPRING_CONTROLLER_LISTENER])
+        log.events.findAll { it.level == Level.INFO }*.formattedMessage == [
+                "${PRE_CHECK} is on, but Spring's own processor looks for the @EventListener methods of every bean and registers " +
+                        "them all, those of the artefact types ${EXCLUDED} lists included: ${why}".toString()]
+        !log.events.any { it.level == Level.WARN }
+
+        cleanup:
+        SpringProperties.setProperty(flag, null)
+
+        where:
+        how                                                    | flag                                | why
+        'is processed ahead of time'                           | AbstractAotProcessor.AOT_PROCESSING | 'the application is being processed ahead of time'
+        'runs on the bean definitions generated ahead of time' | AotDetector.AOT_ENABLED             | 'the application runs on the bean definitions generated ahead of time'
     }
 
     void 'without the setting, the filters are not asked'() {

@@ -1,0 +1,96 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+
+plugins {
+    id 'org.apache.grails.buildsrc.properties'
+    id 'org.apache.grails.buildsrc.dependency-validator'
+    id 'org.apache.grails.buildsrc.compile'
+    id 'org.apache.grails.buildsrc.vulnerability-scan'
+}
+
+version = '0.1'
+group = 'functionaltests'
+
+apply plugin: 'org.apache.grails.gradle.grails-web'
+apply plugin: 'org.springframework.boot.aot'
+
+apply {
+    from rootProject.layout.projectDirectory.file('gradle/functional-test-config.gradle')
+}
+
+dependencies {
+    implementation platform(project(':grails-bom'))
+
+    implementation 'org.apache.grails:grails-dependencies-starter-web'
+    implementation 'org.apache.grails:grails-data-hibernate5'
+    implementation 'org.apache.grails:grails-data-hibernate5-dbmigration'
+
+    runtimeOnly 'com.h2database:h2'
+    runtimeOnly 'com.zaxxer:HikariCP'
+}
+
+// The settings that hand work of the start to threads of their own, or leave work out. Each of them is meant to back
+// off, with a line that says so, while the application is processed ahead of time and when it runs on what that
+// generated, so the application is processed with all of them on, and started once with none and once with all.
+Map<String, String> startupSettings = [
+        'grails.gorm.hibernate.asyncBootstrap'                       : 'true',
+        'grails.groovy.metaClassWarmup'                              : 'true',
+        'grails.classScan.parallel'                                  : 'true',
+        'grails.plugin.databasemigration.parseChangeLogsInBackground': 'true',
+        'grails.spring.eventListeners.preCheck'                      : 'true'
+]
+
+tasks.named('processAot') {
+    systemProperties(startupSettings)
+}
+
+// Each starts the packaged application with AOT enabled and has it check itself, as the aotStartupCheck of the aot
+// example does; the application names the settings it expects to find on, and reads what it logged from the file
+// it is told to log to.
+Closure registerStartupCheck = { String name, String checkDescription, boolean settingsOn ->
+    String logFile = layout.buildDirectory.file("aot-startup-check/${name}.log").get().asFile.absolutePath
+    tasks.register(name, JavaExec) {
+        dependsOn tasks.named('bootJar')
+        group = 'verification'
+        description = checkDescription
+        classpath = files(tasks.named('bootJar').flatMap { it.archiveFile })
+        mainClass = 'org.springframework.boot.loader.launch.JarLauncher'
+        systemProperties([
+                'spring.aot.enabled': 'true',
+                'grails.env'        : 'production',
+        ])
+        if (settingsOn) {
+            systemProperties(startupSettings)
+        }
+        args = ['--aot-startup-check', "--aot-startup-check.settings=${settingsOn ? startupSettings.keySet().join(',') : ''}".toString(),
+                "--logging.file.name=${logFile}".toString(), '--server.port=0', '--spring.main.banner-mode=off']
+        doFirst {
+            new File(logFile).delete()
+        }
+    }
+}
+
+registerStartupCheck('aotStartupCheck',
+        'Starts the packaged application with AOT enabled and none of the startup settings, and asserts what it does', false)
+registerStartupCheck('aotStartupCheckWithStartupSettings',
+        'Starts the packaged application with AOT enabled and every startup setting on, and asserts that each backs off', true)
+
+tasks.named('check') {
+    dependsOn tasks.named('aotStartupCheck'), tasks.named('aotStartupCheckWithStartupSettings')
+}
