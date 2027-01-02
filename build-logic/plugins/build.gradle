@@ -49,6 +49,11 @@ dependencies {
 
 tasks.named('test') {
     useJUnitPlatform()
+    // A spec applies this settings script of the repository, which lies outside the project: a change of it has to
+    // run the specs again.
+    inputs.file('../../gradle/test-memory.settings.gradle')
+            .withPropertyName('testMemorySettingsScript')
+            .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 gradlePlugin {

@@ -37,6 +37,11 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+# Every test JVM logs its garbage collections, which build_grails reads into its memory report with the
+# test-memory-job action, and the testMemoryReport job compares with the baseline; see the "Test memory report"
+# section of AGENTS.md.
+env:
+  GRAILS_TEST_MEMORY_REPORT: 'true'
 jobs:
   policy:
     name: "CI policy"
@@ -219,3 +224,31 @@ jobs:
           -PmaxTestParallel=3
         env:
           GRAILS_INCLUDE_MAVEN_LOCAL: true
+      - name: "🧠 Test memory report"
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: ./.github/actions/test-memory-job
+        with:
+          job: "Build Grails with the Groovy snapshot (Java 17)"
+          artifact: test-memory-job-${{ github.job }}-${{ strategy.job-index }}
+  testMemoryReport:
+    name: "Test Memory Report"
+    # Compares the memory of the test JVMs of build_grails with the baseline, and keeps the report of the run as the
+    # baseline of later runs; see the "Test memory report" section of AGENTS.md. It runs once build_grails has
+    # finished, also when it failed, and its step only warns when something goes wrong.
+    needs: [ policy, build_grails ]
+    if: ${{ !cancelled() && needs.policy.outputs.run-tests == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: "📥 Checkout repository"
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - name: "🧠 Test memory report"
+        continue-on-error: true
+        uses: ./.github/actions/test-memory-run

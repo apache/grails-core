@@ -1,0 +1,60 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: "Test memory report of a job"
+description: >-
+  Reads the garbage collection logs that the test JVMs of this job wrote (the workflow sets GRAILS_TEST_MEMORY_REPORT)
+  into the memory report of the job, writes it to the step summary, and uploads it for the memory report job of the run.
+  A test job runs it after its tests, also when they failed. It never fails the job: what goes wrong leaves a warning.
+  See the "Test memory report" section of AGENTS.md.
+inputs:
+  job:
+    description: >-
+      The name of the job in the report: the job's name and its matrix values, the same in every run, since a task is
+      compared with the same task of the same job in the baseline
+    required: true
+  artifact:
+    description: "The name of the artifact, unique in the run: test-memory-job-<job id>-<strategy.job-index>"
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: "🧠 Read the memory of the test JVMs"
+      shell: bash
+      env:
+        JOB: ${{ inputs.job }}
+        ARTIFACT: ${{ inputs.artifact }}
+      # Run from the checkout, the working directory of the step, with paths relative to it, as Git Bash on Windows
+      # takes them.
+      run: |
+        report=.github/scripts/test-memory-report.sh
+        out="$RUNNER_TEMP/test-memory-job/$ARTIFACT.json"
+        mkdir -p "$(dirname "$out")"
+        if bash "$report" collect "$JOB" "$out" .; then
+          echo "Measured $(jq '.tasks | length' "$out") test tasks and compiler daemons"
+          bash "$report" render "$out" >> "$GITHUB_STEP_SUMMARY" || echo "::warning title=Test memory report::Could not render the memory report of this job"
+        else
+          rm -f "$out"
+          echo "::warning title=Test memory report::Could not read the memory of the test JVMs of this job"
+        fi
+    - name: "📤 Upload the memory report of the job"
+      uses: actions/upload-artifact@v7.0.1
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ runner.temp }}/test-memory-job/${{ inputs.artifact }}.json
+        # Read by the memory report job of the same run; kept a week to look into a failed run.
+        retention-days: 7
+        if-no-files-found: ignore
+        overwrite: true
