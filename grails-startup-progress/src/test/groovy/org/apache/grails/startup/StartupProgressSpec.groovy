@@ -55,6 +55,7 @@ import org.springframework.boot.web.server.context.WebServerApplicationContext
 import org.springframework.boot.web.server.servlet.context.ServletWebServerInitializedEvent
 import org.springframework.boot.web.servlet.ServletRegistrationBean
 import org.springframework.boot.web.servlet.support.SpringBootServletInitializer
+import org.springframework.context.ApplicationContext
 import org.springframework.context.ApplicationListener
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.Bean
@@ -66,9 +67,11 @@ import org.springframework.context.support.DefaultLifecycleProcessor
 import org.springframework.core.SpringProperties
 import org.springframework.core.env.Environment
 import org.springframework.core.metrics.ApplicationStartup
+import org.springframework.core.task.SimpleAsyncTaskExecutor
 import org.springframework.web.SpringServletContainerInitializer
 
 import grails.boot.StartupTask
+import grails.boot.StartupWait
 import grails.util.Environment as GrailsEnvironment
 
 class StartupProgressSpec extends Specification {
@@ -953,6 +956,187 @@ class StartupProgressSpec extends Specification {
         request('/hello').body == 'hello'
     }
 
+    void 'shows the work other threads do while the application starts, and the start waiting for it, to a browser signed in to see the details'() {
+        given: 'beans that hand work to threads of their own, one whose work fails, and wait for the other, whose second item takes its time'
+        Gates.parallelWork = true
+        Gates.referenceData = new CountDownLatch(1)
+
+        when: 'the application starts with the report, a browser signs in, and its page polls while the start waits'
+        startSignedIn('grails.startup.progress.enabled': true, 'grails.startup.progress.endpoint.enabled': true)
+        Map polled = awaitJson { Map json -> json.parallel?.waits?.size() == 1 && json.parallel.tasks.size() == 2 }
+
+        then: 'the signed-in page is told of the work of each thread, the work still running and the wait for it'
+        Map parallel = polled.parallel
+        parallel.startingThread == 'startup-progress-spec'
+        Map loading = parallel.tasks[1]
+        loading.description == 'Loading reference data'
+        loading.kind == 'TASK'
+        loading.thread == 'reference-loader'
+        loading.status == 'RUNNING'
+        loading.running == true
+        loading.completed == 1
+        loading.total == 2
+        loading.item == 'currencies'
+        loading.startMillis >= 0
+        !loading.containsKey('endMillis')
+        !loading.containsKey('failure')
+
+        and: 'the work that failed says why, to a browser that may see the details'
+        Map warming = parallel.tasks[0]
+        warming.description == 'Warming the price cache'
+        warming.thread == 'price-warmer'
+        warming.status == 'FAILED'
+        warming.running == false
+        warming.failure == [type: IllegalStateException.name, message: 'the price service is down <b>']
+        warming.endMillis >= warming.startMillis
+        loading.startMillis >= warming.endMillis
+
+        and: 'the starting thread is waiting for the work still running, while creating a bean of its own'
+        Map waiting = parallel.waits[0]
+        waiting.thread == 'startup-progress-spec'
+        waiting.description == 'Loading reference data'
+        waiting.tasks == [loading.id]
+        waiting.running == true
+        !waiting.containsKey('endMillis')
+        waiting.startMillis >= loading.startMillis
+        polled.activity == 'parallelWorkWaiter'
+        polled.phase == 'CREATING_BEANS'
+
+        and: 'the tasks are listed as they always were, with where and when they ran'
+        polled.tasks*.description == ['Warming the price cache', 'Loading reference data']
+        polled.tasks.every { Map task ->
+            task.completed instanceof Integer && task.total instanceof Integer && task.running instanceof Boolean && task.millis instanceof Integer
+        }
+        polled.tasks*.thread == ['price-warmer', 'reference-loader']
+        polled.tasks*.id == parallel.tasks*.id
+
+        and: 'the phases say when each began'
+        polled.phases*.startMillis == polled.phases*.startMillis.sort(false)
+        polled.phases[0].startMillis == 0
+
+        when: 'someone who has not signed in looks'
+        String signedIn = cookie
+        cookie = null
+        Map anonymous = status().json()
+        String anonymousPage = pageLoad('/').body
+        cookie = signedIn
+
+        then: 'none of it is in the data or the page'
+        !anonymous.containsKey('parallel')
+        !anonymous.containsKey('tasks')
+        !anonymousPage.contains('id="parallel"')
+        pageLoad('/').body.contains('id="parallel"')
+
+        when: 'the work goes on a while longer, then finishes, and the application starts'
+        Thread.sleep(300)
+        Gates.referenceData.countDown()
+        runner.join(30_000)
+        Map report = request('/__grails/startup', 'application/json').json()
+        Map done = report.parallel.tasks.find { it.thread == 'reference-loader' }
+        Map waited = report.parallel.waits[0]
+
+        then: 'the report has the work finished, when it ended, and how long the start waited for it'
+        runFailure == null
+        done.status == 'DONE'
+        done.completed == 2
+        done.endMillis >= done.startMillis
+        done.endMillis <= report.elapsedMillis
+        waited.running == false
+        waited.millis >= 250
+        waited.endMillis >= done.endMillis
+        waited.tasks == [done.id]
+        report.parallel.threads == 2
+        report.parallel.waitedMillis == waited.millis
+        report.parallel.backgroundMillis >= done.millis
+
+        and: 'the time the bean waited is not counted as time it took to create'
+        (report.slowestBeans.find { it.name == 'parallelWorkWaiter' }?.millis ?: 0) < 250
+
+        and: 'the report page shows it'
+        request('/__grails/startup', HTML).body.contains('id="parallel"')
+    }
+
+    void 'shows the beans Spring initialises in the background on the threads that create them, and the start waiting for them'() {
+        given: 'a bean Spring initialises in the background, which takes its time'
+        Gates.backgroundBean = new CountDownLatch(1)
+
+        when: 'the application starts with it, a browser signs in, and its page polls once every other bean is created'
+        startSignedIn(['grails.startup.progress.enabled': true, 'grails.startup.progress.endpoint.enabled': true], BackgroundBeans)
+        Map polled = awaitJson { Map json -> json.parallel?.tasks?.size() == 1 && json.beansCreated == json.beansExpected - 1 }
+
+        then: 'the bean is shown being created on its own thread'
+        Map bean = polled.parallel.tasks[0]
+        bean.kind == 'BEAN'
+        bean.description == 'backgroundBean'
+        bean.thread.startsWith('bean-initializer-')
+        bean.status == 'RUNNING'
+
+        and: 'it is not what the start is said to be doing'
+        polled.activity != 'backgroundBean'
+
+        when: 'it takes a while longer, then is created, and the application starts'
+        Thread.sleep(300)
+        Gates.backgroundBean.countDown()
+        runner.join(30_000)
+        Map report = request('/__grails/startup', 'application/json').json()
+        Map created = report.parallel.tasks[0]
+        Map waited = report.parallel.waits.find { it.description == 'The beans initialised in the background' }
+
+        then: 'the report has it created on its thread, and the start waiting for it once it had created its own beans'
+        runFailure == null
+        created.status == 'DONE'
+        created.endMillis >= created.startMillis
+        waited.thread == 'startup-progress-spec'
+        waited.tasks == [created.id]
+        waited.millis >= 250
+        waited.endMillis == created.endMillis
+        report.parallel.waitedMillis >= waited.millis
+
+        and: 'it is counted among the beans created, and said to be created on its thread'
+        report.beansCreated == report.beansExpected
+        report.slowestBeans.find { it.name == 'backgroundBean' }?.thread == created.thread
+        !report.slowestBeans.find { it.name == 'slowStartBean' }.containsKey('thread')
+    }
+
+    void 'leaves the work of other threads to the recorder the application configured when the progress is not recorded'() {
+        given: 'beans that hand work to threads of their own and wait for it'
+        Gates.parallelWork = true
+
+        when: 'the application starts without the progress page or the report'
+        start('grails.startup.progress.enabled': false)
+        runner.join(30_000)
+
+        then: 'the application starts with the recorder it configured, not one reading the progress'
+        runFailure == null
+        context.getBean(ApplicationStartup).is(recorder)
+
+        and: 'that recorder has the work, the thread it ran on, what failed, and the wait for it'
+        List<Map<String, String>> tasks = stepTags(StartupTask.TASK_STEP)
+        tasks.find { it[StartupTask.DESCRIPTION_TAG] == 'Loading reference data' }[StartupTask.THREAD_TAG] == 'reference-loader'
+        tasks.find { it[StartupTask.DESCRIPTION_TAG] == 'Warming the price cache' }[StartupTask.EXCEPTION_TAG] == IllegalStateException.name
+        stepTags(StartupTask.WAIT_STEP) == [[(StartupTask.DESCRIPTION_TAG): 'Loading reference data', (StartupTask.THREAD_TAG): 'startup-progress-spec']]
+    }
+
+    /** The first status a signed-in page polls for that is as the given condition wants it. */
+    private Map awaitJson(Closure<Boolean> until) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (System.nanoTime() < deadline) {
+            Map json = status()?.json()
+            if (json != null && until(json)) {
+                return json
+            }
+            Thread.sleep(50)
+        }
+        throw new AssertionError('No such status within 30 seconds')
+    }
+
+    /** The tags of each step of the given name the application's own recorder recorded. */
+    private List<Map<String, String>> stepTags(String name) {
+        recorder.bufferedTimeline.events*.startupStep.findAll { it.name == name }.collect { step ->
+            step.tags.collectEntries { tag -> [(tag.key): tag.value] } as Map<String, String>
+        }
+    }
+
     /** How long Spring Boot logged that the application took to start. */
     private long bootStartedMillis() {
         def started = log.toString('UTF-8') =~ /Started \S+ in ([0-9.]+) seconds/
@@ -964,9 +1148,9 @@ class StartupProgressSpec extends Specification {
      * Starts the application with details, asked to open the recording browser, and signs in with the address
      * it was opened on, as a browser does.
      */
-    private void startSignedIn(Map<String, Object> properties) {
+    private void startSignedIn(Map<String, Object> properties, Class<?>... sources) {
         File opened = new File(openedDir, 'opened.txt')
-        start(['grails.startup.progress.showDetails': true, 'grails.startup.progress.openBrowser': true] + browser(opened) + properties)
+        start(['grails.startup.progress.showDetails': true, 'grails.startup.progress.openBrowser': true] + browser(opened) + properties, null, sources)
         signIn(awaitOpened(opened))
     }
 
@@ -1002,10 +1186,12 @@ class StartupProgressSpec extends Specification {
 
     /**
      * @param hook a hook applied to the run, as Spring Boot's AOT processing applies one, or {@code null} for none
+     * @param sources configuration classes the application is started with as well as its own
      */
-    private void start(Map<String, Object> properties, SpringApplicationHook hook = null) {
+    private void start(Map<String, Object> properties, SpringApplicationHook hook = null, Class<?>... sources) {
         recorder = new BufferingApplicationStartup(10_000)
         SpringApplication application = new SpringApplication(ProgressTestApplication)
+        application.addPrimarySources(sources as List<Class<?>>)
         application.registerShutdownHook = false
         application.bannerMode = Banner.Mode.OFF
         application.applicationStartup = recorder
@@ -1198,6 +1384,9 @@ class StartupProgressSpec extends Specification {
         static volatile CountDownLatch taskItem
         static volatile String webServerFailure
         static volatile long runnerMillis
+        static volatile boolean parallelWork
+        static volatile CountDownLatch referenceData
+        static volatile CountDownLatch backgroundBean
 
         static void reset(int applicationPort) {
             port = applicationPort
@@ -1211,12 +1400,17 @@ class StartupProgressSpec extends Specification {
             taskItem = new CountDownLatch(0)
             webServerFailure = null
             runnerMillis = 0
+            parallelWork = false
+            referenceData = new CountDownLatch(0)
+            backgroundBean = new CountDownLatch(0)
         }
 
         static void openAll() {
             beanCreation.countDown()
             startupHook.countDown()
             taskItem.countDown()
+            referenceData.countDown()
+            backgroundBean.countDown()
         }
 
         static void await(CountDownLatch latch) {
@@ -1330,6 +1524,46 @@ class StartupProgressSpec extends Specification {
             { String... args -> Thread.sleep(Gates.runnerMillis) } as CommandLineRunner
         }
 
+        /**
+         * Hands work to threads of its own, as a plugin does to go on starting while it runs: reference data loaded
+         * on one, the second item taking its time, and a price cache warmed on another, which fails.
+         */
+        @Bean
+        ParallelWork parallelWork(ApplicationContext applicationContext) {
+            ParallelWork work = new ParallelWork()
+            if (Gates.parallelWork) {
+                Thread.start('price-warmer') {
+                    try (StartupTask task = StartupTask.start(applicationContext, 'Warming the price cache', -1)) {
+                        task.failed(new IllegalStateException('the price service is down <b>'))
+                    }
+                }.join(30_000)
+                CountDownLatch onSecondItem = new CountDownLatch(1)
+                work.loader = Thread.start('reference-loader') {
+                    try (StartupTask task = StartupTask.start(applicationContext, 'Loading reference data', 2)) {
+                        task.startItem('countries')
+                        task.endItem()
+                        task.startItem('currencies')
+                        onSecondItem.countDown()
+                        Gates.await(Gates.referenceData)
+                        task.endItem()
+                    }
+                }
+                Gates.await(onSecondItem)
+            }
+            work
+        }
+
+        /** Waits for the reference data before it can be created, as a bean that needs what another thread loads. */
+        @Bean
+        ParallelWorkWaiter parallelWorkWaiter(ParallelWork parallelWork, ApplicationContext applicationContext) {
+            if (parallelWork.loader != null) {
+                try (StartupWait wait = StartupWait.start(applicationContext, 'Loading reference data')) {
+                    parallelWork.loader.join(30_000)
+                }
+            }
+            new ParallelWorkWaiter()
+        }
+
         /** Created whenever it is asked for, which the test does once the application has started. */
         @Bean
         @Scope('prototype')
@@ -1349,6 +1583,33 @@ class StartupProgressSpec extends Specification {
     }
 
     static class LateBean {
+    }
+
+    static class ParallelWork {
+
+        volatile Thread loader
+    }
+
+    static class ParallelWorkWaiter {
+    }
+
+    static class BackgroundBean {
+    }
+
+    /** A bean Spring initialises in the background, on the executor Spring looks for under its bootstrap name. */
+    @Configuration(proxyBeanMethods = false)
+    static class BackgroundBeans {
+
+        @Bean(name = ConfigurableApplicationContext.BOOTSTRAP_EXECUTOR_BEAN_NAME)
+        SimpleAsyncTaskExecutor bootstrapExecutor() {
+            new SimpleAsyncTaskExecutor('bean-initializer-')
+        }
+
+        @Bean(bootstrap = Bean.Bootstrap.BACKGROUND)
+        BackgroundBean backgroundBean() {
+            Gates.await(Gates.backgroundBean)
+            new BackgroundBean()
+        }
     }
 
     static class WebServerStartedListener implements ApplicationListener<ServletWebServerInitializedEvent> {
