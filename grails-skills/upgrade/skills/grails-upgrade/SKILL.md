@@ -155,6 +155,7 @@ The Spring Security core, LDAP, CAS, ACL and REST plugins, the REST plugin's GOR
 - Search the application's plugins for a `doWithSpring` that defines a bean under one of these names so that the plugin, loading after it, would replace it. Its bean is now the one the application gets; define it under a name of its own instead. A plugin that replaces one of these beans on purpose no longer has to load after the plugin that defines it.
 - A plugin whose `doWithSpring` reads the authentication providers or filters these plugins register with `SpringSecurityUtils`, such as `SpringSecurityUtils.providerNames`, no longer finds them there: read them from its own `beanRegistrar()`, and load after the plugin that registers them.
 - `SpringSecurityAclGrailsPlugin.idToPasswordEncoder` and `SpringSecurityRestGrailsPlugin.idToPasswordEncoder` are deprecated; use `SpringSecurityCoreGrailsPlugin.idToPasswordEncoder`.
+- With the ACL plugin, the `passwordEncoder` has an encoder for the `argon2` id, where Grails 9 could give the ACL plugin's, which had none. A `passwordEncoder` the application defined only so that `argon2` passwords could be verified can be removed.
 
 ## Spring Security UI Beans and Strategies
 

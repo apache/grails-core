@@ -279,7 +279,7 @@ The Spring Security core, LDAP, CAS and ACL plugins, and the Spring Security RES
 
 ===== Required Actions
 
-None for a plugin that replaces one of these beans from its `doWithSpring`: its bean is the one the application gets, and it no longer has to load after the REST plugin or a token storage plugin for that. A plugin that reads the authentication providers or filters these plugins register, from its `doWithSpring`, reads them from its own `beanRegistrar()` instead, and loads after the plugin that registers them. An application with the ACL and REST plugins that encodes passwords with `argon2` defines its own `passwordEncoder` in `grails-app/conf/spring/resources.groovy`.
+None for a plugin that replaces one of these beans from its `doWithSpring`: its bean is the one the application gets, and it no longer has to load after the REST plugin or a token storage plugin for that. A plugin that reads the authentication providers or filters these plugins register, from its `doWithSpring`, reads them from its own `beanRegistrar()` instead, and loads after the plugin that registers them. An application with the ACL plugin that encodes passwords with `argon2` needs no `passwordEncoder` of its own: the one the core plugin defines has an encoder for the `argon2` id. One that defined its own only so that `argon2` passwords could be verified can remove it.
 
 ==== 11. The Spring Security UI Plugin Declares Its Beans in a `beans` Block
 

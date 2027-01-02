@@ -23,6 +23,9 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource
 import org.springframework.security.access.intercept.RunAsManagerImpl
 import org.springframework.security.acls.AclPermissionEvaluator
+import org.springframework.security.crypto.argon2.Argon2PasswordEncoder
+import org.springframework.security.crypto.password.DelegatingPasswordEncoder
+import org.springframework.security.crypto.password.PasswordEncoder
 import spock.lang.Specification
 
 import grails.boot.config.GrailsEarlyPluginRegistrationPostProcessor
@@ -68,6 +71,16 @@ class AclPluginBeanRegistrationSpec extends Specification {
         definedBy('userDetailsService') == 'springSecurityCore'
         definedBy('methodSecurityInterceptor') == 'springSecurityAcl'
         SpringSecurityUtils.providerNames.first() == 'runAsAuthenticationProvider'
+    }
+
+    void 'an application that encodes passwords with argon2 gets the password encoder of the core plugin'() {
+        when: 'an application that does not allow a bean definition to be replaced starts with both plugins and the argon2 algorithm'
+        start('password.algorithm': 'argon2')
+
+        then: 'the core plugin defines the password encoder, which is created to encode with its argon2 encoder'
+        definedBy('passwordEncoder') == 'springSecurityCore'
+        context.getBean('passwordEncoder', PasswordEncoder) instanceof DelegatingPasswordEncoder
+        context.getBean('passwordEncoders', Map)['argon2'] instanceof Argon2PasswordEncoder
     }
 
     void 'without run-as the core plugin keeps its run-as manager'() {
