@@ -19,6 +19,8 @@
 package org.grails.cli.profile.commands
 
 import grails.build.logging.GrailsConsole
+import org.grails.build.parsing.CommandLineParser
+import org.grails.cli.profile.ExecutionContext
 import org.grails.cli.profile.Feature
 import org.grails.cli.profile.Profile
 import org.spockframework.util.StringMessagePrintStream
@@ -138,6 +140,30 @@ class CreateAppCommandSpec extends Specification {
         ['', 'bar'] | "Warning |\nFeature  does not exist in the profile web!\n"
         ['x', 'bar'] | "Warning |\nFeature x does not exist in the profile web!\n"
         ['b', 'bar'] | "Warning |\nFeature b does not exist in the profile web! Possible solutions: bar, baz\n"
+    }
+
+    void "test handle - unknown flags"() {
+        given:
+        CreateAppCommand command = Spy(CreateAppCommand)
+        ExecutionContext executionContext = Stub(ExecutionContext) {
+            getCommandLine() >> new CommandLineParser().parse('create-app', 'demo', flag)
+            getConsole() >> GrailsConsole.instance
+        }
+
+        when:
+        boolean created = command.handle(executionContext)
+
+        then:
+        1 * command.handle({ it instanceof CreateAppCommand.CreateAppCommandObject && it.appName == 'demo' }) >> true
+        created
+        sps.toString() == expectedOutput
+
+        where:
+        flag  | expectedOutput
+        '-x'  | "Warning |\nUnrecognized flag: x.\n"
+        '-p'  | "Warning |\nUnrecognized flag: p. Possible solutions: profile\n"
+        '-pr' | "Warning |\nUnrecognized flag: pr. Possible solutions: profile\n"
+        '--'  | "Warning |\nUnrecognized flag: .\n"
     }
 
     class StringPrintStream extends StringMessagePrintStream {
