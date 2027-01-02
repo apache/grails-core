@@ -160,7 +160,15 @@ public class HibernateQuery extends AbstractHibernateQuery implements QueryArgum
     }
 
     protected void setDetachedCriteriaValue(QueryableCriteria value, PropertyCriterion pc) {
-        DetachedCriteria hibernateDetachedCriteria = HibernateCriteriaBuilder.getHibernateDetachedCriteria(this, value);
+        // a deferred criteria can set its alias when it runs
+        QueryableCriteria<?> subquery = value.materializeLazyCriteria();
+        String subqueryAlias = subquery.getAlias();
+        if (subqueryAlias == null && getRootAlias() != null) {
+            // this query has an alias a comparison can name, so the subquery of avg, max, min, sum or count gets an alias of its own, as the
+            // subquery of exists does: otherwise both name their table this_ and a comparison with this query compares a row with itself
+            subqueryAlias = subquery.getPersistentEntity().getJavaClass().getSimpleName() + AbstractHibernateCriterionAdapter.ALIAS;
+        }
+        DetachedCriteria hibernateDetachedCriteria = HibernateCriteriaBuilder.getHibernateDetachedCriteria(this, subquery, subqueryAlias);
         pc.setValue(hibernateDetachedCriteria);
     }
 

@@ -5861,6 +5861,29 @@ The same issue fixes a race: a deferred criteria that two threads used for the f
 
 The time at which the closure runs does not change. It runs on the first `add`, dynamic finder or query, and a criteria derived before that with `max`, `offset`, `withConnection` or `clone` carries the closure and runs it on its own first use. A value the closure reads is read when it first runs, and a change to that value after the first execution does not reach the criteria.
 
+==== A Subquery Compared With an Association of the Enclosing Root Alias Restricts the Rows
+
+On Hibernate 7, a subquery in a `where` query that compares a property with an association of the enclosing query's
+root alias, written `id == t.club` inside `Team.where { def t = Team ... }`, dropped that comparison up to 8.0.2, so the
+enclosing query returned rows it should not have. It now restricts them, as on Grails 7. The form that names the
+identifier of the association, `exists(Club.where { id == t.club.id }.property('name'))`, is a different case: it threw
+up to 8.0.2, and it now runs and restricts, on Hibernate 5 also in an aggregate subquery such as
+`rank > avg(rank).of { club.id == t.club.id }`. The old result of `id == t.club` contradicted the query, so there is nothing to
+keep it for; an application that relied on the extra rows adds them back with an explicit `or` in the enclosing query.
+
+A name that a `where` query declares as an alias for the queried class, `def t = Team`, is known to that query and to the
+subqueries inside it, and to a query derived from it, as in `base.where { ... }`, and to no other. A variable of the same name in another method of the class, or in a sibling query,
+is a variable: `t.author.name` in it is the value of a map the method holds, and not a path through an alias.
+
+A detached criteria that declares an alias for the queried class, such as `new DetachedCriteria(Book, 'b')`, also
+resolves a property named through the alias outside a subquery, as in `eq('b.title', 'Example')`, a sort by `b.title`
+or a projection of `b.title`, also for the `totalCount` of a paged list. Up to 8.0.2 these failed. When the alias is also the name of
+a property, that name, and a path through that property, still mean the property. `updateAll` and
+`deleteAll` do not accept the alias.
+
+The in-memory datastore cannot follow an association in a property comparison: `name != t.club.name` threw up to 8.0.2
+and still throws there, now an `UnsupportedOperationException`.
+
 ==== Functions in Where Queries on Hibernate 7
 
 Up to 8.0.2, a where query that calls a function on a property, such as `upper(name) == 'A'` or `year(created) > 2000`, failed on Hibernate 7 with `Unsupported property name criterion`. From 8.0.3 Hibernate 7 reads these queries. The functions are `lower`, `upper`, `trim`, `length`, `second`, `hour`, `minute`, `day`, `month` and `year`.

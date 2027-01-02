@@ -2146,6 +2146,15 @@ From 8.0.3 Hibernate 7 reads where queries that call a function on a property (`
 - A deferred criteria that two threads used for the first time at once could run its closure twice. It now runs once, under a lock.
 - The time at which the closure runs is unchanged: on the first `add`, dynamic finder or query. A criteria derived before that (`max`, `offset`, `withConnection`, `clone`) carries the closure and runs it on its own first use, and a value the closure reads is read when it first runs.
 
+## GORM for Hibernate 7: a subquery compared with an association of the enclosing root alias
+
+From 8.0.3, a subquery in a `where` query that compares a property with an association of the enclosing query's root alias restricts the enclosing query's rows, as it does on Grails 7. Up to 8.0.2 the comparison `id == t.club`, inside `Team.where { def t = Team ... }`, was dropped, so the enclosing query returned rows it should not have. The form that names the identifier, `exists(Club.where { id == t.club.id }.property('name'))`, threw up to 8.0.2 and now runs and restricts, on Hibernate 5 also in `avg(rank).of { club.id == t.club.id }` and the other aggregates.
+
+- The old result of `id == t.club` contradicted the query, so there is no setting to keep it.
+- Search the `where` queries that declare an alias for the queried class, `def t = Team`, and use it inside `exists(...)` or another subquery. An application that relied on the extra rows adds them back with an explicit `or` in the enclosing query.
+- A name that a `where` query declares as an alias is known to that query, to its subqueries and to queries derived from it only. A variable of the same name in another method or in a sibling query or aggregate is a variable, so `t.author.name` there is the value of a map, not a path through an alias.
+- The in-memory datastore cannot follow an association in a property comparison: `name != t.club.name` throws `UnsupportedOperationException`.
+
 # After the Upgrade
 
 ## Verification Checklist

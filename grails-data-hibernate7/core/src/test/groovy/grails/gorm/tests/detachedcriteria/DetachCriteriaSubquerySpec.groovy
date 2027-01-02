@@ -285,6 +285,33 @@ class DetachCriteriaSubquerySpec extends HibernateGormDatastoreSpec {
         subquery.criteria.size() == 1
     }
 
+    void "a deferred criteria that sets its own alias when it runs is read with that alias: #shape, #use"() {
+        given:
+        new Organisation(name: 'A').save(flush: true)
+        new Organisation(name: 'B').save(flush: true)
+        def subquery = new DetachedCriteria<>(Organisation).buildLazy {
+            setAlias('o')
+            eq('o.name', 'A')
+        }.property('name')
+        def listed = {
+            shape == 'in' ? Organisation.where { inList('name', subquery) }.list()*.name :
+                    Organisation.where { exists(subquery) }.list()*.name.sort()
+        }
+        if (use == 'reuse') {
+            listed()
+        }
+
+        expect:
+        listed() == expected
+
+        where:
+        shape    | use         || expected
+        'in'     | 'first use' || ['A']
+        'in'     | 'reuse'     || ['A']
+        'exists' | 'first use' || ['A', 'B']
+        'exists' | 'reuse'     || ['A', 'B']
+    }
+
     void "a restriction added to a deferred criteria after its first execution reaches the next execution"() {
         setup:
         Organisation orgA = new Organisation(name: 'A')

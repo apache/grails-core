@@ -564,42 +564,42 @@ class SimpleMapQuery extends Query {
         },
         (Query.GreaterThanProperty): { Query.GreaterThanProperty gt, PersistentProperty property, Closure function = null, boolean onValue = false ->
             def name = gt.property
-            def other = gt.otherProperty
+            def other = comparedProperty(gt)
             def allEntities = datastore[family]
 
             allEntities.findAll { (function != null ? function(resolveIfEmbedded(name, it.value)) : resolveIfEmbedded(name, it.value)) > it.value[other] }.collect { it.key }
         },
         (Query.GreaterThanEqualsProperty): { Query.GreaterThanEqualsProperty gt, PersistentProperty property, Closure function = null, boolean onValue = false ->
             def name = gt.property
-            def other = gt.otherProperty
+            def other = comparedProperty(gt)
             def allEntities = datastore[family]
 
             allEntities.findAll { resolveIfEmbedded(name, it.value) >= it.value[other] }.collect { it.key }
         },
         (Query.LessThanProperty): { Query.LessThanProperty gt, PersistentProperty property ->
             def name = gt.property
-            def other = gt.otherProperty
+            def other = comparedProperty(gt)
             def allEntities = datastore[family]
 
             allEntities.findAll { resolveIfEmbedded(name, it.value) < it.value[other] }.collect { it.key }
         },
         (Query.LessThanEqualsProperty): { Query.LessThanEqualsProperty gt, PersistentProperty property ->
             def name = gt.property
-            def other = gt.otherProperty
+            def other = comparedProperty(gt)
             def allEntities = datastore[family]
 
             allEntities.findAll { resolveIfEmbedded(name, it.value) <= it.value[other] }.collect { it.key }
         },
         (Query.EqualsProperty): { Query.EqualsProperty gt, PersistentProperty property ->
             def name = gt.property
-            def other = gt.otherProperty
+            def other = comparedProperty(gt)
             def allEntities = datastore[family]
 
             allEntities.findAll { resolveIfEmbedded(name, it.value) == it.value[other] }.collect { it.key }
         },
         (Query.NotEqualsProperty): { Query.NotEqualsProperty gt, PersistentProperty property ->
             def name = gt.property
-            def other = gt.otherProperty
+            def other = comparedProperty(gt)
             def allEntities = datastore[family]
 
             allEntities.findAll { resolveIfEmbedded(name, it.value) != it.value[other] }.collect { it.key }
@@ -656,6 +656,18 @@ class SimpleMapQuery extends Query {
             allEntities.findAll { resolveIfEmbedded(name, it.value) <= value }.collect { it.key }
         }
     ]
+
+    /**
+     * The other property of a property comparison. This datastore reads it from the stored values of the entity, so
+     * it cannot follow a path through an association: such a comparison fails instead of comparing with nothing.
+     */
+    private static String comparedProperty(Query.PropertyComparisonCriterion criterion) {
+        String other = criterion.otherProperty
+        if (other.count('.') > 1) {
+            throw new UnsupportedOperationException("The in-memory datastore cannot compare with the property path [$other]")
+        }
+        other
+    }
 
     protected def subqueryIfNecessary(Query.PropertyCriterion pc, boolean uniqueResult = true) {
         def value = pc.value

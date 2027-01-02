@@ -71,6 +71,7 @@ final class JoinPlanner {
         configure(plan, "", criteria);
         for (JoinPlan pass : new JoinPlan[] {new JoinPlan(), plan}) {
             target = pass;
+            declareRootAlias();
             if (hibernateQuery != null) {
                 hibernateQuery.getAliases().forEach(alias -> declareAlias(alias, ""));
             }
@@ -90,6 +91,20 @@ final class JoinPlanner {
             }
         });
         return plan;
+    }
+
+    /**
+     * A path through the alias of the root names a path from the root. An alias that is also the name of a property
+     * stays that property, which is what a path that starts with it means.
+     */
+    private void declareRootAlias() {
+        String alias = criteria.getAlias();
+        if (alias != null) {
+            PersistentEntity entity = criteria.getPersistentEntity();
+            if (entity != null && entity.getPropertyByName(alias) == null) {
+                aliasPaths.putIfAbsent(alias, "");
+            }
+        }
     }
 
     /**
