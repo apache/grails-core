@@ -459,8 +459,18 @@ class GormEntityTransformation extends AbstractASTTransformation implements Comp
 
         if (!hasVersion) {
             ClassNode parent = AstUtils.getFurthestUnresolvedParent(classNode)
-            parent.addProperty(GormProperties.VERSION, Modifier.PUBLIC, new ClassNode(Long), null, null, null)
+            parent.addProperty(GormProperties.VERSION, Modifier.PUBLIC, longPropertyType(), null, null, null)
         }
+    }
+
+    /**
+     * The type of an injected Long property: a reference to the node the compiler has for Long, as a declared Long
+     * property gets. A node of its own would load the members of Long once more for every entity, and statically
+     * compiled code would not take the property for a number, so it would type the sum or product of it and an int
+     * as an int.
+     */
+    private static ClassNode longPropertyType() {
+        ClassHelper.make(Long).getPlainNodeReference()
     }
 
     protected void injectIdProperty(ClassNode classNode) {
@@ -470,7 +480,7 @@ class GormEntityTransformation extends AbstractASTTransformation implements Comp
             // inject into furthest relative
             ClassNode parent = AstUtils.getFurthestUnresolvedParent(classNode)
 
-            parent.addProperty(GormProperties.IDENTITY, Modifier.PUBLIC, new ClassNode(Long), null, null, null)
+            parent.addProperty(GormProperties.IDENTITY, Modifier.PUBLIC, longPropertyType(), null, null, null)
         }
     }
 
@@ -692,7 +702,9 @@ class GormEntityTransformation extends AbstractASTTransformation implements Comp
             VariableExpression idVariable = new VariableExpression('id')
             ge.addValue(new TernaryExpression(new BooleanExpression(idVariable), idVariable, new ConstantExpression('(unsaved)')))
             Statement s = new ReturnStatement(ge)
-            MethodNode mn = new MethodNode('toString', Modifier.PUBLIC, new ClassNode(String), new Parameter[0], new ClassNode[0], s)
+            // A reference to the node the compiler has for String: a node of its own would load the members of String once more
+            // for every entity whose toString statically compiled code calls a method of String on.
+            MethodNode mn = new MethodNode('toString', Modifier.PUBLIC, ClassHelper.make(String).getPlainNodeReference(), new Parameter[0], new ClassNode[0], s)
             markAsGenerated(classNode, mn)
             classNode.addMethod(mn)
         }

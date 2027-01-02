@@ -210,7 +210,9 @@ public class DefaultGrailsDomainClassInjector implements GrailsDomainClassInject
             VariableExpression idVariable = new VariableExpression("id");
             ge.addValue(new TernaryExpression(new BooleanExpression(idVariable), idVariable, new ConstantExpression("(unsaved)")));
             Statement s = new ReturnStatement(ge);
-            MethodNode mn = new MethodNode("toString", Modifier.PUBLIC, new ClassNode(String.class), new Parameter[0], new ClassNode[0], s);
+            // A reference to the node the compiler has for String: a node of its own would load the members of String once more
+            // for every domain class whose toString statically compiled code calls a method of String on.
+            MethodNode mn = new MethodNode("toString", Modifier.PUBLIC, ClassHelper.make(String.class).getPlainNodeReference(), new Parameter[0], new ClassNode[0], s);
             classNode.addMethod(mn);
             classesWithInjectedToString.add(classNode);
             AnnotatedNodeUtils.markAsGenerated(classNode, mn);
@@ -231,8 +233,18 @@ public class DefaultGrailsDomainClassInjector implements GrailsDomainClassInject
 
         if (!hasVersion) {
             ClassNode parent = GrailsASTUtils.getFurthestUnresolvedParent(classNode);
-            parent.addProperty(GormProperties.VERSION, Modifier.PUBLIC, new ClassNode(Long.class), null, null, null);
+            parent.addProperty(GormProperties.VERSION, Modifier.PUBLIC, longPropertyType(), null, null, null);
         }
+    }
+
+    /**
+     * The type of an injected Long property: a reference to the node the compiler has for Long, as a declared Long
+     * property gets. A node of its own would load the members of Long once more for every domain class, and statically
+     * compiled code would not take the property for a number, so it would type the sum or product of it and an int
+     * as an int.
+     */
+    private static ClassNode longPropertyType() {
+        return ClassHelper.make(Long.class).getPlainNodeReference();
     }
 
     private void injectIdProperty(ClassNode classNode) {
@@ -242,7 +254,7 @@ public class DefaultGrailsDomainClassInjector implements GrailsDomainClassInject
             // inject into furthest relative
             ClassNode parent = GrailsASTUtils.getFurthestUnresolvedParent(classNode);
 
-            parent.addProperty(GormProperties.IDENTITY, Modifier.PUBLIC, new ClassNode(Long.class), null, null, null);
+            parent.addProperty(GormProperties.IDENTITY, Modifier.PUBLIC, longPropertyType(), null, null, null);
         }
     }
 
