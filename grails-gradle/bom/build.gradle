@@ -61,6 +61,11 @@ dependencies {
                 continue // ignore self
             }
 
+            // only the published projects; publish-root-config.gradle applies grails-publish to those before this script runs
+            if (!subproject.pluginManager.hasPlugin('org.apache.grails.gradle.grails-publish')) {
+                continue
+            }
+
             api project(":${subproject.path}")
         }
     }

@@ -21,6 +21,7 @@ plugins {
     id 'org.apache.grails.gradle.grails-validate-actions'
     id 'org.apache.grails.buildsrc.test-task-sharding'
     id 'org.apache.grails.buildsrc.vulnerability-scan-report'
+    id 'org.apache.grails.gradle.grails-test-selection-aggregate'
 }
 
 import java.lang.management.ManagementFactory

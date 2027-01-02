@@ -1,0 +1,123 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+
+// Test selection in this build (grails-gradle/test-selection/README.md, "In this repository"). The root project
+// applies the aggregate plugin. Only when the build is asked for a test index or a selection does every JVM project
+// also apply the per-project plugin: with -Pgrails.test.index or -Pgrails.test.selection, or when one of the aggregate
+// tasks is requested by full name (an abbreviation such as `sT` is not recognised). Any other build applies nothing
+// more than before.
+Set<String> aggregateTasks = ['selectTests', 'testIndex', 'testSelectionShadowReport'] as Set
+boolean testSelectionRequested = ['grails.test.index', 'grails.test.selection'].any { String property ->
+    providers.gradleProperty(property).map { String value -> value.trim() != 'false' }.getOrElse(false)
+} || startParameter.taskNames.any { String requested ->
+    aggregateTasks.contains(requested.substring(requested.lastIndexOf(':') + 1))
+}
+if (!testSelectionRequested) {
+    return
+}
+
+boolean indexRequested = providers.gradleProperty('grails.test.index').map { String value -> value.trim() != 'false' }.getOrElse(false)
+
+gradle.settingsEvaluated { Settings settings ->
+    // What an indexing run records: the framework's packages, whichever module a test runs them in, and every other
+    // package that holds a source of one of this build's projects, at its full depth, whichever project's test
+    // executes it: the test applications' packages, and the classes this build puts into other organisations'
+    // packages. A source in the default package, or in a package that is the root of reverse-domain names (com, org,
+    // net, io), gives its own class and its nested classes, since <package>.* would be every library under it. Only an
+    // indexing run reads includes, so only it walks the sources.
+    List<String> includes = ['grails.*', 'org.grails.*', 'org.apache.grails.*']
+    if (indexRequested) {
+        Set<String> namespaceRoots = ['com', 'org', 'net', 'io'] as Set
+        Set<String> found = new TreeSet<>()
+        List<ProjectDescriptor> projects = [settings.rootProject]
+        for (int i = 0; i < projects.size(); i++) {
+            projects.addAll(projects[i].children)
+        }
+        // the recorder's own tests put a stand-in for the JaCoCo agent's runtime in org.jacoco.agent.rt
+        projects.findAll { ProjectDescriptor descriptor -> descriptor.path != ':grails-testing-support-test-index' }.each { ProjectDescriptor descriptor ->
+            List<File> sourceDirs = []
+            File src = new File(descriptor.projectDir, 'src')
+            if (src.directory) {
+                src.eachDir { File sourceSet ->
+                    ['groovy', 'java', 'kotlin', 'scala'].each { String language -> sourceDirs << new File(sourceSet, language) }
+                }
+            }
+            File grailsApp = new File(descriptor.projectDir, 'grails-app')
+            if (grailsApp.directory) {
+                grailsApp.eachDir { File dir ->
+                    if (!(dir.name in ['assets', 'conf', 'i18n', 'migrations', 'views'])) {
+                        sourceDirs << dir
+                    }
+                }
+            }
+            sourceDirs.findAll { File dir -> dir.directory }.each { File dir ->
+                dir.eachFileRecurse(groovy.io.FileType.FILES) { File source ->
+                    if (source.name ==~ /.+\.(groovy|java|kt|scala)/) {
+                        String name = source.name.substring(0, source.name.lastIndexOf('.'))
+                        String packageName = dir.toPath().relativize(source.parentFile.toPath()).toString().replace(File.separatorChar, '.' as char)
+                        if (!packageName || packageName in namespaceRoots) {
+                            String className = packageName ? "${packageName}.${name}".toString() : name
+                            found.addAll([className, "${className}\$*".toString()])
+                        } else {
+                            found.add("${packageName}.*".toString())
+                        }
+                    }
+                }
+            }
+        }
+        List<String> candidates = includes + found
+        includes += found.findAll { String pattern ->
+            !candidates.any { String other ->
+                other != pattern && other.endsWith('.*') && pattern.startsWith(other.substring(0, other.length() - 1))
+            }
+        }
+    }
+
+    gradle.lifecycle.beforeProject { Project project ->
+        if (project.path == ':') {
+            project.pluginManager.withPlugin('org.apache.grails.gradle.test-selection-aggregate') {
+                project.extensions.configure('testSelection') { selection ->
+                    // Compile-time code runs in the compiler, not in a test JVM, so coverage cannot see what it does to
+                    // the classes it compiles: a change to it runs everything. It is the transformations, injectors and
+                    // view compilers, and what they use, in the compiler, transform and ast packages. The shell CLI's
+                    // transformations are left to the index: the CLI applies them when it compiles a script, in the
+                    // test JVM.
+                    selection.fullRunPaths.addAll([
+                            '**/src/{main,ast,cli}/*/**/{compiler,transform,ast}/**',
+                            '**/src/{main,ast,cli}/**/*{Transformation,Transform,Injector,Compiler}.{groovy,java}',
+                            '!grails-shell-cli/src/main/groovy/org/grails/cli/compiler/**',
+                    ])
+                }
+            }
+            return
+        }
+        // the recorder's own tests put a stand-in for the JaCoCo agent's runtime on their classpath
+        if (project.path == ':grails-testing-support-test-index') {
+            return
+        }
+        project.pluginManager.withPlugin('java') {
+            project.pluginManager.apply('org.apache.grails.gradle.grails-test-selection')
+            project.extensions.configure('testSelection') { selection ->
+                // the recorder's published coordinates do not resolve in this build
+                selection.recorder.convention(project.project(':grails-testing-support-test-index'))
+                selection.includes.convention(includes)
+            }
+        }
+    }
+}
