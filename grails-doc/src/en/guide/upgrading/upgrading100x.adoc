@@ -565,9 +565,9 @@ With the setting, the metaclasses the application created one after the other as
 
 ===== Required Actions
 
-None. An application that turns the setting on checks that no enum named in the value of an annotation of an artefact class, or of one of its methods, has a static initializer that needs a class of the application whose own static initializer needs the enum: with the setting, such an enum is initialized on another thread than the one that starts the application.
+None. An application that turns the setting on checks that no enum named in the value of an annotation of an artefact class, or of a public method of one of its services, controllers, tag libraries or other classes named as artefacts, has a static initializer that needs a class of the application whose own static initializer needs the enum: with the setting, such an enum is initialized on another thread than the one that starts the application.
 
-With the setting, the application also calls the `classes()` method of its `Application` class, and with it the `packageNames()` and `packages()` methods the inherited `classes()` calls, earlier than without it: before it loads its plugins, rather than once the plugins are loaded and the artefact classes they provide are registered. An application class that overrides one of these methods with code that needs a plugin to have been loaded, or something a plugin sets up as it loads, leaves the setting off.
+With the setting, the application also calls the `classes()` method of its `Application` class, and with it the `packageNames()` and `packages()` methods the inherited `classes()` calls, earlier than without it: before it loads its plugins, rather than once the plugins are loaded and the artefact classes they provide are registered. With `grails.classScan.parallel` as well, only `packageNames()` and `packages()` are called that early (see <<upgradingParallelClassScan,An Application Can Read Its Class Files in Parallel>>). An application class that overrides one of these methods with code that needs a plugin to have been loaded, or something a plugin sets up as it loads, leaves the setting off.
 
 [[upgradingBindableWithUnresolvedConstraints]]
 ==== 28. Data Binding Leaves Out What Is Constrained `bindable: false` When Other Constraints of the Class Cannot Be Applied
@@ -631,3 +631,24 @@ None. Restart the application after changing the `constraints` block of a domain
 ===== Required Actions
 
 None. The maps `getGrailsClassesByName()` and `getClassesByName()` return cannot be changed, as `ArtefactInfo` describes them, also right after an artefact is added and before `updateComplete()` is called, when they could be changed before.
+
+[[upgradingParallelClassScan]]
+==== 34. An Application Can Read Its Class Files in Parallel (Optional)
+
+An application can read the class files of its packages, to find its artefact classes, on a few threads of their own while it loads its plugins:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    classScan:
+        parallel: true
+----
+
+With the setting, the class files the application read, and the classes it loaded, one after the other once its plugins were loaded are read and loaded on those threads, and the application is given what they found when it asks its `Application` class for its classes, in the same order as it would have found it. It registers the same artefacts, in the same order, as without the setting. The threads load the classes without initializing them, and stop once the class files are read. An `Application` class that overrides `classes()`, or scans more than the application, is scanned as without the setting. The setting is off by default. See <<parallelClassScan,Reading the Class Files of the Application in Parallel>>.
+
+===== Required Actions
+
+None. With the setting, the application calls the `packageNames()` and `packages()` methods of its `Application` class, and its `limitScanningToApplication()` method, before it loads its plugins, rather than once they are loaded. An application class that overrides one of these methods with code that needs a plugin to have been loaded, or something a plugin sets up as it loads, leaves the setting off.
+
+An application that turns the setting on also checks that no enum named in the value of an annotation of one of its classes, or of their methods, has a static initializer that needs a class of the application whose own static initializer needs the enum: reading the annotations initializes such an enum, and with the setting it is read on another thread than the one that starts the application.

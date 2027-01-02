@@ -70,6 +70,8 @@ With Hibernate 5 or Hibernate 7, the optional `grails.gorm.hibernate.asyncBootst
 
 The optional `grails.groovy.metaClassWarmup` setting, off by default, creates the Groovy metaclasses of the artefact classes on a few threads of their own while the application starts. The threads do not initialize the artefact classes, but reading their annotations initializes the enums named in the annotations' values. Before turning it on, check that no such enum has a static initializer that needs a class of the application whose own static initializer needs the enum.
 
+The optional `grails.classScan.parallel` setting, off by default, reads the class files of the application's packages, and loads its artefact classes, on a few threads of their own while the application loads its plugins; the application registers the same artefacts in the same order. The threads do not initialize the classes, but reading their annotations initializes the enums named in the annotations' values, and the `Application` class is asked for its `packageNames()`, `packages()` and `limitScanningToApplication()` before the plugins are loaded. Before turning it on, check that no such enum has a static initializer that needs a class of the application whose own static initializer needs the enum, and that none of those methods of the `Application` class needs a plugin to have been loaded.
+
 Verify these before touching application code:
 
 - The application is on the last Grails 9 release, builds, and passes its tests there.
