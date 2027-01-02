@@ -49,8 +49,9 @@ class StartupTaskSpec extends Specification {
         tags(steps[0]) == [(StartupTask.ITEM_TAG): 'countries']
         tags(steps[1]) == [(StartupTask.ITEM_TAG): 'currencies']
 
-        and: 'the task says what it does and how many items it does'
-        tags(steps[2]) == [(StartupTask.DESCRIPTION_TAG): 'Loading reference data', (StartupTask.TOTAL_TAG): '2']
+        and: 'the task says what it does, the thread it runs on and how many items it does'
+        tags(steps[2]) == [(StartupTask.DESCRIPTION_TAG): 'Loading reference data', (StartupTask.THREAD_TAG): Thread.currentThread().name,
+                           (StartupTask.TOTAL_TAG): '2']
 
         and: 'the items belong to the task'
         steps[0].parentId == steps[2].id
@@ -79,7 +80,85 @@ class StartupTaskSpec extends Specification {
         StartupTask.start(recorder, 'Indexing documents', -1).close()
 
         then:
-        tags(recorder.bufferedTimeline.events.first().startupStep) == [(StartupTask.DESCRIPTION_TAG): 'Indexing documents']
+        tags(recorder.bufferedTimeline.events.first().startupStep) == [(StartupTask.DESCRIPTION_TAG): 'Indexing documents',
+                                                                        (StartupTask.THREAD_TAG): Thread.currentThread().name]
+    }
+
+    void 'a task run on another thread than the one starting the application names that thread'() {
+        given:
+        BufferingApplicationStartup recorder = new BufferingApplicationStartup(100)
+
+        when: 'a task is run on a thread of its own, and reports an item there'
+        Thread worker = Thread.start('price-cache-warmer') {
+            try (StartupTask task = StartupTask.start(recorder, 'Warming the price cache', 1)) {
+                task.startItem('prices')
+                task.endItem()
+            }
+        }
+        worker.join(30_000)
+
+        then: 'its step says so'
+        List<StartupStep> steps = recorder.bufferedTimeline.events*.startupStep
+        steps*.name == [StartupTask.ITEM_STEP, StartupTask.TASK_STEP]
+        tags(steps[1])[StartupTask.THREAD_TAG] == 'price-cache-warmer'
+        tags(steps[1])[StartupTask.DESCRIPTION_TAG] == 'Warming the price cache'
+    }
+
+    void 'a task that fails records the exception it failed with, as Spring records a bean that could not be created'() {
+        given:
+        BufferingApplicationStartup recorder = new BufferingApplicationStartup(100)
+
+        when:
+        StartupTask task = StartupTask.start(recorder, 'Warming the price cache', -1)
+        task.failed(new IllegalStateException('the price service is down'))
+        task.close()
+
+        then:
+        Map<String, String> recorded = tags(recorder.bufferedTimeline.events.first().startupStep)
+        recorded[StartupTask.EXCEPTION_TAG] == IllegalStateException.name
+        recorded[StartupTask.MESSAGE_TAG] == 'the price service is down'
+    }
+
+    void 'a task is ended once however often it is closed, and records no failure once it is closed'() {
+        given:
+        BufferingApplicationStartup recorder = new BufferingApplicationStartup(100)
+
+        when:
+        StartupTask task = StartupTask.start(recorder, 'Warming the price cache', -1)
+        task.close()
+        task.failed(new IllegalStateException('too late'))
+        task.close()
+
+        then:
+        noExceptionThrown()
+        recorder.bufferedTimeline.events.size() == 1
+        !tags(recorder.bufferedTimeline.events.first().startupStep).containsKey(StartupTask.EXCEPTION_TAG)
+    }
+
+    void 'a wait for a task records the task waited for and the thread that waits'() {
+        given: 'a context whose start is recorded'
+        BufferingApplicationStartup recorder = new BufferingApplicationStartup(100)
+        GenericApplicationContext context = new GenericApplicationContext()
+        context.applicationStartup = recorder
+
+        when: 'the thread waits for a task another thread does'
+        StartupWait wait = StartupWait.start(context, 'Warming the price cache')
+        wait.close()
+        wait.close()
+
+        then: 'a step is recorded once, naming the task and the waiting thread'
+        List<StartupStep> steps = recorder.bufferedTimeline.events*.startupStep
+        steps*.name == [StartupTask.WAIT_STEP]
+        tags(steps[0]) == [(StartupTask.DESCRIPTION_TAG): 'Warming the price cache', (StartupTask.THREAD_TAG): Thread.currentThread().name]
+    }
+
+    void 'a wait reported to a context that records nothing costs nothing and does not fail'() {
+        when:
+        StartupWait.start(new GenericApplicationContext(), 'Warming the price cache').close()
+        StartupWait.start(Stub(ApplicationContext), 'Warming the price cache').close()
+
+        then:
+        noExceptionThrown()
     }
 
     void 'a task tells whether anything records the start'() {

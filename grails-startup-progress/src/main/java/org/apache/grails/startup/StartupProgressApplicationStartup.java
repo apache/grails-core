@@ -36,10 +36,16 @@ import grails.boot.StartupTask;
 
 /**
  * Reads the context's progress from the startup steps Spring records during a refresh, and from the
- * tasks applications and plugins report with {@link StartupTask}, while passing every step on to the
- * application startup the context already had, so a recorder such as the one behind the Actuator
- * {@code startup} endpoint sees the same steps it would without the progress page. Once the application
- * is ready it reads no more, so what the application creates from then on is no part of the report.
+ * tasks applications and plugins report with {@link StartupTask} and the waits they report with
+ * {@link grails.boot.StartupWait}, while passing every step on to the application startup the context already had, so a
+ * recorder such as the one behind the Actuator {@code startup} endpoint sees the same steps it would without
+ * the progress page. Once the application is ready it reads no more, so what the application creates from then
+ * on is no part of the report.
+ *
+ * <p>Steps are begun and ended on whichever thread does the work, so the steps open on a thread are followed
+ * per thread: a bean created, or a task run, on another thread than the one that starts the application is
+ * recorded as work of that thread, running next to the start, and never as the bean the start is creating or
+ * as a dependency of one.</p>
  */
 final class StartupProgressApplicationStartup implements ApplicationStartup {
 
@@ -48,6 +54,12 @@ final class StartupProgressApplicationStartup implements ApplicationStartup {
     private static final String BEAN_INSTANTIATE_STEP = "spring.beans.instantiate";
 
     private static final String BEAN_NAME_TAG = "beanName";
+
+    /** The tag Spring gives the step of a bean that could not be created, naming the exception. */
+    private static final String EXCEPTION_TAG = "exception";
+
+    /** The tag Spring gives the step of a bean that could not be created, holding the exception's message. */
+    private static final String MESSAGE_TAG = "message";
 
     private final ApplicationStartup delegate;
 
@@ -84,16 +96,37 @@ final class StartupProgressApplicationStartup implements ApplicationStartup {
         if (!progress.isReporting()) {
             return step;
         }
+        boolean startingThread = progress.isStartingThread();
+        if (startingThread && creating.get() == null) {
+            progress.startingThreadResumed();
+        }
         return switch (name) {
-            case BEAN_INSTANTIATE_STEP -> new BeanCreationStep(step);
+            case BEAN_INSTANTIATE_STEP -> new BeanCreationStep(step, startingThread);
             case BEAN_POST_PROCESS_STEP -> {
                 progress.loadingDefinitions();
                 yield new BeanPostProcessStep(step);
             }
             case StartupTask.TASK_STEP -> new TaskStep(step);
             case StartupTask.ITEM_STEP -> running.get() != null ? new ItemStep(step, running.get().task) : step;
+            case StartupTask.WAIT_STEP -> new WaitStep(step);
             default -> step;
         };
+    }
+
+    /**
+     * The work the calling thread is doing that is recorded as work of its own: the innermost task running on it,
+     * or else the bean it creates when it is not the starting thread.
+     */
+    private StartupProgress.Work currentWork() {
+        TaskStep task = running.get();
+        if (task != null) {
+            return task.task;
+        }
+        BeanCreationStep bean = creating.get();
+        while (bean != null && bean.enclosing != null) {
+            bean = bean.enclosing;
+        }
+        return bean != null ? bean.background : null;
     }
 
     /**
@@ -221,27 +254,49 @@ final class StartupProgressApplicationStartup implements ApplicationStartup {
         }
     }
 
+    /**
+     * The creation of a bean. On the starting thread, the bean is what the start is doing; on any other thread, the
+     * outermost bean created there is work of that thread, with the beans it needs created as part of it.
+     */
     private final class BeanCreationStep extends ForwardingStep {
 
         private final long startNanos = System.nanoTime();
 
         private final BeanCreationStep enclosing;
 
+        private final boolean startingThread;
+
+        /** The work this creation is, when it is the outermost on another thread than the starting one. */
+        private final StartupProgress.Work background;
+
         private long nestedNanos;
 
         private String beanName;
 
-        BeanCreationStep(StartupStep step) {
+        BeanCreationStep(StartupStep step, boolean startingThread) {
             super(step);
+            this.startingThread = startingThread;
             enclosing = creating.get();
             creating.set(this);
+            background = !startingThread && enclosing == null ? progress.backgroundBeanStarted() : null;
         }
 
         @Override
         public StartupStep tag(String key, String value) {
             if (BEAN_NAME_TAG.equals(key) && value != null) {
                 beanName = definedName(value);
-                progress.beanCreationStarted(beanName);
+                if (startingThread) {
+                    progress.beanCreationStarted(beanName);
+                }
+                if (background != null) {
+                    background.described(beanName);
+                }
+            }
+            else if (background != null && EXCEPTION_TAG.equals(key)) {
+                background.failedWith(value);
+            }
+            else if (background != null && MESSAGE_TAG.equals(key)) {
+                background.failureMessage(value);
             }
             return super.tag(key, value);
         }
@@ -251,25 +306,31 @@ final class StartupProgressApplicationStartup implements ApplicationStartup {
             super.end();
             long elapsedNanos = System.nanoTime() - startNanos;
             if (beanName != null && beanFactory.containsBeanDefinition(beanName)) {
-                progress.beanCreated(beanName, elapsedNanos - nestedNanos);
+                progress.beanCreated(beanName, elapsedNanos - nestedNanos, startingThread ? null : Thread.currentThread().getName());
+            }
+            if (background != null) {
+                background.ended();
             }
             if (enclosing != null) {
                 enclosing.nestedNanos += elapsedNanos;
                 creating.set(enclosing);
                 // the bean this one was created for is being created again, not the one that has just finished
-                if (enclosing.beanName != null) {
+                if (startingThread && enclosing.beanName != null) {
                     progress.beanCreationStarted(enclosing.beanName);
                 }
             }
             else {
                 creating.remove();
+                if (startingThread) {
+                    progress.startingThreadIdle();
+                }
             }
         }
     }
 
     private final class TaskStep extends ForwardingStep {
 
-        private final StartupProgress.Task task = progress.taskStarted();
+        private final StartupProgress.Work task = progress.taskStarted();
 
         private final TaskStep enclosing;
 
@@ -286,6 +347,12 @@ final class StartupProgressApplicationStartup implements ApplicationStartup {
             }
             else if (StartupTask.TOTAL_TAG.equals(key)) {
                 task.totalled(value);
+            }
+            else if (StartupTask.EXCEPTION_TAG.equals(key)) {
+                task.failedWith(value);
+            }
+            else if (StartupTask.MESSAGE_TAG.equals(key)) {
+                task.failureMessage(value);
             }
             return super.tag(key, value);
         }
@@ -305,9 +372,9 @@ final class StartupProgressApplicationStartup implements ApplicationStartup {
 
     private static final class ItemStep extends ForwardingStep {
 
-        private final StartupProgress.Task task;
+        private final StartupProgress.Work task;
 
-        ItemStep(StartupStep step, StartupProgress.Task task) {
+        ItemStep(StartupStep step, StartupProgress.Work task) {
             super(step);
             this.task = task;
         }
@@ -324,6 +391,37 @@ final class StartupProgressApplicationStartup implements ApplicationStartup {
         public void end() {
             super.end();
             task.itemEnded();
+        }
+    }
+
+    /**
+     * A thread waiting for another's task, reported with {@link grails.boot.StartupWait}. The time it waits while creating a bean
+     * is no part of the time the bean took to create.
+     */
+    private final class WaitStep extends ForwardingStep {
+
+        private final StartupProgress.Wait wait = progress.waitStarted(currentWork());
+
+        WaitStep(StartupStep step) {
+            super(step);
+        }
+
+        @Override
+        public StartupStep tag(String key, String value) {
+            if (StartupTask.DESCRIPTION_TAG.equals(key)) {
+                wait.described(value);
+            }
+            return super.tag(key, value);
+        }
+
+        @Override
+        public void end() {
+            super.end();
+            long waitedNanos = wait.ended();
+            BeanCreationStep bean = creating.get();
+            if (bean != null) {
+                bean.nestedNanos += waitedNanos;
+            }
         }
     }
 }

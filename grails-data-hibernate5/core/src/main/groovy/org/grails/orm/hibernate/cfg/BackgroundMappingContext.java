@@ -31,6 +31,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.springframework.core.metrics.ApplicationStartup;
+import org.springframework.core.metrics.StartupStep;
+
 import org.grails.datastore.mapping.core.connections.ConnectionSourceSettings;
 import org.grails.orm.hibernate.connections.HibernateConnectionSourceSettings;
 
@@ -46,6 +49,10 @@ import org.grails.orm.hibernate.connections.HibernateConnectionSourceSettings;
  * mapping, constraints and nullability. With any other inputs the factory builds its own, once the thread has ended,
  * so the mapping context is never one built from what the factory was not given. The mapping context is built with
  * the context class loader it is given, and what the build throws is thrown to the factory that takes it.</p>
+ *
+ * <p>When the context object is an application context whose start is recorded, the build is recorded as a startup
+ * task of the thread, and a thread that waits for it, to take it or for the thread to end, as a wait for that
+ * task.</p>
  *
  * @since 10.0
  */
@@ -66,6 +73,7 @@ public final class BackgroundMappingContext implements AutoCloseable {
     private final Object contextObject;
     private final Class<?>[] persistentClasses;
     private final Thread thread;
+    private final ApplicationStartup startup;
     private final AtomicBoolean claimed = new AtomicBoolean();
     private volatile FutureTask<HibernateMappingContext> build;
 
@@ -74,12 +82,14 @@ public final class BackgroundMappingContext implements AutoCloseable {
             Object contextObject,
             Class<?>[] persistentClasses,
             FutureTask<HibernateMappingContext> build,
-            Thread thread) {
+            Thread thread,
+            ApplicationStartup startup) {
         this.settings = settings;
         this.contextObject = contextObject;
         this.persistentClasses = persistentClasses;
         this.build = build;
         this.thread = thread;
+        this.startup = startup;
     }
 
     /**
@@ -100,12 +110,14 @@ public final class BackgroundMappingContext implements AutoCloseable {
             Class<?>... persistentClasses) {
         Objects.requireNonNull(settings, "The settings of the default connection source are required");
         Class<?>[] classes = persistentClasses != null ? persistentClasses.clone() : new Class<?>[0];
-        FutureTask<HibernateMappingContext> build =
-                new FutureTask<>(() -> new HibernateMappingContext(settings, contextObject, classes));
+        ApplicationStartup startup = BackgroundStartupSteps.of(contextObject);
+        FutureTask<HibernateMappingContext> build = new FutureTask<>(() -> BackgroundStartupSteps.task(
+                startup, BackgroundStartupSteps.MAPPING, () -> new HibernateMappingContext(settings, contextObject, classes)));
         Thread thread = new Thread(build, THREAD_NAME);
         thread.setDaemon(true);
         thread.setContextClassLoader(classLoader);
-        BackgroundMappingContext background = new BackgroundMappingContext(settings, contextObject, classes, build, thread);
+        BackgroundMappingContext background =
+                new BackgroundMappingContext(settings, contextObject, classes, build, thread, startup);
         thread.start();
         LOG.debug("Building the mapping context of {} classes on thread [{}]", classes.length, THREAD_NAME);
         return background;
@@ -140,7 +152,16 @@ public final class BackgroundMappingContext implements AutoCloseable {
         FutureTask<HibernateMappingContext> taken = build;
         build = null;
         long start = System.nanoTime();
-        HibernateMappingContext mappingContext = await(taken);
+        StartupStep waiting = taken.isDone() ? null : BackgroundStartupSteps.startWait(startup, BackgroundStartupSteps.MAPPING);
+        HibernateMappingContext mappingContext;
+        try {
+            mappingContext = await(taken);
+        }
+        finally {
+            if (waiting != null) {
+                waiting.end();
+            }
+        }
         LOG.debug("Took the mapping context built on thread [{}] after waiting {} ms", THREAD_NAME,
                 TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
         return mappingContext;
@@ -177,6 +198,7 @@ public final class BackgroundMappingContext implements AutoCloseable {
             return;
         }
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CLOSE_TIMEOUT_MILLIS);
+        StartupStep waitingStep = thread.isAlive() ? BackgroundStartupSteps.startWait(startup, BackgroundStartupSteps.MAPPING) : null;
         try {
             while (thread.isAlive()) {
                 if (waitsFor(waiting) || System.nanoTime() > deadline) {
@@ -188,6 +210,11 @@ public final class BackgroundMappingContext implements AutoCloseable {
         }
         catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        }
+        finally {
+            if (waitingStep != null) {
+                waitingStep.end();
+            }
         }
     }
 

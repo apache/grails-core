@@ -74,10 +74,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeansException;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationContextAware;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.core.io.support.ResourcePatternResolver;
 import org.springframework.core.io.support.ResourcePatternUtils;
+import org.springframework.core.metrics.ApplicationStartup;
 import org.springframework.core.type.classreading.CachingMetadataReaderFactory;
 import org.springframework.core.type.classreading.MetadataReader;
 import org.springframework.core.type.classreading.MetadataReaderFactory;
@@ -128,6 +130,7 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
     private Set<Class> additionalClasses = new HashSet<>();
     private transient File queryTailFile;
     private transient Executor bootstrapExecutor;
+    private transient ApplicationStartup applicationStartup = ApplicationStartup.DEFAULT;
 
     public void setHibernateMappingContext(HibernateMappingContext hibernateMappingContext) {
         this.hibernateMappingContext = hibernateMappingContext;
@@ -136,6 +139,9 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
     @Override
     public void setApplicationContext(ApplicationContext applicationContext) throws BeansException {
         resourcePatternResolver = ResourcePatternUtils.getResourcePatternResolver(applicationContext);
+        // records a session factory built in the background, and the waits for it, with the start of the context
+        applicationStartup = applicationContext instanceof ConfigurableApplicationContext configurable ?
+                configurable.getApplicationStartup() : ApplicationStartup.DEFAULT;
         String dsName = ConnectionSource.DEFAULT.equals(dataSourceName) ?
                 Settings.SETTING_DATASOURCE :
                 Settings.SETTING_DATASOURCE + "_" + dataSourceName;
@@ -323,7 +329,7 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
                     @SuppressWarnings("unchecked")
                     Collection<SessionFactoryBuilderFactory> discovered = (Collection<SessionFactoryBuilderFactory>) factories;
                     return Collections.singletonList(serviceContract.cast(BackgroundSessionFactory.builderFactory(
-                            discovered, executor, appClassLoader, dataSourceName, backgroundDataSource)));
+                            discovered, executor, appClassLoader, dataSourceName, backgroundDataSource, applicationStartup)));
                 }
                 else if (queryTail != null && SessionFactoryServiceContributor.class.isAssignableFrom(serviceContract)) {
                     // The capture records the connections of the session factory, whatever provider hands them out.

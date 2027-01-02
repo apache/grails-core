@@ -27,6 +27,7 @@ import org.springframework.context.annotation.AnnotatedBeanDefinitionReader
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer
 import org.springframework.core.env.MapPropertySource
+import org.springframework.core.metrics.ApplicationStartup
 import org.springframework.web.context.support.GenericWebApplicationContext
 
 import grails.boot.config.GrailsEarlyPluginRegistrationPostProcessor
@@ -66,12 +67,19 @@ class HibernatePluginContexts {
         settings
     }
 
+    /**
+     * @param applicationStartup records the start of the context, as Spring Boot gives a context the one an
+     *                           application configures, or {@code null} to record nothing
+     */
     static ConfigurableApplicationContext start(List<Class> pluginClasses, Class application, Map<String, Object> properties,
                                                 boolean allowBeanDefinitionOverriding, boolean web = false,
-                                                boolean allowCircularReferences = true) {
+                                                boolean allowCircularReferences = true, ApplicationStartup applicationStartup = null) {
         GenericApplicationContext context = web ? new GenericWebApplicationContext() : new GenericApplicationContext()
         context.allowBeanDefinitionOverriding = allowBeanDefinitionOverriding
         context.allowCircularReferences = allowCircularReferences
+        if (applicationStartup != null) {
+            context.applicationStartup = applicationStartup
+        }
         context.environment.propertySources.addFirst(new MapPropertySource('hibernatePluginContexts', properties))
         DefaultPluginDiscovery discovery = new DefaultPluginDiscovery(pluginClasses as Class<?>[])
         discovery.loadPluginsFromClasspath = false

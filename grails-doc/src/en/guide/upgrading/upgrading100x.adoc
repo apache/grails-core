@@ -465,8 +465,21 @@ grails:
             asyncBootstrap: true
 ----
 
-With the setting, the Hibernate plugin maps the domain classes on a thread of its own from when it registers its beans, while the application context reads its bean definitions, and the session factory of each data source is built on another thread once the datastore is created. The datastore waits for the mapping when it is created, and the application context waits for the session factories once it has created its singleton beans, so the application starts with the same datastore as without the setting, and a failure stops the startup with the exception the mapping or Hibernate threw. The datastore maps the domain classes again when the application declares beans that change what they are mapped from, such as its own `hibernateConnectionSourceFactory` or `hibernateDatastore`. The setting is off by default. See the Building the Session Factory in the Background section of the GORM for link:{hibernate7Guide}index.html#asyncBootstrap[Hibernate 7] or link:{hibernate5Guide}index.html#asyncBootstrap[Hibernate 5] guide.
+With the setting, the Hibernate plugin maps the domain classes on a thread of its own from when it registers its beans, while the application context reads its bean definitions, and the session factory of each data source is built on another thread once the datastore is created. The startup progress page and report show the mapping and each build running next to the start, and how long the start waited for them (see <<startupProgressParallel>>). The datastore waits for the mapping when it is created, and the application context waits for the session factories once it has created its singleton beans, so the application starts with the same datastore as without the setting, and a failure stops the startup with the exception the mapping or Hibernate threw. The datastore maps the domain classes again when the application declares beans that change what they are mapped from, such as its own `hibernateConnectionSourceFactory` or `hibernateDatastore`. The setting is off by default. See the Building the Session Factory in the Background section of the GORM for link:{hibernate7Guide}index.html#asyncBootstrap[Hibernate 7] or link:{hibernate5Guide}index.html#asyncBootstrap[Hibernate 5] guide.
 
 ===== Required Actions
 
 None. An application that turns the setting on makes sure that the `mapping` and `constraints` blocks of its domain classes, and the closures of `grails.gorm.default.mapping` and `grails.gorm.default.constraints`, do not look up beans of the application context: with the setting they run before the application context has created its beans.
+
+[[upgradingStartupProgressParallel]]
+==== 23. The Startup Progress Shows the Work of Other Threads
+
+The startup progress page and the startup report of `grails-startup-progress` show the work that runs on other threads than the one that starts the application, and the waits for it (see <<startupProgressParallel>>). The JSON report keeps every field it had, with the same meaning, and gains others: `startMillis` for each stage, where and when each task ran and whether it failed, and the `parallel` object. Three things it reported differ:
+
+* The bean named in `activity`, which the page shows as the bean being created, is always one the thread that starts the application creates. Before, it could name a bean another thread was creating, such as a bean Spring creates in the background on its bootstrap executor, while the starting thread was creating another.
+* An entry of `slowestBeans` for a bean created on another thread than the starting one names that thread in `thread`.
+* The step of a task reported with `grails.boot.StartupTask` is tagged with the `thread` the task runs on, which the `startup` endpoint of Spring Boot Actuator lists with the step's other tags. A task closed a second time no longer ends its step again, so the endpoint lists the step once.
+
+===== Required Actions
+
+None.

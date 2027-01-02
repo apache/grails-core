@@ -44,6 +44,8 @@ import org.hibernate.boot.spi.SessionFactoryOptions;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 
 import org.springframework.core.InfrastructureProxy;
+import org.springframework.core.metrics.ApplicationStartup;
+import org.springframework.core.metrics.StartupStep;
 
 /**
  * The state of a Hibernate {@link SessionFactory} that is built on another thread, behind the
@@ -56,6 +58,9 @@ import org.springframework.core.InfrastructureProxy;
  * {@code hibernate.hbm2ddl.auto}, runs on the executor. The session factory returned is a proxy: the first call
  * of one of its methods waits for the build, and throws what the build threw.</p>
  *
+ * <p>When the start of the application context is recorded, the build is recorded as a startup task of the thread
+ * that runs it, and a thread that waits for it as a wait for that task.</p>
+ *
  * @since 10.0
  */
 public final class BackgroundSessionFactory implements InvocationHandler {
@@ -66,6 +71,7 @@ public final class BackgroundSessionFactory implements InvocationHandler {
     private final SessionFactoryOptions options;
     private final FutureTask<SessionFactory> build;
     private final AtomicReference<Thread> buildThread;
+    private final ApplicationStartup startup;
 
     private BackgroundSessionFactory(
             String dataSourceName,
@@ -73,13 +79,15 @@ public final class BackgroundSessionFactory implements InvocationHandler {
             DataSource dataSource,
             SessionFactoryOptions options,
             FutureTask<SessionFactory> build,
-            AtomicReference<Thread> buildThread) {
+            AtomicReference<Thread> buildThread,
+            ApplicationStartup startup) {
         this.dataSourceName = dataSourceName;
         this.metadata = metadata;
         this.dataSource = dataSource;
         this.options = options;
         this.build = build;
         this.buildThread = buildThread;
+        this.startup = startup;
     }
 
     /**
@@ -116,6 +124,7 @@ public final class BackgroundSessionFactory implements InvocationHandler {
      * @param classLoader the context class loader of the build
      * @param dataSourceName the name of the data source of the session factory
      * @param dataSource the data source of the session factory, if known
+     * @param startup records the build, and the waits for it, while the application starts
      * @return the only builder factory to hand to Hibernate
      */
     static SessionFactoryBuilderFactory builderFactory(
@@ -123,7 +132,8 @@ public final class BackgroundSessionFactory implements InvocationHandler {
             Executor executor,
             ClassLoader classLoader,
             String dataSourceName,
-            DataSource dataSource) {
+            DataSource dataSource,
+            ApplicationStartup startup) {
         return (metadata, defaultBuilder) -> {
             SessionFactoryBuilder builder = null;
             List<String> active = new ArrayList<>();
@@ -146,7 +156,8 @@ public final class BackgroundSessionFactory implements InvocationHandler {
                     executor,
                     classLoader,
                     dataSourceName,
-                    dataSource);
+                    dataSource,
+                    startup);
         };
     }
 
@@ -185,6 +196,8 @@ public final class BackgroundSessionFactory implements InvocationHandler {
                     "The Hibernate SessionFactory of data source [" + dataSourceName +
                             "] was used on the thread that is building it");
         }
+        StartupStep waiting = build.isDone() ? null :
+                BackgroundStartupSteps.startWait(startup, BackgroundStartupSteps.sessionFactory(dataSourceName));
         try {
             return build.get();
         } catch (InterruptedException e) {
@@ -203,6 +216,10 @@ public final class BackgroundSessionFactory implements InvocationHandler {
             }
             throw new IllegalStateException(
                     "Failed to build the Hibernate SessionFactory of data source [" + dataSourceName + "]", cause);
+        } finally {
+            if (waiting != null) {
+                waiting.end();
+            }
         }
     }
 
@@ -270,6 +287,7 @@ public final class BackgroundSessionFactory implements InvocationHandler {
         private final ClassLoader classLoader;
         private final String dataSourceName;
         private final DataSource dataSource;
+        private final ApplicationStartup startup;
 
         BackgroundBuilder(
                 SessionFactoryBuilder delegate,
@@ -278,7 +296,8 @@ public final class BackgroundSessionFactory implements InvocationHandler {
                 Executor executor,
                 ClassLoader classLoader,
                 String dataSourceName,
-                DataSource dataSource) {
+                DataSource dataSource,
+                ApplicationStartup startup) {
             super(delegate);
             this.defaultBuilder = defaultBuilder;
             this.metadata = metadata;
@@ -286,6 +305,7 @@ public final class BackgroundSessionFactory implements InvocationHandler {
             this.classLoader = classLoader;
             this.dataSourceName = dataSourceName;
             this.dataSource = dataSource;
+            this.startup = startup;
         }
 
         @Override
@@ -303,7 +323,8 @@ public final class BackgroundSessionFactory implements InvocationHandler {
                 thread.setContextClassLoader(classLoader);
                 buildThread.set(thread);
                 try {
-                    return delegate().build();
+                    return BackgroundStartupSteps.task(
+                            startup, BackgroundStartupSteps.sessionFactory(dataSourceName), () -> delegate().build());
                 } finally {
                     buildThread.set(null);
                     thread.setContextClassLoader(previous);
@@ -318,7 +339,7 @@ public final class BackgroundSessionFactory implements InvocationHandler {
                     BackgroundSessionFactory.class.getClassLoader(),
                     new Class<?>[] {SessionFactoryImplementor.class, InfrastructureProxy.class},
                     new BackgroundSessionFactory(
-                            dataSourceName, metadata, dataSource, options, build, buildThread));
+                            dataSourceName, metadata, dataSource, options, build, buildThread, startup));
         }
     }
 }

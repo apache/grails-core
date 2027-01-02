@@ -18,20 +18,22 @@
  */
 package startupprogress
 
-import java.util.concurrent.CopyOnWriteArrayList
-
 import grails.compiler.GrailsCompileStatic
+import grails.gorm.transactions.ReadOnly
+import grails.gorm.transactions.Transactional
 
 @GrailsCompileStatic
+@Transactional
 class CatalogService {
 
-    private final List<String> items = new CopyOnWriteArrayList<>()
-
+    @ReadOnly
     List<String> getItems() {
-        List.copyOf(items)
+        Product.list(sort: 'id')*.name
     }
 
     void seed(List<String> seeded) {
-        items.addAll(seeded)
+        for (String name in seeded) {
+            new Product(name: name).save(failOnError: true)
+        }
     }
 }

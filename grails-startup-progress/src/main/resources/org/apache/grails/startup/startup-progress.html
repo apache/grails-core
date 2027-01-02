@@ -37,6 +37,9 @@
     --accent: #2e8b47;
     --danger: #c42b2b;
     --danger-soft: #fdeded;
+    --lane: #3a6fb8;
+    --lane-soft: #86a9d9;
+    --wait: #b87508;
 }
 @media (prefers-color-scheme: dark) {
     :root {
@@ -49,6 +52,9 @@
         --accent: #5cc177;
         --danger: #f07070;
         --danger-soft: #361c1c;
+        --lane: #6b9fe6;
+        --lane-soft: #3f6494;
+        --wait: #e0a23c;
     }
 }
 * { box-sizing: border-box; }
@@ -118,9 +124,30 @@ summary { cursor: pointer; font-size: 13px; }
 pre { max-height: 320px; margin: 8px 0 0; padding: 10px; overflow: auto; font-size: 12px; line-height: 1.45; white-space: pre; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
 .notice { margin: 16px 0 0; font-size: 13px; color: var(--muted); }
 footer { margin-top: 22px; font-size: 12px; color: var(--muted); }
+.lanes-summary { margin: 0 0 10px; font-size: 13px; color: var(--muted); }
+.lane { margin: 0 0 8px; }
+.lane-name { display: block; overflow: hidden; font-size: 12px; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
+.track { position: relative; margin-top: 2px; border-radius: 3px; background: var(--track); }
+.seg { position: absolute; height: 14px; min-width: 2px; overflow: hidden; padding: 0 4px; border-radius: 2px; font-size: 10px; line-height: 14px; color: #fff; white-space: nowrap; text-overflow: ellipsis; background: var(--lane); }
+.seg.phase { background: var(--accent); }
+.seg.phase.alt { opacity: .6; }
+.seg.bean { background: var(--lane-soft); }
+.seg.wait { color: var(--text); background: repeating-linear-gradient(135deg, var(--wait) 0 3px, transparent 3px 6px); box-shadow: inset 0 0 0 1px var(--wait); }
+.seg.failed { background: var(--danger); }
+.seg.running {
+    background-image: linear-gradient(45deg, rgba(255, 255, 255, .22) 25%, transparent 25%, transparent 50%, rgba(255, 255, 255, .22) 50%, rgba(255, 255, 255, .22) 75%, transparent 75%);
+    background-size: 16px 16px;
+    animation: stripes 1s linear infinite;
+}
+.axis { display: flex; justify-content: space-between; margin: 2px 0 12px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 12px; padding: 0; font-size: 12px; color: var(--muted); }
+.legend li { padding: 0; gap: 6px; color: inherit; }
+.swatch { position: static; display: inline-block; width: 14px; padding: 0; }
+td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
+.failure-note { color: var(--danger); }
 [hidden] { display: none !important; }
 @media (prefers-reduced-motion: reduce) {
-    .fill, .fill.busy, li.active .mark { animation: none; transition: none; }
+    .fill, .fill.busy, li.active .mark, .seg.running { animation: none; transition: none; }
 }
 </style>
 </head>
@@ -145,6 +172,20 @@ footer { margin-top: 22px; font-size: 12px; color: var(--muted); }
         <div class="bar small"><div class="fill" id="task-fill"></div></div>
         <p class="activity" id="task-item"></p>
     </div>
+    <section id="parallel" hidden>
+        <h2>Running in parallel</h2>
+        <p class="lanes-summary" id="parallel-summary"></p>
+        <div id="lanes" aria-hidden="true"></div>
+        <div class="axis" aria-hidden="true"><span>0 s</span><span id="lanes-end"></span></div>
+        <ul class="legend" aria-hidden="true">
+            <li><span class="seg phase swatch"></span>Phase of the start</li>
+            <li><span class="seg swatch"></span>Task</li>
+            <li><span class="seg bean swatch"></span>Bean</li>
+            <li><span class="seg wait swatch"></span>Waiting</li>
+            <li><span class="seg failed swatch"></span>Failed</li>
+        </ul>
+        <table><tbody id="parallel-rows"></tbody></table>
+    </section>
     <section id="tasks" hidden>
         <h2>Startup tasks</h2>
         <table><tbody id="task-rows"></tbody></table>
@@ -169,6 +210,7 @@ footer { margin-top: 22px; font-size: 12px; color: var(--muted); }
     'use strict';
     var config = JSON.parse(document.getElementById('startup-config').textContent);
     var phases = ['PREPARING', 'LOADING_DEFINITIONS', 'CREATING_BEANS', 'STARTING_WEB_SERVER', 'INITIALIZING'];
+    var ROW_HEIGHT = 16;
     var name = document.getElementById('name').textContent;
     var last = null;
     var misses = 0;
@@ -232,7 +274,8 @@ footer { margin-top: 22px; font-size: 12px; color: var(--muted); }
         el('elapsed').textContent = (status.elapsedMillis / 1000).toFixed(1) + ' s';
 
         renderActivity(status.activity);
-        renderTasks(status.tasks || [], false);
+        renderTasks(ownTasks(status), false);
+        renderParallel(status, false);
         renderSlowest((status.slowestBeans || []).slice(0, 5));
 
         el('verb').textContent = failed ? 'Could not start' : 'Starting';
@@ -261,7 +304,8 @@ footer { margin-top: 22px; font-size: 12px; color: var(--muted); }
         setProgress(100);
         el('percent').textContent = 'Ready';
         el('elapsed').textContent = duration(status.elapsedMillis);
-        renderTasks(status.tasks || [], true);
+        renderTasks(ownTasks(status), true);
+        renderParallel(status, true);
         renderSlowest(status.slowestBeans || []);
         if (el('slowest')) {
             el('slowest').querySelector('h2').textContent = 'Slowest beans, not counting their dependencies';
@@ -353,6 +397,195 @@ footer { margin-top: 22px; font-size: 12px; color: var(--muted); }
         });
     }
 
+    /** The tasks the starting thread ran; those run on other threads are shown running in parallel with it. */
+    function ownTasks(status) {
+        var tasks = status.tasks || [];
+        if (!status.parallel) {
+            return tasks;
+        }
+        return tasks.filter(function (task) {
+            return !task.thread || task.thread === status.parallel.startingThread;
+        });
+    }
+
+    /**
+     * Draws a lane for the thread that starts the application, with its phases and what it waited for, and one for
+     * each other thread that did work while it started, with that work and what it waited for, against one time
+     * scale, then lists the work and the waits with their times. Nothing here is drawn from markup in the status:
+     * every name is set as text.
+     */
+    function renderParallel(status, report) {
+        var section = el('parallel');
+        if (!section) {
+            return;
+        }
+        var parallel = status.parallel;
+        var work = parallel ? parallel.tasks : [];
+        var waits = parallel ? parallel.waits : [];
+        section.hidden = work.length === 0 && waits.length === 0;
+        if (section.hidden) {
+            return;
+        }
+        var main = parallel.startingThread;
+        var total = Math.max(1, status.elapsedMillis);
+        work.concat(waits).forEach(function (item) {
+            total = Math.max(total, item.startMillis + item.millis);
+        });
+        var named = {};
+        work.concat(status.tasks || []).forEach(function (item) {
+            named[item.id] = item.kind === 'BEAN' ? 'the bean ' + item.description : item.description;
+        });
+
+        var lanes = [];
+        var byThread = {};
+        function lane(thread) {
+            if (!byThread[thread]) {
+                byThread[thread] = { thread: thread, work: [], waits: [] };
+                lanes.push(byThread[thread]);
+            }
+            return byThread[thread];
+        }
+        var mainLane = lane(main);
+        (status.phases || []).forEach(function (phase) {
+            var index = phases.indexOf(phase.name);
+            var name = phaseName(index) || phase.name;
+            mainLane.work.push({
+                startMillis: phase.startMillis, millis: phase.millis, label: name,
+                className: 'seg phase' + (index % 2 ? ' alt' : ''),
+                title: name + ', ' + duration(phase.millis)
+            });
+        });
+        work.forEach(function (item) {
+            var failed = item.status === 'FAILED';
+            lane(item.thread).work.push({
+                startMillis: item.startMillis, millis: item.millis, label: item.description,
+                className: 'seg' + (item.kind === 'BEAN' ? ' bean' : '') + (failed ? ' failed' : '') + (item.running ? ' running' : ''),
+                title: (item.kind === 'BEAN' ? 'Bean ' : '') + item.description + ', ' + duration(item.millis) + ' from ' + duration(item.startMillis) +
+                    (item.running ? ', running' : '') + (failed ? ', failed' : '')
+            });
+        });
+        waits.forEach(function (wait) {
+            lane(wait.thread).waits.push({
+                startMillis: wait.startMillis, millis: wait.millis, label: wait.description, className: 'seg wait',
+                title: 'Waiting for ' + wait.description + ', ' + duration(wait.millis) + (wait.running ? ' so far' : '')
+            });
+        });
+
+        var container = el('lanes');
+        container.textContent = '';
+        lanes.forEach(function (each) {
+            var rows = pack(each.work, 0);
+            rows = pack(each.waits, rows);
+            var box = document.createElement('div');
+            box.className = 'lane';
+            var label = document.createElement('span');
+            label.className = 'lane-name';
+            label.textContent = each.thread === main ? each.thread + ', starting the application' : each.thread;
+            label.title = label.textContent;
+            var track = document.createElement('div');
+            track.className = 'track';
+            track.style.height = (Math.max(rows, 1) * ROW_HEIGHT) + 'px';
+            each.work.concat(each.waits).forEach(function (item) {
+                var segment = document.createElement('span');
+                segment.className = item.className;
+                segment.style.left = (item.startMillis * 100 / total) + '%';
+                segment.style.width = (item.millis * 100 / total) + '%';
+                segment.style.top = (item.row * ROW_HEIGHT + 1) + 'px';
+                segment.textContent = item.label;
+                segment.title = item.title;
+                track.append(segment);
+            });
+            box.append(label, track);
+            container.append(box);
+        });
+        el('lanes-end').textContent = duration(total);
+
+        var rowsBody = el('parallel-rows');
+        rowsBody.textContent = '';
+        work.forEach(function (item) {
+            var row = rowsBody.insertRow();
+            var what = row.insertCell();
+            if (item.kind === 'BEAN') {
+                what.append('Bean ', code(item.description));
+            }
+            else {
+                what.append(item.description + (item.total >= 0 ? ' (' + item.completed + ' of ' + item.total + ')' : ''));
+            }
+            if (item.failure) {
+                var note = document.createElement('div');
+                note.className = 'failure-note';
+                note.textContent = 'Failed: ' + item.failure.type + (item.failure.message ? ': ' + item.failure.message : '');
+                what.append(note);
+            }
+            var thread = row.insertCell();
+            thread.className = 'thread';
+            thread.textContent = item.thread;
+            var millis = row.insertCell();
+            millis.className = 'ms';
+            millis.textContent = item.running ? duration(item.millis) + ' so far' : duration(item.millis);
+        });
+        waits.forEach(function (wait) {
+            var row = rowsBody.insertRow();
+            var awaited = (wait.tasks || []).map(function (id) {
+                return named[id];
+            }).filter(Boolean);
+            row.insertCell().textContent = (wait.running ? 'Waiting for ' : 'Waited for ') +
+                (awaited.length === 1 ? awaited[0] : wait.description) +
+                (wait.waiter && named[wait.waiter] ? ', while ' + named[wait.waiter] : '');
+            var thread = row.insertCell();
+            thread.className = 'thread';
+            thread.textContent = wait.thread;
+            var millis = row.insertCell();
+            millis.className = 'ms';
+            millis.textContent = wait.running ? duration(wait.millis) + ' so far' : duration(wait.millis);
+        });
+
+        el('parallel-summary').textContent = summary(work, parallel, report);
+    }
+
+    /** The name of the phase at the index, as the list of phases names it. */
+    function phaseName(index) {
+        var item = el('phases').children[index];
+        return item ? item.children[1].firstChild.textContent.trim() : null;
+    }
+
+    /** Puts each item in the first row, from the given one on, where it overlaps nothing, and returns the rows used. */
+    function pack(items, firstRow) {
+        var ends = [];
+        items.slice().sort(function (a, b) {
+            return a.startMillis - b.startMillis;
+        }).forEach(function (item) {
+            var row = 0;
+            while (row < ends.length && ends[row] > item.startMillis) {
+                row++;
+            }
+            ends[row] = item.startMillis + item.millis;
+            item.row = firstRow + row;
+        });
+        return firstRow + ends.length;
+    }
+
+    function summary(work, parallel, report) {
+        var tasks = work.filter(function (item) {
+            return item.kind !== 'BEAN';
+        }).length;
+        var beans = work.length - tasks;
+        var parts = [];
+        if (tasks > 0) {
+            parts.push(tasks + (tasks === 1 ? ' task' : ' tasks'));
+        }
+        if (beans > 0) {
+            parts.push(beans + (beans === 1 ? ' bean' : ' beans'));
+        }
+        var text = parts.length === 0 ? 'Nothing has run on another thread' :
+            parts.join(' and ') + ' ran on ' + parallel.threads + (parallel.threads === 1 ? ' other thread' : ' other threads') +
+            ', for ' + duration(parallel.backgroundMillis) + (report ? '' : ' so far');
+        if (parallel.waitedMillis > 0) {
+            return text + '; the start waited ' + duration(parallel.waitedMillis) + ' for them.';
+        }
+        return text + (report ? '; the start did not wait for them.' : '; the start has not waited for them.');
+    }
+
     function renderSlowest(beans) {
         var rows = el('slowest-rows');
         if (!rows) {
@@ -362,7 +595,14 @@ footer { margin-top: 22px; font-size: 12px; color: var(--muted); }
         el('slowest').hidden = beans.length === 0;
         beans.forEach(function (bean) {
             var row = rows.insertRow();
-            row.insertCell().append(code(bean.name));
+            var name = row.insertCell();
+            name.append(code(bean.name));
+            if (bean.thread) {
+                var on = document.createElement('span');
+                on.className = 'count';
+                on.textContent = ' on ' + bean.thread;
+                name.append(on);
+            }
             var millis = row.insertCell();
             millis.className = 'ms';
             millis.textContent = duration(bean.millis);

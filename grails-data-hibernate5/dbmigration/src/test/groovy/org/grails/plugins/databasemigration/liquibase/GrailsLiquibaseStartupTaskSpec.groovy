@@ -68,9 +68,10 @@ class GrailsLiquibaseStartupTaskSpec extends Specification {
         when: 'the database is updated for the production context'
         update(dataSource, 'dataSource')
 
-        then: 'a task says what it does and how many change sets it will run, leaving out the test-only one'
+        then: 'a task says what it does, the thread it runs on, and how many change sets it will run, leaving out the test-only one'
         StartupStep task = taskStep()
-        tags(task) == [(StartupTask.DESCRIPTION_TAG): 'Running database migrations', (StartupTask.TOTAL_TAG): '2']
+        tags(task) == [(StartupTask.DESCRIPTION_TAG): 'Running database migrations', (StartupTask.THREAD_TAG): Thread.currentThread().name,
+                       (StartupTask.TOTAL_TAG): '2']
 
         and: 'each change set it ran is an item of the task, in the order they ran'
         items(task) == ['create-book', 'create-author']

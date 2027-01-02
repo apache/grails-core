@@ -16,10 +16,26 @@
  *  specific language governing permissions and limitations
  *  under the License.
  */
+import org.springframework.core.task.SimpleAsyncTaskExecutor
+
+import startupprogress.PriceCache
 import startupprogress.WarmUp
 
 beans = {
-    searchIndex(WarmUp)
-    reportCache(WarmUp)
-    pricingRules(WarmUp)
+    // the executor Spring creates the beans marked for background initialization on, which the Hibernate plugin
+    // builds its session factories on too
+    bootstrapExecutor(SimpleAsyncTaskExecutor, 'bootstrap-')
+    // warms on a thread of its own from when it is created, so the slow beans below are created after it
+    priceCache(PriceCache)
+    searchIndex(WarmUp) { bean ->
+        bean.dependsOn = ['priceCache'] as String[]
+    }
+    reportCache(WarmUp) { bean ->
+        bean.dependsOn = ['priceCache'] as String[]
+        // created on the bootstrap executor while the other beans are created
+        bean.beanDefinition.backgroundInit = true
+    }
+    pricingRules(WarmUp) { bean ->
+        bean.dependsOn = ['priceCache'] as String[]
+    }
 }

@@ -92,6 +92,7 @@ With it, in development mode, which is the `development` environment run from th
 * the stage the start has reached: preparing the application context, loading plugins and bean definitions, creating beans, starting the web server, and running plugin startup hooks and `BootStrap` classes
 * how many of the application's beans have been created, and which bean is being created now
 * the beans that have taken longest to create so far, not counting the beans they depend on, which is usually the quickest way to find out why a start is slow
+* the work running on other threads alongside the start, and how long the start has waited for it (see <<startupProgressParallel>>)
 
 The page reloads the address it was opened at once the application is ready, which is after `BootStrap` has finished, not merely once the web server is listening. A browser that opens the application while `BootStrap` runs is shown the progress page too, rather than pages from an application that has not finished starting.
 
@@ -185,14 +186,35 @@ $ curl -H 'Accept: application/json' http://localhost:8080/__grails/startup
   "phase": "READY",
   "elapsedMillis": 9421,
   "phases": [
-    {"name": "PREPARING", "millis": 1288},
-    {"name": "LOADING_DEFINITIONS", "millis": 1404},
-    {"name": "CREATING_BEANS", "millis": 6305},
-    {"name": "STARTING_WEB_SERVER", "millis": 31},
-    {"name": "INITIALIZING", "millis": 393}
+    {"name": "PREPARING", "startMillis": 0, "millis": 1288},
+    {"name": "LOADING_DEFINITIONS", "startMillis": 1288, "millis": 1404},
+    {"name": "CREATING_BEANS", "startMillis": 2692, "millis": 6305},
+    {"name": "STARTING_WEB_SERVER", "startMillis": 8997, "millis": 31},
+    {"name": "INITIALIZING", "startMillis": 9028, "millis": 393}
   ],
   "beansCreated": 512,
   "beansExpected": 512,
+  "parallel": {
+    "startingThread": "main",
+    "tasks": [
+      {"id": 1, "kind": "TASK", "description": "Mapping the domain classes",
+       "thread": "hibernate-bootstrap-mapping-context", "running": false, "status": "DONE",
+       "startMillis": 1512, "endMillis": 3020, "millis": 1508, "completed": 0, "total": -1},
+      {"id": 2, "kind": "TASK", "description": "Building the session factory of data source [default]",
+       "thread": "bootstrap-1", "running": false, "status": "DONE",
+       "startMillis": 3240, "endMillis": 4390, "millis": 1150, "completed": 0, "total": -1},
+      {"id": 3, "kind": "BEAN", "description": "searchIndex",
+       "thread": "bootstrap-2", "running": false, "status": "DONE",
+       "startMillis": 3310, "endMillis": 7015, "millis": 3705}
+    ],
+    "waits": [
+      {"thread": "main", "description": "Mapping the domain classes", "tasks": [1],
+       "running": false, "startMillis": 2810, "endMillis": 3020, "millis": 210}
+    ],
+    "threads": 3,
+    "backgroundMillis": 6363,
+    "waitedMillis": 210
+  },
   ...
 }
 ----
@@ -211,16 +233,19 @@ $ curl -H 'Accept: application/json' http://localhost:8080/__grails/startup
 |The time the application took to start, measured as Spring Boot measures the time in its `Started ... in` log message, so not counting application and command line runners, or the time so far while it is starting.
 
 |`phases`
-|Each stage begun, in order, with how long it took, or has taken so far. Only for a signed-in client.
+|Each stage begun, in order, with when it began in `startMillis` and how long it took, or has taken so far, in `millis`. Only for a signed-in client.
 
 |`beansCreated`, `beansExpected`
 |How many of the singletons the application creates as it starts have been created, and how many there are. Only for a signed-in client.
 
 |`slowestBeans`
-|The beans that took longest to create, not counting the beans they depend on, each with its `name` and `millis`. Only for a signed-in client.
+|The beans that took longest to create, not counting the beans they depend on nor the time their creation waited for another thread's task, each with its `name` and `millis`, and the `thread` it was created on when that was not the thread that started the application. Only for a signed-in client.
 
 |`tasks`
-|The tasks the application and its plugins reported, in the order they began, each with its `description`, how many items it has `completed` of its `total` (`-1` when not known), whether it is still `running`, the `item` it is on, and how long it took in `millis`. Only for a signed-in client.
+|The tasks the application and its plugins reported, on any thread, in the order they began, each with its `id`, its `kind` (`TASK`), its `description`, how many items it has `completed` of its `total` (`-1` when not known), whether it is still `running`, the `item` it is on, the `thread` it ran on, when it began in `startMillis` and, once it has, ended in `endMillis`, how long it took in `millis`, its `status` (`RUNNING`, `DONE` or `FAILED`), and for a task that failed, the `failure` it failed with, as its exception's `type` and `message`. Only for a signed-in client.
+
+|`parallel`
+|The work done on other threads than the one that started the application, and the waits for it, described in <<startupProgressParallel>>. Only for a signed-in client.
 
 |`grailsVersion`
 |The version of Grails. Only for a signed-in client.
@@ -229,8 +254,47 @@ $ curl -H 'Accept: application/json' http://localhost:8080/__grails/startup
 |Whether the client would see the fields only a signed-in client gets by signing in with the address in the log.
 |===
 
+Every time in the report, `startMillis` and `endMillis` as well as `elapsedMillis`, is measured from the moment Spring Boot measures its `Started ... in` time from, so the times of the stages and of the work on other threads can be laid side by side.
+
 The report does not need the progress page, so it is served wherever the application starts its own embedded web server, including over SSL or on a random port. A different path is set with `grails.startup.progress.endpoint.path`, and the report is turned on outside development mode with `grails.startup.progress.endpoint.enabled`.
 
+[[startupProgressParallel]]
+==== Work Running in Parallel
+
+An application starts sooner when some of the work of its start runs on other threads while the thread that starts it goes on. Spring creates the beans marked for background initialization, such as those declared with `@Bean(bootstrap = Bean.Bootstrap.BACKGROUND)`, on the executor the application context has under the name `bootstrapExecutor`; GORM for Hibernate, with `grails.gorm.hibernate.asyncBootstrap`, maps the domain classes on a thread of its own and builds each session factory on another; and an application or plugin can hand work of its own to another thread and report it, as described in <<startupProgressOwnCode>>.
+
+A signed-in progress page, and the startup report, show that work in a section of its own. It has a lane for the thread that starts the application, with the stages of the start, and a lane for each other thread, with the tasks and beans it ran, all against one time scale from the moment the start began. A task that is still running is striped and one that failed is red, with its exception in the list below the lanes. A hatched bar is a wait: the time a thread spent waiting for another thread's work before it could go on.
+
+The waits tell whether running the work in parallel made the start any quicker. Work the start never waited for took nothing from the time it took to start; work the start waited for saved only the part of it that ran before the wait began. The line above the lanes adds up the time the other threads spent on their work and the time the start spent waiting for it.
+
+A wait is reported by the code that waits: GORM for Hibernate reports the start waiting for the mapping of the domain classes and for a session factory, and an application or plugin reports its own with `grails.boot.StartupWait`. Spring does not report the wait for the beans it creates in the background, which comes once the starting thread has created every other bean, so it is taken to have lasted from then until the last of those beans was created.
+
+In the JSON report, the work and the waits are under `parallel`:
+
+[cols="1,3"]
+|===
+|Field |Meaning
+
+|`startingThread`
+|The name of the thread that started the application.
+
+|`tasks`
+|The work done on other threads, in the order it began: each task reported from another thread, which is also in the top-level `tasks` under the same `id`, and each bean created on another thread. Each has the fields of an entry of the top-level `tasks`, with a `kind` of `TASK` or, for a bean, `BEAN` and the bean's name as its `description`; a bean has no items.
+
+|`waits`
+|Each wait of one thread for another thread's work, in the order it began, with the waiting `thread`, the `description` of what it waited for, the `id` of each piece of work it waited for in `tasks`, the `id` of the `waiter`, the work the waiting thread was itself doing, when there was one, whether it is still `running`, `startMillis`, `endMillis` once it is over, and `millis`.
+
+|`threads`
+|How many other threads did work.
+
+|`backgroundMillis`
+|The time those threads spent on their work, counting work nested in other work on the same thread once.
+
+|`waitedMillis`
+|The time the thread that started the application spent waiting for that work.
+|===
+
+[[startupProgressOwnCode]]
 ==== Reporting Progress from Your Own Code
 
 Work an application or a plugin does while the application starts, such as loading reference data in `BootStrap`, can report how far it has got with `grails.boot.StartupTask`. A signed-in progress page shows the task while it runs, with how many items it has done and the one it is on, and the startup report lists it with how long it took. The database migration plugin reports the change sets it runs on start this way.
@@ -259,6 +323,49 @@ class BootStrap {
 ----
 
 A task and each of its items are recorded as steps of the application context's `ApplicationStartup`, so a task costs nothing when nothing records the start, and is recorded alongside Spring's own steps by Spring Boot Actuator's `startup` endpoint when it is in use. `StartupTask.isRecorded(applicationContext)` says whether anything records the start, so a task can skip work it does only to report itself, such as counting its items before it begins. When the number of items is not known, start the task with a negative total.
+
+A task is reported from the thread that does its work. Work handed to another thread, so that the application goes on starting while it runs, is reported there, and the page shows it in the lane of that thread (see <<startupProgressParallel>>). A task that fails says so with `failed` before it is closed, and the page shows it failed, with its exception. A thread that later needs the work, and has to wait for it, reports the wait with `grails.boot.StartupWait`, naming the task by the description it was started with:
+
+[source,groovy]
+----
+import java.util.concurrent.CompletableFuture
+
+import org.springframework.context.ApplicationContext
+
+import grails.boot.StartupTask
+import grails.boot.StartupWait
+
+class PriceCache {
+
+    ApplicationContext applicationContext
+    private final CompletableFuture<Void> warmed = new CompletableFuture<>()
+
+    void startWarming() {
+        Thread.start('price-cache-warmer') {
+            try (StartupTask task = StartupTask.start(applicationContext, 'Warming the price cache', -1)) {
+                try {
+                    warm()
+                    warmed.complete(null)
+                }
+                catch (Exception e) {
+                    task.failed(e)
+                    warmed.completeExceptionally(e)
+                }
+            }
+        }
+    }
+
+    void awaitWarm() {
+        if (!warmed.done) {
+            try (StartupWait wait = StartupWait.start(applicationContext, 'Warming the price cache')) {
+                warmed.join()
+            }
+        }
+    }
+}
+----
+
+A wait may begin before the task does, while the work still waits for a thread to run on, and is matched to the task once it begins. Report a wait only when the work is not done yet: one that would end at once tells nothing. A wait is recorded as a step named `grails.startup.task.wait`, and like a task costs nothing when nothing records the start. The steps of a task and of a wait are tagged with the `thread` they ran on, which tells, in the `startup` endpoint, which thread a step ran on, since that endpoint lists a step under whichever step was the latest to begin and not yet end when it began, on any thread.
 
 ==== Health Checks
 

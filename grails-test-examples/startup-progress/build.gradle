@@ -34,6 +34,9 @@ dependencies {
 
     implementation 'org.apache.grails:grails-dependencies-starter-web'
     implementation 'org.apache.grails:grails-startup-progress'
+    implementation 'org.apache.grails:grails-data-hibernate5'
+    implementation 'com.h2database:h2'
+    runtimeOnly 'org.apache.tomcat:tomcat-jdbc'
 
     integrationTestImplementation 'org.apache.grails.testing:grails-testing-support-core'
 }

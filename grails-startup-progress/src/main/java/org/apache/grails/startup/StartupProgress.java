@@ -22,7 +22,9 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -33,9 +35,16 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLongArray;
 
 /**
- * The state of one application start, written by the startup steps and run listener callbacks on
- * the starting thread and read, as JSON, by whichever server is answering the progress page's polls,
- * and once the application is ready, by the startup report.
+ * The state of one application start, written by the startup steps and run listener callbacks and read, as
+ * JSON, by whichever server is answering the progress page's polls, and once the application is ready, by the
+ * startup report.
+ *
+ * <p>The phases, the bean being created and the counts of beans follow the thread that starts the application,
+ * which runs the start from one phase to the next. Work handed to other threads while it does, the tasks
+ * reported from them and the beans Spring creates on its bootstrap executor, is recorded next to it with the
+ * thread it ran on, as are the waits of one thread for another's task, so the report can show what ran in
+ * parallel with the start and what the start had to wait for. Any thread may record; each record is written
+ * by the thread whose work it is, and read by the thread answering a poll.</p>
  */
 final class StartupProgress {
 
@@ -62,6 +71,15 @@ final class StartupProgress {
 
     /** How many of the tasks reported during a start are kept, which bounds what a start that reports many keeps. */
     private static final int TASK_LIMIT = 50;
+
+    /** How many of the beans created on other threads than the starting one are kept as work of their own. */
+    private static final int BACKGROUND_BEAN_LIMIT = 100;
+
+    /** How many waits of one thread for another's work are kept. */
+    private static final int WAIT_LIMIT = 100;
+
+    /** What the starting thread waits for when it waits for the beans Spring initialises in the background. */
+    static final String BACKGROUND_BEANS = "The beans initialised in the background";
 
     private static final int STACK_TRACE_LIMIT = 64 * 1024;
 
@@ -91,7 +109,11 @@ final class StartupProgress {
     private final AtomicInteger createdExpectedBeans = new AtomicInteger();
     private final List<BeanTiming> slowestBeans = new ArrayList<>();
     private final CountDownLatch failureDelivered = new CountDownLatch(1);
-    private final List<Task> tasks = new CopyOnWriteArrayList<>();
+    private final List<Work> tasks = new CopyOnWriteArrayList<>();
+    private final List<Work> backgroundBeans = new CopyOnWriteArrayList<>();
+    private final List<Wait> waits = new CopyOnWriteArrayList<>();
+    private final AtomicInteger workIds = new AtomicInteger();
+    private final Thread startingThread = Thread.currentThread();
 
     private volatile Phase phase = Phase.PREPARING;
     private volatile Phase failedPhase;
@@ -103,7 +125,12 @@ final class StartupProgress {
     private volatile long lastStatusNanos;
     private volatile long startedNanos;
 
+    /** When the starting thread last finished creating a bean of its own, while it has not begun anything since. */
+    private volatile long startingThreadIdleSince;
+
     /**
+     * Created on the thread that starts the application, which the phases of the start follow.
+     *
      * @param runStartNanos when the run of the application began, so the times reported match the time
      *                      Spring Boot reports the application started in
      */
@@ -143,14 +170,23 @@ final class StartupProgress {
         advanceTo(Phase.CREATING_BEANS);
     }
 
+    /** Whether the calling thread is the one that starts the application. */
+    boolean isStartingThread() {
+        return Thread.currentThread() == startingThread;
+    }
+
+    /** Names the bean the starting thread is creating, which the page shows as what the start is doing. */
     void beanCreationStarted(String beanName) {
         activity = beanName;
     }
 
     /**
-     * Records a created bean with the time spent creating it, not counting the beans created on its behalf.
+     * Records a created bean with the time spent creating it, not counting the beans created on its behalf nor
+     * the time spent waiting for the work of other threads.
+     *
+     * @param thread the thread that created it
      */
-    void beanCreated(String beanName, long durationNanos) {
+    void beanCreated(String beanName, long durationNanos, String thread) {
         Set<String> expected = expectedBeans;
         if (createdBeans.add(beanName) && expected != null && expected.contains(beanName)) {
             createdExpectedBeans.incrementAndGet();
@@ -158,7 +194,7 @@ final class StartupProgress {
         synchronized (slowestBeans) {
             if (slowestBeans.size() < SLOWEST_BEAN_LIMIT || durationNanos > slowestBeans.get(slowestBeans.size() - 1).nanos) {
                 slowestBeans.removeIf(timing -> timing.name.equals(beanName));
-                slowestBeans.add(new BeanTiming(beanName, durationNanos));
+                slowestBeans.add(new BeanTiming(beanName, durationNanos, thread));
                 slowestBeans.sort(Comparator.comparingLong(BeanTiming::nanos).reversed());
                 if (slowestBeans.size() > SLOWEST_BEAN_LIMIT) {
                     slowestBeans.remove(slowestBeans.size() - 1);
@@ -167,17 +203,91 @@ final class StartupProgress {
         }
     }
 
-    /** Records a task reported with {@link grails.boot.StartupTask} beginning, and returns it to report on. */
-    Task taskStarted() {
-        Task task = new Task();
+    /**
+     * Records a task reported with {@link grails.boot.StartupTask} beginning on the calling thread, and returns it
+     * to report on.
+     */
+    Work taskStarted() {
+        Work task = new Work(workIds.incrementAndGet(), Kind.TASK, !isStartingThread());
         if (tasks.size() < TASK_LIMIT) {
             tasks.add(task);
         }
         return task;
     }
 
+    /**
+     * Records a bean beginning to be created on the calling thread, which is not the starting thread, such as a
+     * bean Spring initialises on its bootstrap executor, and returns it to report on.
+     */
+    Work backgroundBeanStarted() {
+        Work bean = new Work(workIds.incrementAndGet(), Kind.BEAN, true);
+        if (backgroundBeans.size() < BACKGROUND_BEAN_LIMIT) {
+            backgroundBeans.add(bean);
+        }
+        return bean;
+    }
+
+    /**
+     * Records the calling thread beginning to wait for another thread's task, and returns the wait to report on.
+     *
+     * @param waiter the work the calling thread is doing while it waits, or {@code null} when it does none that is
+     *               recorded
+     */
+    Wait waitStarted(Work waiter) {
+        Wait wait = new Wait(Thread.currentThread().getName(), isStartingThread(), waiter, System.nanoTime());
+        if (waits.size() < WAIT_LIMIT) {
+            waits.add(wait);
+        }
+        return wait;
+    }
+
+    /** Records the starting thread finishing a bean it created of its own accord, not on behalf of another. */
+    void startingThreadIdle() {
+        startingThreadIdleSince = System.nanoTime();
+    }
+
+    /**
+     * Records the starting thread beginning something once it has finished creating a bean of its own. When the beans
+     * Spring initialises in the background ran past that bean and have all been created by now, the starting thread
+     * has waited for them, as Spring waits for them once it has created every other bean. No step marks that wait,
+     * so it is taken to have lasted from when the starting thread had finished its own beans, or the first of those
+     * background beans began if that was later, until the last of them was created. A wait shorter than a
+     * millisecond is not recorded, since such a gap is the starting thread going from one bean to the next.
+     */
+    void startingThreadResumed() {
+        long idleSince = startingThreadIdleSince;
+        if (idleSince == 0 || backgroundBeans.isEmpty()) {
+            return;
+        }
+        startingThreadIdleSince = 0;
+        List<Work> awaited = new ArrayList<>();
+        long firstStart = Long.MAX_VALUE;
+        long lastEnd = idleSince;
+        for (Work bean : backgroundBeans) {
+            long end = bean.endNanos;
+            if (end == 0) {
+                // one is still being created, so the starting thread has gone on without waiting for them all
+                return;
+            }
+            if (end - idleSince > 0) {
+                awaited.add(bean);
+                firstStart = Math.min(firstStart, bean.startNanos);
+                lastEnd = Math.max(lastEnd, end);
+            }
+        }
+        long start = awaited.isEmpty() ? lastEnd : Math.max(idleSince, firstStart);
+        if (lastEnd - start >= TimeUnit.MILLISECONDS.toNanos(1) && waits.size() < WAIT_LIMIT) {
+            Wait wait = new Wait(startingThread.getName(), true, null, start);
+            wait.described(BACKGROUND_BEANS);
+            wait.awaited = List.copyOf(awaited);
+            wait.endNanos = lastEnd;
+            waits.add(wait);
+        }
+    }
+
     void startingWebServer() {
         activity = null;
+        startingThreadResumed();
         advanceTo(Phase.STARTING_WEB_SERVER);
     }
 
@@ -309,6 +419,8 @@ final class StartupProgress {
             json.append(',');
             appendTasks(json, now);
             json.append(',');
+            appendParallel(json, now);
+            json.append(',');
             member(json, "slowestBeans").append('[');
             List<BeanTiming> slowest;
             synchronized (slowestBeans) {
@@ -322,6 +434,10 @@ final class StartupProgress {
                 json.append('{');
                 member(json, "name").append(string(timing.name)).append(',');
                 member(json, "millis").append(TimeUnit.NANOSECONDS.toMillis(timing.nanos));
+                if (timing.thread != null) {
+                    json.append(',');
+                    member(json, "thread").append(string(timing.thread));
+                }
                 json.append('}');
             }
             json.append(']');
@@ -351,28 +467,185 @@ final class StartupProgress {
         }
     }
 
-    /** Each task reported, in the order they began, with how far each has got and how long it took. */
+    /**
+     * Each task reported, in the order they began, with how far each has got, how long it took, and when and on
+     * which thread it ran.
+     */
     private void appendTasks(StringBuilder json, long now) {
         member(json, "tasks").append('[');
         boolean first = true;
-        for (Task task : tasks) {
+        for (Work task : tasks) {
             if (!first) {
                 json.append(',');
             }
             first = false;
-            long end = task.endNanos;
-            json.append('{');
-            member(json, "description").append(string(task.description)).append(',');
-            member(json, "completed").append(task.completed.get()).append(',');
-            member(json, "total").append(task.total).append(',');
-            member(json, "running").append(end == 0).append(',');
-            if (end == 0 && task.item != null) {
-                member(json, "item").append(string(task.item)).append(',');
-            }
-            member(json, "millis").append(TimeUnit.NANOSECONDS.toMillis((end == 0 ? now : end) - task.startNanos));
-            json.append('}');
+            appendWork(json, task, now);
         }
         json.append(']');
+    }
+
+    /**
+     * The work done on other threads than the starting one, the tasks reported there and the beans created there,
+     * in the order it began, with the waits of one thread for another's task and what they add up to. Each time is
+     * measured from when the run of the application began, as the phases are.
+     */
+    private void appendParallel(StringBuilder json, long now) {
+        List<Work> background = new ArrayList<>();
+        for (Work task : tasks) {
+            if (task.background) {
+                background.add(task);
+            }
+        }
+        background.addAll(backgroundBeans);
+        background.sort(Comparator.comparingLong(work -> work.startNanos));
+        member(json, "parallel").append('{');
+        member(json, "startingThread").append(string(startingThread.getName())).append(',');
+        member(json, "tasks").append('[');
+        for (int i = 0; i < background.size(); i++) {
+            if (i > 0) {
+                json.append(',');
+            }
+            appendWork(json, background.get(i), now);
+        }
+        json.append("],");
+        member(json, "waits").append('[');
+        long waitedNanos = 0;
+        boolean first = true;
+        for (Wait wait : waits) {
+            String description = wait.description;
+            if (description == null) {
+                continue;
+            }
+            long end = wait.endNanos;
+            long waited = (end == 0 ? now : end) - wait.startNanos;
+            if (wait.byStartingThread) {
+                waitedNanos += waited;
+            }
+            if (!first) {
+                json.append(',');
+            }
+            first = false;
+            json.append('{');
+            member(json, "thread").append(string(wait.thread)).append(',');
+            if (wait.waiter != null) {
+                member(json, "waiter").append(wait.waiter.id).append(',');
+            }
+            member(json, "description").append(string(description)).append(',');
+            member(json, "tasks").append('[');
+            List<Work> awaited = wait.awaited != null ? wait.awaited : awaitedByDescription(description, wait, now);
+            for (int i = 0; i < awaited.size(); i++) {
+                if (i > 0) {
+                    json.append(',');
+                }
+                json.append(awaited.get(i).id);
+            }
+            json.append("],");
+            member(json, "running").append(end == 0).append(',');
+            appendTimes(json, wait.startNanos, end, now);
+            json.append('}');
+        }
+        json.append("],");
+        member(json, "threads").append(threadsOf(background)).append(',');
+        member(json, "backgroundMillis").append(TimeUnit.NANOSECONDS.toMillis(busyNanos(background, now))).append(',');
+        member(json, "waitedMillis").append(TimeUnit.NANOSECONDS.toMillis(waitedNanos));
+        json.append('}');
+    }
+
+    /**
+     * The task a wait is for, which is the one with the description it names that began last before the wait
+     * ended, or the first to begin after it when none had, since a wait may begin while the task is still to run.
+     */
+    private List<Work> awaitedByDescription(String description, Wait wait, long now) {
+        long waitEnd = wait.endNanos == 0 ? now : wait.endNanos;
+        Work before = null;
+        Work after = null;
+        for (Work task : tasks) {
+            if (!description.equals(task.description)) {
+                continue;
+            }
+            if (task.startNanos <= waitEnd) {
+                before = task;
+            }
+            else if (after == null) {
+                after = task;
+            }
+        }
+        Work awaited = before != null ? before : after;
+        return awaited != null ? List.of(awaited) : List.of();
+    }
+
+    private static long threadsOf(List<Work> work) {
+        return work.stream().map(each -> each.thread).distinct().count();
+    }
+
+    /**
+     * The time the threads other than the starting one spent on the work recorded, counting the time a thread
+     * spent on work nested in other work once.
+     */
+    private static long busyNanos(List<Work> work, long now) {
+        Map<String, List<long[]>> byThread = new LinkedHashMap<>();
+        for (Work each : work) {
+            long end = each.endNanos == 0 ? now : each.endNanos;
+            byThread.computeIfAbsent(each.thread, thread -> new ArrayList<>()).add(new long[] {each.startNanos, end});
+        }
+        long busy = 0;
+        for (List<long[]> spans : byThread.values()) {
+            spans.sort(Comparator.comparingLong(span -> span[0]));
+            long start = spans.get(0)[0];
+            long end = spans.get(0)[1];
+            for (long[] span : spans) {
+                if (span[0] > end) {
+                    busy += end - start;
+                    start = span[0];
+                }
+                end = Math.max(end, span[1]);
+            }
+            busy += end - start;
+        }
+        return busy;
+    }
+
+    /** A task or a bean created on another thread: what it was, how far it got, and when and where it ran. */
+    private void appendWork(StringBuilder json, Work work, long now) {
+        long end = work.endNanos;
+        json.append('{');
+        member(json, "id").append(work.id).append(',');
+        if (work.kind == Kind.TASK) {
+            member(json, "description").append(string(work.description)).append(',');
+            member(json, "completed").append(work.completed.get()).append(',');
+            member(json, "total").append(work.total).append(',');
+        }
+        else {
+            member(json, "description").append(string(work.description)).append(',');
+        }
+        member(json, "kind").append(string(work.kind.name())).append(',');
+        member(json, "thread").append(string(work.thread)).append(',');
+        member(json, "running").append(end == 0).append(',');
+        if (end == 0 && work.item != null) {
+            member(json, "item").append(string(work.item)).append(',');
+        }
+        String exception = work.exception;
+        member(json, "status").append(string(end == 0 ? "RUNNING" : exception != null ? "FAILED" : "DONE")).append(',');
+        if (exception != null) {
+            member(json, "failure").append('{');
+            member(json, "type").append(string(exception)).append(',');
+            member(json, "message").append(string(work.message));
+            json.append("},");
+        }
+        appendTimes(json, work.startNanos, end, now);
+        json.append('}');
+    }
+
+    /**
+     * When something began and, once it has, ended, measured from when the run began, and how long it took or has
+     * taken so far.
+     */
+    private void appendTimes(StringBuilder json, long startNanos, long endNanos, long now) {
+        member(json, "startMillis").append(TimeUnit.NANOSECONDS.toMillis(startNanos - runStartNanos)).append(',');
+        if (endNanos != 0) {
+            member(json, "endMillis").append(TimeUnit.NANOSECONDS.toMillis(endNanos - runStartNanos)).append(',');
+        }
+        member(json, "millis").append(TimeUnit.NANOSECONDS.toMillis((endNanos == 0 ? now : endNanos) - startNanos));
     }
 
     /** Each phase begun, in order, with how long it took, or has taken so far. */
@@ -390,6 +663,7 @@ final class StartupProgress {
             first = false;
             json.append('{');
             member(json, "name").append(string(each.name())).append(',');
+            member(json, "startMillis").append(TimeUnit.NANOSECONDS.toMillis(start - runStartNanos)).append(',');
             member(json, "millis").append(TimeUnit.NANOSECONDS.toMillis(endOf(each, now) - start));
             json.append('}');
         }
@@ -453,18 +727,44 @@ final class StartupProgress {
         return escaped.append('"').toString();
     }
 
-    /**
-     * A task reported with {@link grails.boot.StartupTask}: what it does, how many items it will do, how many
-     * it has done, and the one it is doing.
-     */
-    static final class Task {
+    /** What a piece of work recorded is. */
+    enum Kind {
 
+        /** A task reported with {@link grails.boot.StartupTask}. */
+        TASK,
+
+        /** A bean created on another thread than the starting one. */
+        BEAN
+    }
+
+    /**
+     * A piece of work recorded: a task reported with {@link grails.boot.StartupTask}, with what it does, how many
+     * items it will do, how many it has done and the one it is doing, or a bean created on another thread than the
+     * starting one; with the thread it runs on, and once it has ended, whether it failed.
+     */
+    static final class Work {
+
+        private final int id;
+        private final Kind kind;
+        private final String thread = Thread.currentThread().getName();
+        private final boolean background;
         private final long startNanos = System.nanoTime();
         private final AtomicInteger completed = new AtomicInteger();
         private volatile String description;
         private volatile int total = -1;
         private volatile String item;
+        private volatile String exception;
+        private volatile String message;
         private volatile long endNanos;
+
+        /**
+         * @param background whether it runs on another thread than the one that starts the application
+         */
+        private Work(int id, Kind kind, boolean background) {
+            this.id = id;
+            this.kind = kind;
+            this.background = background;
+        }
 
         void described(String value) {
             description = value;
@@ -488,9 +788,54 @@ final class StartupProgress {
             item = null;
         }
 
+        /**
+         * Records the class of the exception it failed with, named as a class name or, as Spring tags a bean that
+         * could not be created, as the class's {@code toString()}.
+         */
+        void failedWith(String type) {
+            exception = type != null && type.startsWith("class ") ? type.substring("class ".length()) : type;
+        }
+
+        void failureMessage(String value) {
+            message = value;
+        }
+
         void ended() {
             item = null;
             endNanos = System.nanoTime();
+        }
+    }
+
+    /**
+     * A thread waiting for another's task: which thread, the work it was doing, what it waited for and for how
+     * long.
+     */
+    static final class Wait {
+
+        private final String thread;
+        private final boolean byStartingThread;
+        private final Work waiter;
+        private final long startNanos;
+        private volatile String description;
+        private volatile List<Work> awaited;
+        private volatile long endNanos;
+
+        private Wait(String thread, boolean byStartingThread, Work waiter, long startNanos) {
+            this.thread = thread;
+            this.byStartingThread = byStartingThread;
+            this.waiter = waiter;
+            this.startNanos = startNanos;
+        }
+
+        void described(String value) {
+            description = value;
+        }
+
+        /** Ends the wait, and returns how long it lasted. */
+        long ended() {
+            long end = System.nanoTime();
+            endNanos = end;
+            return end - startNanos;
         }
     }
 
@@ -498,6 +843,9 @@ final class StartupProgress {
     record Status(Phase phase, String json) {
     }
 
-    private record BeanTiming(String name, long nanos) {
+    /**
+     * @param thread the thread the bean was created on, when it was not the starting thread
+     */
+    private record BeanTiming(String name, long nanos, String thread) {
     }
 }
