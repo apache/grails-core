@@ -474,7 +474,7 @@ None. An application that turns the setting on makes sure that the `mapping` and
 [[upgradingStartupProgressParallel]]
 ==== 23. The Startup Progress Shows the Work of Other Threads
 
-The startup progress page and the startup report of `grails-startup-progress` show the work that runs on other threads than the one that starts the application, and the waits for it (see <<startupProgressParallel>>). The JSON report keeps every field it had, and gains others: `startMillis` for each stage, where and when each task ran and whether it failed, and the `parallel` object. These things it reported differ:
+The startup progress page and the startup report of `grails-startup-progress` show the work that runs on other threads than the one that starts the application, and the waits for it (see <<startupProgressParallel>>). The JSON report keeps every field it had, and gains others: `startMillis` for each stage, where and when each task ran, the task it was run within and whether it failed, and the `parallel` object. These things it reported differ:
 
 * The bean named in `activity`, which the page shows as the bean being created, is always one the thread that starts the application creates. Before, it could name a bean another thread was creating, such as a bean Spring creates in the background on its bootstrap executor, while the starting thread was creating another.
 * An entry of `slowestBeans` for a bean created on another thread than the starting one names that thread in `thread`.

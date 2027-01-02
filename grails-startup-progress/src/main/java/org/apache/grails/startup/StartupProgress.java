@@ -257,9 +257,11 @@ final class StartupProgress {
     /**
      * Records a task reported with {@link grails.boot.StartupTask} beginning on the calling thread, and returns it
      * to report on.
+     *
+     * @param parent the task the calling thread is running this one within, or {@code null} when it runs none
      */
-    Work taskStarted() {
-        Work task = new Work(workIds.incrementAndGet(), Kind.TASK, !isStartingThread());
+    Work taskStarted(Work parent) {
+        Work task = new Work(workIds.incrementAndGet(), Kind.TASK, !isStartingThread(), parent);
         record(() -> {
             if (tasks.size() < TASK_LIMIT) {
                 tasks.add(task);
@@ -273,7 +275,7 @@ final class StartupProgress {
      * bean Spring initialises on its bootstrap executor, and returns it to report on.
      */
     Work backgroundBeanStarted() {
-        Work bean = new Work(workIds.incrementAndGet(), Kind.BEAN, true);
+        Work bean = new Work(workIds.incrementAndGet(), Kind.BEAN, true, null);
         record(() -> {
             if (backgroundBeans.size() < BACKGROUND_BEAN_LIMIT) {
                 backgroundBeans.add(bean);
@@ -686,6 +688,9 @@ final class StartupProgress {
         json.append('{');
         member(json, "id").append(work.id).append(',');
         if (work.kind == Kind.TASK) {
+            if (work.parent != null) {
+                member(json, "parent").append(work.parent.id).append(',');
+            }
             member(json, "description").append(string(work.description)).append(',');
             member(json, "completed").append(work.completed.get()).append(',');
             member(json, "total").append(work.total).append(',');
@@ -813,10 +818,10 @@ final class StartupProgress {
     }
 
     /**
-     * A piece of work recorded: a task reported with {@link grails.boot.StartupTask}, with what it does, how many
-     * items it will do, how many it has done and the one it is doing, or a bean created on another thread than the
-     * starting one; with the thread it runs on, and once it has ended, whether it failed. What it does once the
-     * application has started is not recorded.
+     * A piece of work recorded: a task reported with {@link grails.boot.StartupTask}, with what it does, the task it
+     * was run within, how many items it will do, how many it has done and the one it is doing, or a bean created on
+     * another thread than the starting one; with the thread it runs on, and once it has ended, whether it failed. What
+     * it does once the application has started is not recorded.
      */
     final class Work {
 
@@ -824,6 +829,7 @@ final class StartupProgress {
         private final Kind kind;
         private final String thread = Thread.currentThread().getName();
         private final boolean background;
+        private final Work parent;
         private final long startNanos = System.nanoTime();
         private final AtomicInteger completed = new AtomicInteger();
         private volatile String description;
@@ -835,11 +841,14 @@ final class StartupProgress {
 
         /**
          * @param background whether it runs on another thread than the one that starts the application
+         * @param parent the task, run on the same thread, this task was run within, or {@code null} when it was run
+         *               within none
          */
-        private Work(int id, Kind kind, boolean background) {
+        private Work(int id, Kind kind, boolean background, Work parent) {
             this.id = id;
             this.kind = kind;
             this.background = background;
+            this.parent = parent;
         }
 
         void described(String value) {

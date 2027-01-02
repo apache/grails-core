@@ -44,7 +44,8 @@ import static org.grails.plugins.databasemigration.PluginConstants.DATA_SOURCE_N
  * application. When anything records the application's start, as the startup progress page and the {@code startup}
  * endpoint of Spring Boot Actuator do, the update reports its progress as a {@link StartupTask} from the moment it
  * begins until it ends: reading the change logs and working out which change sets are left to run, as a task of its
- * own within the update's, then each change set it runs as an item, and the exception the update failed with.
+ * own within the update's, then each change set it runs as an item, and the exception the update failed with, which
+ * only the update's task records.
  */
 @CompileStatic
 class GrailsLiquibase extends SpringLiquibase {
@@ -120,9 +121,10 @@ class GrailsLiquibase extends SpringLiquibase {
     @Override
     protected void performUpdate(Liquibase liquibase) throws LiquibaseException {
         if (task != null) {
-            // what the update will run is known once the change logs are read; the listener that reports each change
-            // set is set before the migration callbacks run, and a change listener a callback sets of its own is added
-            // to it, so the callback works as it did before the update was reported
+            // what the update will run is known once the change logs are read, if they can be read before the migration
+            // callbacks run, and the update is otherwise reported without a total; the listener that reports each
+            // change set is set before the callbacks run, and a change listener a callback sets of its own is added to
+            // it, so the callback works as it did before the update was reported
             task.setTotal(readChangeLogs(liquibase))
             liquibase.changeExecListener = new StartupTaskChangeExecListener(task)
         }
@@ -163,18 +165,25 @@ class GrailsLiquibase extends SpringLiquibase {
 
     /**
      * Reads the change logs and works out which of their change sets the update will run, reported as a task of its
-     * own within the update's, and returns how many there are, or {@code -1} when that cannot be told, in which case
-     * the task of the reading says why, and the update fails for the same reason. Liquibase keeps the change logs it
-     * has read for the update. Liquibase's own tables are left alone, so they are only ever created by the update,
-     * which holds Liquibase's lock while it does so.
+     * own within the update's, and returns how many there are, or {@code -1} when that cannot be told. Liquibase keeps
+     * the change logs it has read for the update. Liquibase's own tables are left alone, so they are only ever created
+     * by the update, which holds Liquibase's lock while it does so.
+     *
+     * <p>The reading is done before the migration callbacks run, so what stops it is no failure of the update: a
+     * change set whose checksum no longer matches the one the database holds fails validation here, and a callback
+     * may put that right before the update validates the change logs again. The reading therefore ends as any other
+     * task does, whatever stopped it, and the task of the update says whether the update failed. How many change sets
+     * the update runs is then not known before it runs them, so its task is given no total, and reports each change
+     * set it runs as before: counting them once the callbacks have run would take another reading of the change logs
+     * and of the database.</p>
      */
     private int readChangeLogs(Liquibase liquibase) {
         StartupTask reading = StartupTask.start(applicationContext, readingDescription(), -1)
         try {
             return liquibase.listUnrunChangeSets(new Contexts(contexts), new LabelExpression(labelFilter), false).size()
         }
-        catch (LiquibaseException | RuntimeException failure) {
-            reading.failed(failure)
+        catch (LiquibaseException | RuntimeException ignored) {
+            // unless a migration callback puts it right first, the update meets the same problem, and its task records it
             return -1
         }
         finally {
