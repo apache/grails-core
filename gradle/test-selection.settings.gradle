@@ -33,8 +33,25 @@ if (!testSelectionRequested) {
 }
 
 gradle.lifecycle.beforeProject { Project project ->
+    if (project.path == ':') {
+        project.pluginManager.withPlugin('org.apache.grails.gradle.test-selection-aggregate') {
+            project.extensions.configure('testSelection') { selection ->
+                // Compile-time code runs in the compiler, not in a test JVM, so coverage cannot see what it does to
+                // the classes it compiles: a change to it runs everything. It is the transformations, injectors and
+                // view compilers, and what they use, in the compiler, transform and ast packages. The shell CLI's
+                // transformations are left to the index: the CLI applies them when it compiles a script, in the
+                // test JVM.
+                selection.fullRunPaths.addAll([
+                        '**/src/{main,ast,cli}/*/**/{compiler,transform,ast}/**',
+                        '**/src/{main,ast,cli}/**/*{Transformation,Transform,Injector,Compiler}.{groovy,java}',
+                        '!grails-shell-cli/src/main/groovy/org/grails/cli/compiler/**',
+                ])
+            }
+        }
+        return
+    }
     // the recorder's own tests put a stand-in for the JaCoCo agent's runtime on their classpath
-    if (project.path == ':' || project.path == ':grails-testing-support-test-index') {
+    if (project.path == ':grails-testing-support-test-index') {
         return
     }
     project.pluginManager.withPlugin('java') {

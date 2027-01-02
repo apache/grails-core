@@ -1015,8 +1015,9 @@ Known limitations
   them whole with `-Pgrails.test.selection.units=false`.
 - **Compile-time code is invisible to coverage**: AST transformations, Groovy extension modules applied at compile
   time, annotation processors, GSP and JSON view compilation, code generation. Their effect is compiled into other
-  classes, so the tests that depend on it never execute the transformation itself. Add the sources of such code to
-  `fullRunPaths`.
+  classes, so the tests that depend on it never execute the transformation itself, and a transformation's own tests
+  that run it in the test JVM are the only ones the index knows. Add the sources of such code to `fullRunPaths`, as
+  this repository does (see [In this repository](#in-this-repository)).
 - **Code that runs in another process** is invisible too: a server started outside the test JVM, a Gradle TestKit
   build, a forked tool. Treat the files such tests depend on as full-run paths, or make the task advisory.
 - **Files read at runtime** (resources outside the conventional directories, data files, scripts) are not attributed to
@@ -1088,8 +1089,18 @@ build is asked for an index or a selection: with `-Pgrails.test.index` or `-Pgra
 the Grails per-project plugin (but `:grails-testing-support-test-index`, whose tests stand in for the JaCoCo agent),
 records with the `:grails-testing-support-test-index` project, whose published coordinates do not resolve here, and
 indexes `grails.*`, `org.grails.*` and `org.apache.grails.*`: the framework's own packages, whichever module a test
-runs them in (the derived roots would be `org.apache.*`, every Apache library on the classpath). A build asked for
-neither applies nothing more. The example application
+runs them in (the derived roots would be `org.apache.*`, every Apache library on the classpath).
+
+The compile-time code of this build is added to `fullRunPaths`, so a change to it runs everything, with the reason
+every full-run path gives ("build, configuration or resources changed: ..."; see "Compile-time code" under
+[Known limitations](#known-limitations)): the sources of the production source sets (`main`, `ast`, `cli`)
+in a `compiler`, `transform` or `ast` package, and those named `*Transformation`, `*Transform`, `*Injector` or
+`*Compiler`. That takes in the AST transformations, the artefact and trait injectors and what they use, the type
+checking extensions, and the GSP and view compilers. The annotations that apply a transformation have no code, so a
+change to one runs everything already when no test executes it (see
+[Classes coverage cannot record](#classes-coverage-cannot-record)). The shell CLI's transformations are left out: the
+CLI applies them when it compiles a script, inside the test JVM, where coverage records them. A build asked for neither
+an index nor a selection applies nothing more. The example application
 [`grails-test-examples/test-selection`](../../grails-test-examples/test-selection) applies the per-project plugin
 itself and indexes its own package as well. From the repository root:
 
