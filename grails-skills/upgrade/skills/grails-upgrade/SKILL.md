@@ -1179,6 +1179,10 @@ With `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate ca
 - Search for direct calls to `removeToken` and handle `TokenNotFoundException` when the token may be missing. To keep returning 200, provide a `tokenStorageService` bean that catches this exception when delegating `removeToken`. There is no compatibility setting.
 - With memcached, update tests for tokens longer than 250 bytes: instead of 500, expect 404 on logout and 401 by default on validation. With bearer tokens disabled, check `grails.plugin.springsecurity.rest.login.failureStatusCode` for the validation status. An empty or absent token still gives 400 on logout.
 
+## URL generation with optional extensions
+
+Check link generation for mappings ending in `(.$format)?`. Remove manual percent encoding of IDs and formats before passing them to the link generator. For example, `a%20b` now becomes `a%2520b`. Check raw paths and query parameters separately.
+
 ## Spring Security Core: a request without a certificate reaches the login form with X.509
 
 - **With `useX509` and the default `x509.continueFilterChainOnUnsuccessfulAuthentication` of `true`, a request that needs authentication and has no usable certificate is answered with a 302 to `/login/auth` (`/login/authAjax` for Ajax), not a 403.** The same holds for a certificate that maps to no user. A certificate that maps to a user, a certificate on a URL that needs a role the user lacks, and `continueFilterChainOnUnsuccessfulAuthentication: false` are unchanged.

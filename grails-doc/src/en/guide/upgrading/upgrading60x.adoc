@@ -1795,6 +1795,10 @@ If clients require 200, provide a `tokenStorageService` bean that delegates to t
 returns 401 by default. With bearer tokens disabled, `grails.plugin.springsecurity.rest.login.failureStatusCode`
 sets the validation failure status. Logout still returns 400 for an empty or absent token.
 
+==== URL generation with optional extensions
+
+When a mapping ends in an optional extension such as `(.$format)?`, Grails now encodes the captured path values and the format in generated links. A `?` or `#` in a value stays in the path. Pass the original value to the link generator, for example `a b` instead of `a%20b`. An existing percent sign is encoded as `%25`, so the latter produces `a%2520b`. Supply query parameters separately. There is no compatibility setting because these captures follow the same encoding rules as ordinary path values.
+
 ==== A Request Without a Certificate Reaches the Login Form With X.509 (Spring Security Core)
 
 With `grails.plugin.springsecurity.useX509` and the default `x509.continueFilterChainOnUnsuccessfulAuthentication` of `true`,

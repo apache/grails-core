@@ -17,8 +17,9 @@
  *  under the License.
  */
 package grails.web.mapping
-/**
- */
+
+import org.grails.web.servlet.mvc.exceptions.ControllerExecutionException
+
 class UrlMappingsWithOptionalExtensionSpec extends AbstractUrlMappingsSpec {
 
     void "Test that URL mappings can be specified with an optional extension"() {
@@ -93,6 +94,85 @@ class UrlMappingsWithOptionalExtensionSpec extends AbstractUrlMappingsSpec {
 
 
 
+    }
+
+    void 'optional extensions encode raw values once with the requested charset'() {
+        given:
+        def linkGenerator = getLinkGenerator {
+            "/$controller/$action?(.$format)?"()
+        }
+
+        expect:
+        linkGenerator.link([controller: 'book', action: 'list', params: [format: formatValue]], charset) ==
+                "http://localhost/book/list.${encodedFormat}"
+
+        where:
+        formatValue              | charset      | encodedFormat
+        'xml'                    | 'UTF-8'      | 'xml'
+        'xml?next=/admin#probe'  | 'UTF-8'      | 'xml%3Fnext%3D%2Fadmin%23probe'
+        'xml a+b%3F'             | 'UTF-8'      | 'xml%20a%2Bb%253F'
+        'résumé'                 | 'UTF-8'      | 'r%C3%A9sum%C3%A9'
+        'résumé'                 | 'ISO-8859-1' | 'r%E9sum%E9'
+    }
+
+    void 'a captured value is one encoded path segment with or without an extension'() {
+        given:
+        def linkGenerator = getLinkGenerator {
+            "/book/$id(.$format)?"(controller: 'book', action: 'show')
+        }
+
+        expect:
+        linkGenerator.link(controller: 'book', action: 'show', id: idValue, params: [format: formatValue]) ==
+                "http://localhost/book/${encodedPath}"
+
+        where:
+        idValue                  | formatValue | encodedPath
+        'list?next=/admin#probe' | null        | 'list%3Fnext%3D%2Fadmin%23probe'
+        'list?next=/admin#probe' | 'xml'       | 'list%3Fnext%3D%2Fadmin%23probe.xml'
+        'a b+c%2F'               | 'x+y'       | 'a%20b%2Bc%252F.x%2By'
+    }
+
+    void 'dollar signs in optional path captures are encoded'() {
+        given:
+        def linkGenerator = getLinkGenerator {
+            "/$controller/$action?/$id?(.$format)?"()
+        }
+
+        expect:
+        linkGenerator.link(controller: 'someController', action: 'save', id: 'AST$RING') ==
+                'http://localhost/someController/save/AST%24RING'
+    }
+
+    void 'query parameters and fragments remain separate from encoded optional extensions'() {
+        given:
+        def linkGenerator = getLinkGenerator {
+            "/$controller/$action?(.$format)?"()
+        }
+
+        when:
+        def link = linkGenerator.link(controller: 'book', action: 'list', fragment: 'results',
+                params: [format: 'xml?next=/admin#probe', next: '/search?term=book#result'])
+        def uri = new URI(link)
+
+        then:
+        uri.rawPath == '/book/list.xml%3Fnext%3D%2Fadmin%23probe'
+        uri.rawQuery == 'next=%2Fsearch%3Fterm%3Dbook%23result'
+        uri.rawFragment == 'results'
+    }
+
+    void 'an unsupported charset fails consistently when encoding an extension'() {
+        given:
+        def linkGenerator = getLinkGenerator {
+            "/book/list(.$format)?"(controller: 'book')
+        }
+
+        when:
+        linkGenerator.link([controller: 'book', params: [format: 'xml']], 'unknown-charset')
+
+        then:
+        ControllerExecutionException error = thrown()
+        error.cause instanceof UnsupportedEncodingException
+        error.message.contains('URL part [xml]')
     }
 
     void "Test that URL mappings with optional extensions generate the correct links"() {
