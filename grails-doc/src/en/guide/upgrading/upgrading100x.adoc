@@ -541,3 +541,22 @@ A file written again with the same content, such as a file saved without a chang
 ===== Required Actions
 
 None. APFS, the file system macOS formats its disks with, keeps modification times to the nanosecond. On a volume whose file system keeps them more coarsely, such as HFS+, which keeps them to the second, an edit that leaves a file's size and its modification time unchanged is not noticed; save the file again.
+
+[[upgradingMetaClassWarmup]]
+==== 27. An Application Can Create the Metaclasses of Its Artefacts in the Background (Optional)
+
+An application can create the Groovy metaclasses of its artefact classes on a few threads of their own while it starts:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    groovy:
+        metaClassWarmup: true
+----
+
+With the setting, the metaclasses the application created one after the other as it registered its artefacts and mapped its domain classes are created on those threads, and the application finds them created, or creates a metaclass itself when it needs it first. The threads do not initialize the artefact classes, and stop once the application context is refreshed. The setting is off by default. See <<metaClassWarmup,Creating the Metaclasses of the Artefacts in the Background>>.
+
+===== Required Actions
+
+None. An application that turns the setting on checks that no enum named in the value of an annotation of an artefact class, or of one of its methods, has a static initializer that needs a class of the application whose own static initializer needs the enum: with the setting, such an enum is initialized on another thread than the one that starts the application.

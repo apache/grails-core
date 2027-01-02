@@ -261,7 +261,7 @@ The report does not need the progress page, so it is served wherever the applica
 [[startupProgressParallel]]
 ==== Work Running in Parallel
 
-An application starts sooner when some of the work of its start runs on other threads while the thread that starts it goes on. Spring creates the beans marked for background initialization, such as those declared with `@Bean(bootstrap = Bean.Bootstrap.BACKGROUND)`, on the executor the application context has under the name `bootstrapExecutor`; GORM for Hibernate, with `grails.gorm.hibernate.asyncBootstrap`, maps the domain classes on a thread of its own and builds each session factory on another; and an application or plugin can hand work of its own to another thread and report it, as described in <<startupProgressOwnCode>>.
+An application starts sooner when some of the work of its start runs on other threads while the thread that starts it goes on. Spring creates the beans marked for background initialization, such as those declared with `@Bean(bootstrap = Bean.Bootstrap.BACKGROUND)`, on the executor the application context has under the name `bootstrapExecutor`; GORM for Hibernate, with `grails.gorm.hibernate.asyncBootstrap`, maps the domain classes on a thread of its own and builds each session factory on another; Grails, with `grails.groovy.metaClassWarmup`, creates the metaclasses of the artefact classes on a few threads of their own (see <<metaClassWarmup,Creating the Metaclasses of the Artefacts in the Background>>); and an application or plugin can hand work of its own to another thread and report it, as described in <<startupProgressOwnCode>>.
 
 A signed-in progress page, and the startup report, show that work in a section of its own. It has a lane for the thread that starts the application, with the stages of the start, and a lane for each other thread, with the tasks and beans it ran, all against one time scale from the moment the start began. A task that is still running is striped and one that failed is red, with its exception in the list below the lanes. A hatched bar is a wait: the time a thread spent waiting for another thread's work before it could go on.
 
@@ -370,3 +370,34 @@ A wait may begin before the task does, while the work still waits for a thread t
 ==== Health Checks
 
 With the page on, the port accepts connections from the moment the application begins to start. A health check that makes an HTTP request, such as a Kubernetes `httpGet` readiness probe, gets a `503` until the application is ready and so behaves as before, but a check that only opens a connection, such as a `tcpSocket` probe or a load balancer's TCP health check, reports the application up while it is still starting.
+
+[[metaClassWarmup]]
+=== Creating the Metaclasses of the Artefacts in the Background
+
+Groovy creates a metaclass for a class the first time the class is used dynamically, and an application uses the metaclasses of its artefact classes as it starts: to read their static properties, such as the `transactional` property of a service or the `mapping` of a domain class, and to map its domain classes. Creating a metaclass loads the classes its methods and properties name, introspects the class as a bean and indexes its methods, so in an application with thousands of artefact classes, creating their metaclasses one after the other takes a noticeable part of the start.
+
+With the `grails.groovy.metaClassWarmup` setting, an application creates these metaclasses on a few threads of their own while it starts:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    groovy:
+        metaClassWarmup: true
+----
+
+Like any setting, it can also be given as a system property, such as `-Dgrails.groovy.metaClassWarmup=true`, or as the environment variable `GRAILS_GROOVY_METACLASSWARMUP`.
+
+As soon as the application has found its artefact classes, before it loads its plugins, it hands them to the threads, which create the metaclasses in the order the application needs them: first those of the artefact classes the plugins provide, once the plugins are loaded, then those of the application's, with the domain classes last. The application never waits for the threads: a metaclass it needs before they have created it, it creates itself, and Groovy creates one metaclass for each class, whichever thread asks for it first. The threads stop once the application context is refreshed, or when it closes or fails to start: each finishes the class it is on, the start waits for that, and the metaclasses not created by then are created when they are first needed.
+
+There are half as many threads as the JVM may use processors, at least one and at most four. They are daemon threads named `grails-metaclass-warmup-1`, `grails-metaclass-warmup-2` and so on, in the thread group of the thread that starts the application, so that the bean information the JDK keeps for each thread group is shared with it, and with its context class loader. The startup progress page and report show the work of each as a task, with an item for each class (see <<startupProgressParallel,Work Running in Parallel>>).
+
+The setting is off by default, because the threads work while the application goes on starting:
+
+* Creating a metaclass loads and links the class, its superclasses and interfaces, and the classes its methods and fields name, but initializes none of them: the static initializers of the artefact classes still run on the thread that starts the application, when it first uses each class, as they do without the setting.
+* Creating a metaclass reads the annotations of the class and of its methods, which initializes the enum types named in the annotations' values, as well as the explicit `BeanInfo` class of the class and its custom metaclass, if it has either. With the setting, those static initializers run on one of the threads. An enum whose static initializer fails is then met by the application as a class that could not be initialized, with that failure as the cause, and an enum whose static initializer needs a class of the application whose own static initializer needs the enum can stop the start, as two threads that each initialize one of them can.
+* A metaclass the threads create is the one the application would have created, of the kind the metaclass creation handle in use creates, such as an `ExpandoMetaClass` after `ExpandoMetaClass.enableGlobally()`. Methods and properties a plugin adds in `doWithDynamicMethods`, or an application adds through `metaClass`, are added as they are without the setting, and a metaclass the threads created before the creation handle was replaced is replaced as any other.
+* A class whose metaclass the threads cannot create, such as one whose methods name a class that is missing from the class path, is left to the application, which meets the same failure, and logs the same warnings, when it needs the metaclass, as it does without the setting. The threads log what they could not do at debug level only.
+* The threads take processor time the application would otherwise have had to itself while it starts.
+
+Nothing is started in unit tests, which do not start an application, while the application is processed ahead of time, when it runs on what that generated, or in a native image.

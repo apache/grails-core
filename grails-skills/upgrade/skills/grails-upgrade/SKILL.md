@@ -68,6 +68,8 @@ With Hibernate 7 and Open Session in View enabled, Grails 10 adds the optional `
 
 With Hibernate 5 or Hibernate 7, the optional `grails.gorm.hibernate.asyncBootstrap` setting, off by default, maps the domain classes on a thread of their own from when the Hibernate plugin registers its beans and builds each session factory on another thread. Before turning it on, check that no `mapping` or `constraints` block of a domain class, and neither `grails.gorm.default.mapping` nor `grails.gorm.default.constraints`, looks up a bean of the application context: with the setting they run before the beans exist.
 
+The optional `grails.groovy.metaClassWarmup` setting, off by default, creates the Groovy metaclasses of the artefact classes on a few threads of their own while the application starts. The threads do not initialize the artefact classes, but reading their annotations initializes the enums named in the annotations' values. Before turning it on, check that no such enum has a static initializer that needs a class of the application whose own static initializer needs the enum.
+
 Verify these before touching application code:
 
 - The application is on the last Grails 9 release, builds, and passes its tests there.
