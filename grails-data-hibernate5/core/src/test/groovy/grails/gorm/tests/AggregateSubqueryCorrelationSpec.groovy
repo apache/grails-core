@@ -20,6 +20,7 @@ package grails.gorm.tests
 
 import spock.lang.Issue
 
+import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import org.apache.grails.data.hibernate5.core.GrailsDataHibernate5TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
@@ -52,6 +53,19 @@ class AggregateSubqueryCorrelationSpec extends GrailsDataTckSpec<GrailsDataHiber
         'max'    | ['t2', 't4'] | { CorrelatedTeam.where { def t = CorrelatedTeam; rank == max(rank).of { club.id == t.club.id } } }
         'min'    | ['t1', 't3'] | { CorrelatedTeam.where { def t = CorrelatedTeam; rank == min(rank).of { club.id == t.club.id } } }
         'count'  | ['t3', 't4'] | { CorrelatedTeam.where { def t = CorrelatedTeam; rank > count(rank).of { club.id == t.club.id } } }
+    }
+
+    void "a subquery that qualifies its own property with this keeps reading its own rows"() {
+        given:
+        new CorrelatedTeam(name: 't1', rank: 1).save(failOnError: true)
+        new CorrelatedTeam(name: 't2', rank: 1).save(flush: true, failOnError: true)
+        def ranks = new DetachedCriteria<>(CorrelatedTeam).build { eq('this.name', 't1') }.property('rank')
+
+        when:
+        List<String> names = new DetachedCriteria<>(CorrelatedTeam).build { inList('rank', ranks) }.list()*.name.sort()
+
+        then:
+        names == ['t1', 't2']
     }
 }
 

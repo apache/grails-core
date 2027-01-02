@@ -162,9 +162,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
     protected Map<String, ClassNode> detachedCriteriaVariables = new HashMap<>();
     protected Map<String, Object> aliases = new HashMap<>();
-    // the aliases that the where query held by a variable or field declares, for the queries derived from it
+    // the aliases that the where query held by a local variable declares, for the queries derived from it
     private final Map<String, Map<String, Object>> aliasesOfVariables = new HashMap<>();
-    private final Map<String, Map<String, Object>> aliasesOfFields = new HashMap<>();
     private Map<String, Object> declaredAliases;
     protected Map<String, ClassNode> staticDetachedCriteriaVariables = new HashMap<>();
     protected Set<Expression> aliasExpressions = new HashSet<>();
@@ -211,7 +210,6 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             aliases.clear();
             aliasExpressions.clear();
             aliasesOfVariables.clear();
-            aliasesOfFields.clear();
             rewrittenClosures.clear();
         }
     }
@@ -232,7 +230,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     @Override
     public void visitField(FieldNode node) {
         try {
-            recordDeclaredAliases(aliasesOfFields, node.getName(), () -> visitFieldNode(node));
+            visitFieldNode(node);
         } finally {
             // an alias belongs to the field that declares it, as to the method: fields are visited before methods
             aliases.clear();
@@ -519,11 +517,10 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     }
 
     /**
-     * Makes the aliases of the where query held by a variable or field known to a query derived from it.
+     * Makes the aliases of the where query held by a local variable known to a query derived from it.
      */
     private void inheritAliases(String name) {
-        Map<String, Object> inherited = aliasesOfVariables.containsKey(name) ?
-                aliasesOfVariables.get(name) : aliasesOfFields.get(name);
+        Map<String, Object> inherited = aliasesOfVariables.get(name);
         if (inherited != null) {
             aliases.putAll(inherited);
             if (declaredAliases != null) {
