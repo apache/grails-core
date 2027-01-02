@@ -33,12 +33,15 @@ import org.h2.jdbcx.JdbcDataSource
 import spock.lang.Specification
 import spock.lang.Unroll
 
+import org.springframework.aot.AotDetector
 import org.springframework.beans.factory.config.AbstractFactoryBean
 import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.boot.context.metrics.buffering.BufferingApplicationStartup
 import org.springframework.boot.context.metrics.buffering.StartupTimeline.TimelineEvent
 import org.springframework.context.ApplicationContext
+import org.springframework.context.aot.AbstractAotProcessor
 import org.springframework.context.support.GenericApplicationContext
+import org.springframework.core.SpringProperties
 import org.springframework.core.metrics.ApplicationStartup
 import org.springframework.core.metrics.StartupStep
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
@@ -56,7 +59,7 @@ import org.grails.plugins.databasemigration.liquibase.GroovyChangeLogParser
  * it updates on start on a thread of its own from when the data source is created, while the application context
  * creates its other beans, and the update on start takes them once the context is refreshed, in place of parsing them
  * on the thread that starts the application. The update, the migration callbacks and whatever fails are as without
- * the setting.
+ * the setting, and so is the update of an application processed ahead of time or running on what that generated.
  */
 class BackgroundChangeLogParsingSpec extends Specification {
 
@@ -195,6 +198,35 @@ class BackgroundChangeLogParsingSpec extends Specification {
 
         and: 'the database was updated'
         tables() == ['AUTHOR', 'BOOK']
+    }
+
+    @Unroll
+    void 'with the setting the update parses the change logs on the thread that updates the database when the application #how'() {
+        given:
+        SpringProperties.setProperty(flag, 'true')
+
+        when:
+        start([(SETTING): true]).doWithApplicationContext()
+
+        then: 'the change logs were parsed once, by the update, and no task parsed them in the background'
+        ChangeLogReads.threads == [Thread.currentThread().name]
+        startup.events(StartupTask.TASK_STEP).every { TimelineEvent task -> tags(task)[StartupTask.DESCRIPTION_TAG] != PARSING }
+        startup.events(StartupTask.WAIT_STEP).empty
+
+        and: 'nothing was set up to parse them in the background'
+        !context.containsBean(BackgroundChangeLogs.BEAN_NAME)
+        !running(BACKGROUND_THREAD)
+
+        and: 'the database was updated'
+        tables() == ['AUTHOR', 'BOOK']
+
+        cleanup:
+        SpringProperties.setProperty(flag, null)
+
+        where:
+        how                                                    | flag
+        'is processed ahead of time'                           | AbstractAotProcessor.AOT_PROCESSING
+        'runs on the bean definitions generated ahead of time' | AotDetector.AOT_ENABLED
     }
 
     void 'the update parses the change logs again when a system property they looked up changed once they were parsed'() {

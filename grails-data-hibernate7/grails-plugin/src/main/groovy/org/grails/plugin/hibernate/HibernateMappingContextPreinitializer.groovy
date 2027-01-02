@@ -22,7 +22,6 @@ import groovy.transform.CompileStatic
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
-import org.springframework.aot.AotDetector
 import org.springframework.beans.BeansException
 import org.springframework.beans.factory.DisposableBean
 import org.springframework.beans.factory.annotation.AnnotatedBeanDefinition
@@ -35,6 +34,7 @@ import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.event.ContextRefreshedEvent
 import org.springframework.core.env.PropertyResolver
 
+import org.apache.grails.common.aot.AheadOfTimeProcessing
 import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.grails.orm.hibernate.cfg.BackgroundMappingContext
@@ -68,8 +68,6 @@ class HibernateMappingContextPreinitializer implements BeanFactoryPostProcessor,
 
     private static final Logger LOG = LoggerFactory.getLogger(HibernateMappingContextPreinitializer)
 
-    private static final String AOT_PROCESSING = 'spring.aot.processing'
-
     private static final String ASYNC_BOOTSTRAP = 'grails.gorm.hibernate.asyncBootstrap'
 
     /** The mapping context being built. */
@@ -85,8 +83,9 @@ class HibernateMappingContextPreinitializer implements BeanFactoryPostProcessor,
     /**
      * Starts building the mapping context of the given classes, when the settings of the default data source set
      * {@code grails.gorm.hibernate.asyncBootstrap}, and registers the preinitializer with the application context.
-     * Nothing is started while the application is being processed ahead of time or runs on what that generated, when
-     * there is nothing to map, or when the context already has a bean under one of the {@link #REQUIRED_BEANS} names.
+     * Nothing is started when there is nothing to map, while the application is being processed ahead of time, runs
+     * on what that generated or runs in a native image, which a line at info level then says, or when the context
+     * already has a bean under one of the {@link #REQUIRED_BEANS} names.
      *
      * @param applicationContext the application context, which the mapping and constraints closures are called with
      * @param configuration the configuration the datastore is built from
@@ -95,12 +94,17 @@ class HibernateMappingContextPreinitializer implements BeanFactoryPostProcessor,
      */
     static HibernateMappingContextPreinitializer start(ConfigurableApplicationContext applicationContext, PropertyResolver configuration,
                                                        Collection<Class> persistentClasses) {
-        if (!persistentClasses || AotDetector.useGeneratedArtifacts() || Boolean.getBoolean(AOT_PROCESSING)) {
+        if (!persistentClasses) {
             return null
         }
         PropertyResolver datastoreConfiguration = DatastoreUtils.preparePropertyResolver(configuration, 'dataSource', 'hibernate', 'grails')
         // the setting of the default data source, read before the settings are built, so that without it nothing else is done
         if (!datastoreConfiguration.getProperty(ASYNC_BOOTSTRAP, Boolean, false)) {
+            return null
+        }
+        String aheadOfTime = AheadOfTimeProcessing.describeAheadOfTimeStart()
+        if (aheadOfTime != null) {
+            LOG.info('{} is on, but the domain classes are mapped on the thread that creates the datastore: {}', ASYNC_BOOTSTRAP, aheadOfTime)
             return null
         }
         ConfigurableListableBeanFactory beanFactory = applicationContext.beanFactory

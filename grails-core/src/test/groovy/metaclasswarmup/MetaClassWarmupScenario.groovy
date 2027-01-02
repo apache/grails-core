@@ -35,6 +35,9 @@ import groovy.transform.CompileStatic
 import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.CompilerConfiguration
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.spi.ILoggingEvent
+
 import org.springframework.boot.SpringApplication
 import org.springframework.boot.WebApplicationType
 import org.springframework.boot.bootstrap.BootstrapRegistry
@@ -52,6 +55,7 @@ import grails.util.Environment
 import grails.util.Holders
 import org.apache.grails.core.plugins.DefaultPluginDiscovery
 import org.apache.grails.core.plugins.PluginDiscovery
+import org.apache.grails.core.testing.support.LogCapture
 import org.grails.plugins.CoreGrailsPlugin
 
 /**
@@ -95,6 +99,7 @@ class MetaClassWarmupScenario {
     static Map<String, String> run(String scenario, String variant) {
         switch (scenario) {
             case 'off': return off()
+            case 'aheadOfTime': return aheadOfTime()
             case 'gated': return gated(variant)
             case 'race': return race()
             case 'expandoGlobally': return expandoGlobally()
@@ -123,6 +128,32 @@ class MetaClassWarmupScenario {
         result.actionLevelInitializedBy = WarmupRecorder.initializedBy('WarmupActionLevel')
         result.dynamicMethod = dynamicMethodResult()
         result.bookMetaClass = GroovySystem.metaClassRegistry.getMetaClass(WarmupBookService).getClass().simpleName
+        context.close()
+        result
+    }
+
+    /**
+     * With the setting, while the application is processed ahead of time or runs on what that generated, which the
+     * JVM is told with the flag Spring reads, nothing is started, the starting thread creates every metaclass, and a
+     * line says why.
+     */
+    private static Map<String, String> aheadOfTime() {
+        Map<String, String> result = [:]
+        RecordingHandle handle = RecordingHandle.install(SERVICES + DOMAIN_CLASSES)
+        MetaClassWarmupApplication.artefactClasses = SERVICES + DOMAIN_CLASSES + ([WarmupShelfController] as List<Class>)
+        WarmupGate.beforeArtefactsRegistered = { -> result.threadsBeforeArtefactsRegistered = String.valueOf(warmupThreads().size()) }
+        LogCapture log = new LogCapture('grails.boot.config.MetaClassWarmup', Level.INFO)
+        ConfigurableApplicationContext context
+        try {
+            context = startByHand(true)
+        }
+        finally {
+            log.close()
+        }
+        result.threadsAfterStart = String.valueOf(warmupThreads().size())
+        result.createdOnWarmupThreads = String.valueOf(handle.all().count { Creation c -> c.thread.startsWith(WARMUP_THREAD) })
+        result.serviceMetaClassesBy = handle.threadsOf(SERVICES).join(',')
+        result.logged = log.events.collect { ILoggingEvent event -> "${event.level} ${event.formattedMessage}".toString() }.join('|')
         context.close()
         result
     }

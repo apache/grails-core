@@ -29,7 +29,8 @@ import grails.util.Environment
 /**
  * Verifies {@code grails.groovy.metaClassWarmup}: off by default, and with it on, the metaclasses of the artefact
  * classes are created on threads of their own, without initializing the classes, one metaclass for each class
- * whichever thread asks first, and no thread outlives the start.
+ * whichever thread asks first, and no thread outlives the start; and while the application is processed ahead of time,
+ * or runs on what that generated, no thread is started and a line says why.
  *
  * <p>Each case runs in a JVM of its own (see {@link MetaClassWarmupScenario}), because the metaclasses Groovy keeps
  * belong to the whole JVM: in this one, other specs would already have created some of them.</p>
@@ -48,6 +49,25 @@ class MetaClassWarmupSpec extends Specification {
         probe.threadsAfterStart == '0'
         probe.dynamicMethod == 'added by a plugin'
         probe.bookMetaClass == 'ExpandoMetaClass'
+    }
+
+    @Unroll
+    void 'with the setting, no thread is started, the starting thread creates the metaclasses, and a line says why, when the application #how'() {
+        when:
+        Map<String, String> probe = probe('aheadOfTime', null, ["-D${flag}=true".toString()])
+
+        then:
+        probe.threadsBeforeArtefactsRegistered == '0'
+        probe.createdOnWarmupThreads == '0'
+        probe.serviceMetaClassesBy == 'main'
+        probe.threadsAfterStart == '0'
+        probe.logged == 'INFO grails.groovy.metaClassWarmup is on, but no thread creates the metaclasses of the artefact classes in ' +
+                "advance, and each is created when it is first needed: ${why}"
+
+        where:
+        how                                                    | flag                    | why
+        'is processed ahead of time'                           | 'spring.aot.processing' | 'the application is being processed ahead of time'
+        'runs on the bean definitions generated ahead of time' | 'spring.aot.enabled'    | 'the application runs on the bean definitions generated ahead of time'
     }
 
     @Unroll

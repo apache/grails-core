@@ -23,8 +23,13 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 import groovy.transform.CompileStatic
 
+import ch.qos.logback.classic.Level
+
+import org.springframework.aot.AotDetector
 import org.springframework.boot.context.metrics.buffering.BufferingApplicationStartup
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
+import org.springframework.context.aot.AbstractAotProcessor
+import org.springframework.core.SpringProperties
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.metrics.StartupStep
 
@@ -36,12 +41,15 @@ import grails.util.Environment
 import grails.util.Holders
 import org.apache.grails.core.plugins.DefaultPluginDiscovery
 import org.apache.grails.core.plugins.PluginDiscovery
+import org.apache.grails.core.testing.support.LogCapture
 import spock.lang.Specification
+import spock.lang.Unroll
 
 /**
  * Covers {@code grails.classScan.parallel}: the class files of an application are read, and its artefact classes
  * loaded, on threads of their own while its plugins are loaded, and the application registers the same artefacts, in
- * the same order, with the same bean definitions and the same failures, as without the setting.
+ * the same order, with the same bean definitions and the same failures, as without the setting. An application processed
+ * ahead of time, or running on what that generated, reads them on the thread that starts it, and a line says why.
  *
  * <p>Each case starts its application classes from a class loader of its own (see {@link ParallelScanClassLoader}),
  * which defines the classes of the fixtures itself and records the thread each was loaded on, so that the classes are
@@ -117,6 +125,36 @@ class ParallelClassScanSpec extends Specification {
             registration(context).artefacts.Controller.size() == 3
             registration(context).artefacts.Domain.size() == 4
             scanThreads().empty
+    }
+
+    @Unroll
+    void 'with the setting, the thread that starts the application reads the class files, and a line says why, when the application #how'() {
+        given:
+            ParallelScanClassLoader loader = new ParallelScanClassLoader()
+            SpringProperties.setProperty(flag, 'true')
+            LogCapture log = new LogCapture(ParallelClassScan, Level.INFO)
+
+        when:
+            AnnotationConfigApplicationContext context = start(loader, APPLICATION, 'ParallelScanApplication', PARALLEL_SCAN)
+
+        then: 'the artefact classes were loaded by the starting thread, and no thread of the scan was started'
+            LOADED_ARTEFACTS.every { String name -> loader.loadedBy(name) == Thread.currentThread().name }
+            ParallelScanRecorder.scanThreadsSeen.empty
+            scanThreads().empty
+            registration(context).artefacts.Service.size() == 6
+
+        and:
+            log.events*.formattedMessage == [
+                    "${Settings.CLASS_SCAN_PARALLEL} is on, but no thread of its own reads the class files of the application: ${why}".toString()]
+
+        cleanup:
+            log?.close()
+            SpringProperties.setProperty(flag, null)
+
+        where:
+            how                                                    | flag                                | why
+            'is processed ahead of time'                           | AbstractAotProcessor.AOT_PROCESSING | 'the application is being processed ahead of time'
+            'runs on the bean definitions generated ahead of time' | AotDetector.AOT_ENABLED             | 'the application runs on the bean definitions generated ahead of time'
     }
 
     void 'with #description, the application registers the same artefacts in the same order, and the same bean definitions, as without'() {
