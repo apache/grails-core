@@ -855,6 +855,17 @@ same view is a report of how long each stage of the start took, at `/__grails/st
 `grails.boot.StartupTask`, which the database migration plugin uses to show how many change sets are left to
 run. See <<startupProgress,Watching the Application Start>>.
 
+==== Startup Progress Shows the Work Running in Parallel
+
+The startup progress page and the startup report show the work that runs on other threads while the application
+starts, in a lane for each thread next to the stages of the start: the mapping of the domain classes and the build of
+each session factory with `grails.gorm.hibernate.asyncBootstrap`, the beans Spring creates in the background on its
+bootstrap executor, and the tasks applications and plugins report from threads of their own. They also show how long
+the start waited for that work, which is what tells whether running it in parallel made the start any quicker, and
+the JSON report has all of it under `parallel`. A thread that waits for another thread's task reports the wait with
+the new `grails.boot.StartupWait`, and a task that fails says so with `StartupTask.failed`. See
+<<startupProgressParallel,Work Running in Parallel>>.
+
 ==== Finding Query-Heavy Pages with query-tail
 
 The new `query-tail` command shows the pages of a running application ranked by the statements they run per
