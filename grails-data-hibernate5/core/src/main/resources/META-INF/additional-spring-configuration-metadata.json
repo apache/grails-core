@@ -17,6 +17,12 @@
             "defaultValue": false
         },
         {
+            "name": "grails.gorm.hibernate.proxyClassWarmup",
+            "type": "java.lang.Boolean",
+            "description": "Whether the proxy classes of the domain classes are generated on a few threads of their own from when the build of the session factory of a data source begins, while the mapping metadata and the session factory are built, so that Hibernate finds them generated as it creates the persisters. The classes are the ones Hibernate generates without the setting; a class a thread could not generate reaches Hibernate as the exception the thread threw. A data source other than the default one sets its own value with dataSources.<name>.hibernate.proxyClassWarmup.",
+            "defaultValue": false
+        },
+        {
             "name": "hibernate.cache.queries",
             "type": "java.lang.Boolean",
             "description": "Whether to cache Hibernate queries.",

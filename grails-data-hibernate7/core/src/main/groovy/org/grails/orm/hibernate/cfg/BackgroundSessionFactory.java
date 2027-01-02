@@ -124,6 +124,8 @@ public final class BackgroundSessionFactory implements InvocationHandler {
      * @param dataSourceName the name of the data source of the session factory
      * @param dataSource the data source of the session factory, if known
      * @param startup records the build, and the waits for it, while the application starts
+     * @param afterBuild run on the thread that builds the session factory once the build has ended, whether it
+     *                   succeeded or not, or {@code null}
      * @return the only builder factory to hand to Hibernate
      */
     static SessionFactoryBuilderFactory builderFactory(
@@ -132,7 +134,8 @@ public final class BackgroundSessionFactory implements InvocationHandler {
             ClassLoader classLoader,
             String dataSourceName,
             DataSource dataSource,
-            ApplicationStartup startup) {
+            ApplicationStartup startup,
+            Runnable afterBuild) {
         return (metadata, defaultBuilder) -> {
             SessionFactoryBuilder builder = null;
             List<String> active = new ArrayList<>();
@@ -155,7 +158,8 @@ public final class BackgroundSessionFactory implements InvocationHandler {
                     classLoader,
                     dataSourceName,
                     dataSource,
-                    startup);
+                    startup,
+                    afterBuild);
         };
     }
 
@@ -282,6 +286,7 @@ public final class BackgroundSessionFactory implements InvocationHandler {
         private final String dataSourceName;
         private final DataSource dataSource;
         private final ApplicationStartup startup;
+        private final Runnable afterBuild;
 
         BackgroundBuilder(
                 SessionFactoryBuilder delegate,
@@ -290,7 +295,8 @@ public final class BackgroundSessionFactory implements InvocationHandler {
                 ClassLoader classLoader,
                 String dataSourceName,
                 DataSource dataSource,
-                ApplicationStartup startup) {
+                ApplicationStartup startup,
+                Runnable afterBuild) {
             super(delegate);
             this.metadata = metadata;
             this.executor = executor;
@@ -298,6 +304,19 @@ public final class BackgroundSessionFactory implements InvocationHandler {
             this.dataSourceName = dataSourceName;
             this.dataSource = dataSource;
             this.startup = startup;
+            this.afterBuild = afterBuild;
+        }
+
+        /** Builds the session factory as a startup task of the calling thread, and then runs what follows a build. */
+        private SessionFactory buildAsTask() throws Exception {
+            try {
+                return BackgroundStartupSteps.task(
+                        startup, BackgroundStartupSteps.sessionFactory(dataSourceName), () -> delegate().build());
+            } finally {
+                if (afterBuild != null) {
+                    afterBuild.run();
+                }
+            }
         }
 
         @Override
@@ -317,8 +336,7 @@ public final class BackgroundSessionFactory implements InvocationHandler {
                 thread.setContextClassLoader(classLoader);
                 buildThread.set(thread);
                 try {
-                    return BackgroundStartupSteps.task(
-                            startup, BackgroundStartupSteps.sessionFactory(dataSourceName), () -> delegate().build());
+                    return buildAsTask();
                 } finally {
                     buildThread.set(null);
                     thread.setContextClassLoader(previous);
@@ -338,8 +356,7 @@ public final class BackgroundSessionFactory implements InvocationHandler {
         /** Builds the session factory on the calling thread, recorded as the task a build on the executor is. */
         private SessionFactory buildRecorded() {
             try {
-                return BackgroundStartupSteps.task(
-                        startup, BackgroundStartupSteps.sessionFactory(dataSourceName), () -> delegate().build());
+                return buildAsTask();
             } catch (RuntimeException | Error e) {
                 throw e;
             } catch (Exception e) {

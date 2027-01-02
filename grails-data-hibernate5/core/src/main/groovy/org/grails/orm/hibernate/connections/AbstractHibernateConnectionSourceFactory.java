@@ -47,6 +47,7 @@ import org.grails.orm.hibernate.cfg.Settings;
 public abstract class AbstractHibernateConnectionSourceFactory extends AbstractConnectionSourceFactory<SessionFactory, HibernateConnectionSourceSettings> {
 
     private static final String ASYNC_BOOTSTRAP_SETTING = Settings.PREFIX + ".hibernate.asyncBootstrap";
+    private static final String PROXY_CLASS_WARMUP_SETTING = Settings.PREFIX + ".hibernate.proxyClassWarmup";
 
     protected DataSourceConnectionSourceFactory dataSourceConnectionSourceFactory = new CachedDataSourceConnectionSourceFactory();
 
@@ -115,9 +116,10 @@ public abstract class AbstractHibernateConnectionSourceFactory extends AbstractC
     }
 
     /**
-     * Reads {@code grails.gorm.hibernate.asyncBootstrap}, which a named data source overrides with
-     * {@code dataSources.<name>.hibernate.asyncBootstrap}. A connection source added at runtime with a
-     * configuration that does not set it keeps the value of the settings it falls back to.
+     * Reads {@code grails.gorm.hibernate.asyncBootstrap} and {@code grails.gorm.hibernate.proxyClassWarmup}, which a
+     * named data source overrides with {@code dataSources.<name>.hibernate.asyncBootstrap} and
+     * {@code dataSources.<name>.hibernate.proxyClassWarmup}. A connection source added at runtime with a
+     * configuration that does not set one keeps the value of the settings it falls back to.
      *
      * @param prefix the prefix the settings of the data source are read from, empty for the default data source
      *               and for a connection source added at runtime
@@ -125,12 +127,24 @@ public abstract class AbstractHibernateConnectionSourceFactory extends AbstractC
     private HibernateConnectionSourceSettings withAsyncBootstrap(
             HibernateConnectionSourceSettings settings, PropertyResolver configuration,
             ConnectionSourceSettings fallbackSettings, String prefix) {
-        boolean inherited = fallbackSettings instanceof HibernateConnectionSourceSettings &&
-                ((HibernateConnectionSourceSettings) fallbackSettings).isAsyncBootstrap();
-        boolean global = configuration.getProperty(ASYNC_BOOTSTRAP_SETTING, Boolean.class, inherited);
-        settings.setAsyncBootstrap(prefix.isEmpty() ? global :
-                configuration.getProperty(prefix + ".hibernate.asyncBootstrap", Boolean.class, global));
+        HibernateConnectionSourceSettings fallback = fallbackSettings instanceof HibernateConnectionSourceSettings ?
+                (HibernateConnectionSourceSettings) fallbackSettings : null;
+        settings.setAsyncBootstrap(readSetting(configuration, prefix, ASYNC_BOOTSTRAP_SETTING, "asyncBootstrap",
+                fallback != null && fallback.isAsyncBootstrap()));
+        settings.setProxyClassWarmup(readSetting(configuration, prefix, PROXY_CLASS_WARMUP_SETTING, "proxyClassWarmup",
+                fallback != null && fallback.isProxyClassWarmup()));
         return settings;
+    }
+
+    /**
+     * Reads a {@code grails.gorm.hibernate} setting, which a named data source overrides under
+     * {@code dataSources.<name>.hibernate}.
+     */
+    private static boolean readSetting(
+            PropertyResolver configuration, String prefix, String globalName, String name, boolean inherited) {
+        boolean global = configuration.getProperty(globalName, Boolean.class, inherited);
+        return prefix.isEmpty() ? global :
+                configuration.getProperty(prefix + ".hibernate." + name, Boolean.class, global);
     }
 
     private <F extends ConnectionSourceSettings> HibernateConnectionSourceSettings buildSettingsWithPrefix(PropertyResolver configuration, F fallbackSettings, String prefix) {
