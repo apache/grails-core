@@ -197,6 +197,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         } finally {
             currentClassNode = null;
             detachedCriteriaVariables.clear();
+            staticDetachedCriteriaVariables.clear();
             rewrittenClosures.clear();
         }
     }
@@ -208,6 +209,24 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         } finally {
             detachedCriteriaVariables.clear();
         }
+    }
+
+    // null when the source does not say which class the call queries
+    private ClassNode queriedClass(Expression target) {
+        if (target instanceof ClassExpression) {
+            return target.getType();
+        }
+        if (target instanceof VariableExpression) {
+            VariableExpression variable = (VariableExpression) target;
+            // the type of a held query says its class, also when an inherited field holds it
+            GenericsType[] generics = variable.getType().getGenericsTypes();
+            if (DETACHED_CRITERIA_CLASS_NODE.equals(variable.getType()) && generics != null &&
+                    generics.length == 1 && AstUtils.isDomainClass(generics[0].getType())) {
+                return generics[0].getType();
+            }
+            return staticDetachedCriteriaVariables.get(variable.getName());
+        }
+        return null;
     }
 
     @Override
@@ -228,23 +247,35 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         Expression expression = argsExpressions.get(totalExpressions - 1);
                         if (expression instanceof ClosureExpression) {
                             ClosureExpression closureExpression = (ClosureExpression) expression;
-                            transformClosureExpression(classNode, closureExpression);
+                            // the query is on the class it names, or on that of the held query it is called on,
+                            // which is not always the class that holds the field
+                            ClassNode namedClassNode = queriedClass(target);
+                            ClassNode queriedClassNode = namedClassNode != null ? namedClassNode : classNode;
+                            if (!AstUtils.isDomainClass(queriedClassNode)) {
+                                super.visitField(node);
+                                return;
+                            }
+                            transformClosureExpression(queriedClassNode, closureExpression);
                             if (target instanceof VariableExpression) {
                                 VariableExpression ve = (VariableExpression) target;
                                 ClassNode type = ve.getType();
                                 if (type.equals(DETACHED_CRITERIA_CLASS_NODE)) {
                                     // don't turn into build method if the target is a DetachedCriteria instance
+                                    // find and findAll return instances, so only a where call holds a query
+                                    if (namedClassNode != null && mce.getMethodAsString().startsWith("where")) {
+                                        staticDetachedCriteriaVariables.put(node.getName(), namedClassNode);
+                                    }
                                     return;
                                 }
                             }
 
                             String buildMethod = mce.getMethodAsString().equals("whereLazy") ? "buildLazy" : "build";
-                            ClassNode detachedCriteriaClassNode = getParameterizedDetachedCriteriaClassNode(classNode);
+                            ClassNode detachedCriteriaClassNode = getParameterizedDetachedCriteriaClassNode(queriedClassNode);
 
-                            MethodCallExpression newInitialExpression = new MethodCallExpression(new ConstructorCallExpression(detachedCriteriaClassNode, new ArgumentListExpression(new ClassExpression(classNode))), buildMethod, new ArgumentListExpression(closureExpression));
+                            MethodCallExpression newInitialExpression = new MethodCallExpression(new ConstructorCallExpression(detachedCriteriaClassNode, new ArgumentListExpression(new ClassExpression(queriedClassNode))), buildMethod, new ArgumentListExpression(closureExpression));
                             node.setInitialValueExpression(newInitialExpression);
                             node.setType(detachedCriteriaClassNode);
-                            staticDetachedCriteriaVariables.put(node.getName(), classNode);
+                            staticDetachedCriteriaVariables.put(node.getName(), queriedClassNode);
                         }
                     }
                 }

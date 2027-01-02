@@ -1707,6 +1707,12 @@ Owner.createCriteria().list { holder { eq('name', 'h1') } }*.label
 * A block that holds another association block behaves as before. Do not rely on its result through an association with a `key` in its mapping.
 * There is no setting to restore the earlier results.
 
+==== A where query held by a static field is on the class it names
+
+As of Grails 7.0.19, a `where`, `whereLazy`, `whereAny`, `find` or `findAll` query on another domain class that a static field or static property of a domain class holds, such as `static recent = Author.where { name == 'x' }` in `Book`, queries `Author`. It queried `Book`, the class that holds it, and could fail to compile when `Book` lacked a property that the query names. To query `Book` as before, name it: `Book.where { ... }`. A chain written in one expression, as in `Author.where { name == 'x' }.where { age > 3 }`, still queries `Book`, as before; write such a chain in a method. A `where` called by name on a field declared earlier in the same class that holds a query on `Author`, as in `static older = recent.where { age > 3 }`, queries `Author`, as `recent` does now; it queried `Book`.
+
+A call to `where`, `whereLazy`, `whereAny`, `find` or `findAll` with a closure on a class that is not a domain class, held by such a field or property, is left as written. It became a query on the class that holds it.
+
 ==== GORM for Hibernate 5: setting for an association block inside `or`
 
 An association block written inside `or { }`, such as `or { child { eq('name', 'kid') }; eq('name', 'orphan') }`, joins the association with an inner join, so it leaves out an entity without the association before the other branch can match it (issue https://github.com/apache/grails-core/issues/16924[#16924]). A where query with `||` over an association, such as `Parent.where { child.name == 'kid' || name == 'orphan' }`, does the same. That is unchanged by default. 7.0.19 adds the `grails.gorm.leftJoinAssociationInOr` setting, default `false`. Grails 8.2.0 is planned to turn it on by default, and Grails 9 removes it; see link:upgrading.html#compatibilitySettings[Compatibility Settings].

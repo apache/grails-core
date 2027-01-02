@@ -1111,6 +1111,11 @@ An association block in a criteria query on the in-memory datastore, such as `Ow
 - Inside a block, `eq` and `ne` on another entity, such as `holder { ne('town', townA) }`, do not compare correctly: `eq` matches nothing and `ne` matches owners it should exclude. An association without a `key` already did this. Through an association with a `key`, `ne` returned no owners before and now returns them.
 - A block that holds another association block behaves as before. Do not rely on its result through an association with a `key` in its mapping.
 
+## A where query held by a static field is on the class it names
+
+- Search domain classes for a static field or static property that holds a `where`, `whereLazy`, `whereAny`, `find` or `findAll` query on another domain class, such as `static recent = Author.where { name == 'x' }` in `Book`. It queried `Book`, the class that holds it, and now queries `Author`. To keep the previous result, name the holding class: `Book.where { ... }`. A chain of such calls written in one expression still queries `Book`; write it in a method. A `where` called by name on a field declared earlier in the same class that holds a query on `Author`, as in `static older = recent.where { age > 3 }`, queries `Author`; it queried `Book`.
+- Search such fields and properties for a `where`, `whereLazy`, `whereAny`, `find` or `findAll` call with a closure on a class that is not a domain class. The call is now left as written; it became a query on the holding class.
+
 ## GORM for Hibernate 5: setting for an association block inside `or`
 
 An association block inside `or { }`, and a where query with `||` over an association, join the association with an inner join, so an entity without the association is left out before the other branch can match it. That is unchanged by default. 7.0.19 adds the `grails.gorm.leftJoinAssociationInOr` setting, default `false`.
