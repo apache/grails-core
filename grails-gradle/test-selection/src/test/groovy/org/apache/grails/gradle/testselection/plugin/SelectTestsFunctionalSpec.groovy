@@ -269,6 +269,37 @@ class SelectTestsFunctionalSpec extends TestSelectionFunctionalSpec {
         'off in the build script, over a property' | ['-Pgrails.test.githubActions=true']   | 'false' || false
     }
 
+    void 'a directory of the indexes of the shards of one indexing run selects like one index: #what'() {
+        given: 'the index, split in two shards'
+        TestIndex whole = TestIndex.load(file('build/test-index.json'))
+        TestIndex unit = new TestIndex(commit: whole.commit, built: whole.built)
+        unit.tests.putAll(whole.tests.findAll { String test, Set<String> taskPaths -> taskPaths == [':test'] as Set })
+        unit.classes.putAll(['com.example.Service': ['com.example.ServiceSpec'] as Set, 'com.example.Other': ['com.example.OtherSpec'] as Set])
+        TestIndex other = new TestIndex(commit: secondCommit ?: whole.commit, built: whole.built)
+        other.tests.putAll(whole.tests.findAll { String test, Set<String> taskPaths -> taskPaths != [':test'] as Set })
+        other.classes.putAll(['com.example.Service': ['com.example.ReportNightlySpec'] as Set,
+                              'com.example.PageController': ['com.example.PageGebSpec'] as Set])
+        file('build/shards/test-index-1.json').text = unit.toJson()
+        file('build/shards/test-index-2.json').text = other.toJson()
+        file('build/shards/notes.txt').text = 'not an index'
+        change('src/main/groovy/com/example/Service.groovy')
+
+        when:
+        run('selectTests', '-Pgrails.test.index.file=build/shards')
+
+        then:
+        selection().selective == !secondCommit
+        selection().reason == (secondCommit ? "selection failed: the test indexes to merge are of different commits: ${head()}, ${secondCommit}".toString()
+                : 'selected from the test index')
+        selection().tasks == tasks
+        selection().advisoryTasks.keySet() == [':nightlyTest'] as Set
+
+        where:
+        what          | secondCommit || tasks
+        'one commit'  | null         || [':test': ['com.example.ServiceSpec'] as Set]
+        'two commits' | 'other'      || [:]
+    }
+
     void 'with unit selection off the unit tests are left out of the selection and run whole'() {
         given:
         change('src/main/groovy/com/example/Service.groovy')

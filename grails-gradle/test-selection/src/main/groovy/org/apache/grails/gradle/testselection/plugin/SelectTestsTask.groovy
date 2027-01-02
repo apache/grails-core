@@ -97,7 +97,10 @@ abstract class SelectTestsTask extends DefaultTask {
     @Internal
     abstract DirectoryProperty getRootDirectory()
 
-    /** The test index; may name a file that does not exist, which runs everything. */
+    /**
+     * The test index; may name a file that does not exist, which runs everything, or a directory, whose index files
+     * ({@code *.json}) are the shards of one indexing run and are merged (see {@link TestIndex#merge}).
+     */
     @Internal
     abstract RegularFileProperty getIndexFile()
 
@@ -194,6 +197,13 @@ abstract class SelectTestsTask extends DefaultTask {
         File index = indexFile.asFile.getOrNull()
         if (index == null) {
             planner.missingIndexReason = 'no test index given (testSelection.indexFile or -Pgrails.test.index.file)'
+        } else if (index.directory) {
+            List<File> shards = (index.listFiles({ File f -> f.file && f.name.endsWith('.json') } as FileFilter) ?: new File[0]).toList().sort()
+            if (shards) {
+                planner.index = TestIndex.merge(shards.collect { File shard -> TestIndex.load(shard) })
+            } else {
+                planner.missingIndexReason = "no test index in ${index}".toString()
+            }
         } else if (!index.file) {
             planner.missingIndexReason = "test index ${index} not found".toString()
         } else {

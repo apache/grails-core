@@ -241,6 +241,71 @@ class TestIndexBuilderSpec extends Specification {
         TestIndex.fromJson('{"version": 1, "commit": "abc", "tests": {"a.ASpec": [":test"]}, "classes": {"a.A": ["a.ASpec"]}}').unrecordable.isEmpty()
     }
 
+    void 'the indexes of shards merge into one: #what'() {
+        given: 'two shards of one indexing run'
+        TestIndex first = new TestIndex(commit: 'abc123', built: '2027-01-01T10:00:00Z')
+        first.tests.putAll(['com.example.FooSpec': [':app:test'] as Set, 'com.example.BothSpec': [':app:test'] as Set])
+        first.classes.putAll(['com.example.Foo': ['com.example.FooSpec'] as Set, 'com.example.Shared': ['com.example.BothSpec'] as Set])
+        first.startupTests.add('com.example.FooSpec')
+        first.sources.putAll(['com/example/Foo.groovy': ['com.example.Foo'] as Set, 'com/example/Shared.groovy': ['com.example.Shared'] as Set])
+        first.unrecordable.putAll([
+                'com/example/Limit.java': ['com.example.Limit'] as Set,
+                'com/example/Job.groovy': ['com.example.Job$Retries'] as Set,
+                'com/example/Sizes.java': ['com.example.Sizes'] as Set,
+        ])
+        TestIndex second = new TestIndex(commit: 'abc123', built: '2027-01-01T11:00:00Z')
+        second.tests.putAll(['com.example.BarSpec': [':lib:test'] as Set, 'com.example.BothSpec': [':lib:integrationTest'] as Set])
+        second.classes.putAll(['com.example.Bar': ['com.example.BarSpec'] as Set, 'com.example.Shared': ['com.example.BarSpec'] as Set,
+                               // executed here, listed as unrecordable by the first shard
+                               'com.example.Sizes': ['com.example.BarSpec'] as Set,
+                               // the outer class of a nested class the first shard lists
+                               'com.example.Job': ['com.example.BarSpec'] as Set])
+        second.startupTests.add('com.example.BarSpec')
+        second.sources.putAll(['com/example/Bar.groovy': ['com.example.Bar'] as Set, 'com/example/Sizes.java': ['com.example.Sizes'] as Set,
+                               'com/example/Job.groovy': ['com.example.Job'] as Set])
+        second.unrecordable.putAll(['com/example/Limit.java': ['com.example.Limit'] as Set, 'com/example/Marker.java': ['com.example.Marker'] as Set])
+
+        when:
+        TestIndex merged = TestIndex.merge([first, second])
+
+        then:
+        merged."${key}" == expected
+
+        where:
+        what                                                  | key            || expected
+        'the commit'                                          | 'commit'       || 'abc123'
+        'the latest build time'                               | 'built'        || '2027-01-01T11:00:00Z'
+        'every test, with every task that ran it'             | 'tests'        || ['com.example.BarSpec': [':lib:test'] as Set, 'com.example.BothSpec': [':app:test', ':lib:integrationTest'] as Set,
+                                                                                    'com.example.FooSpec': [':app:test'] as Set]
+        'every class, with every test that executed it'       | 'classes'      || ['com.example.Bar': ['com.example.BarSpec'] as Set, 'com.example.Foo': ['com.example.FooSpec'] as Set,
+                                                                                    'com.example.Job': ['com.example.BarSpec'] as Set,
+                                                                                    'com.example.Shared': ['com.example.BarSpec', 'com.example.BothSpec'] as Set,
+                                                                                    'com.example.Sizes': ['com.example.BarSpec'] as Set]
+        'every startup test'                                  | 'startupTests' || ['com.example.BarSpec', 'com.example.FooSpec'] as Set
+        'every source file, with every class compiled from it' | 'sources'     || ['com/example/Bar.groovy': ['com.example.Bar'] as Set, 'com/example/Foo.groovy': ['com.example.Foo'] as Set,
+                                                                                    'com/example/Job.groovy': ['com.example.Job'] as Set,
+                                                                                    'com/example/Shared.groovy': ['com.example.Shared'] as Set,
+                                                                                    'com/example/Sizes.java': ['com.example.Sizes'] as Set]
+        // Sizes, and Job$Retries whose outer class Job, were executed by the other shard's test
+        'the unrecordable classes no shard\'s test executed' | 'unrecordable' || ['com/example/Limit.java': ['com.example.Limit'] as Set,
+                                                                                    'com/example/Marker.java': ['com.example.Marker'] as Set]
+    }
+
+    void 'indexes of different commits, or none, are not merged'() {
+        when:
+        TestIndex.merge([new TestIndex(commit: 'abc'), new TestIndex(commit: 'def')])
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message == 'the test indexes to merge are of different commits: abc, def'
+
+        when:
+        TestIndex.merge([])
+
+        then:
+        thrown(IllegalArgumentException)
+    }
+
     void 'the outer class of a VM class name'() {
         expect:
         TestIndexBuilder.outerClassName('com/example/Foo$_closure1') == 'com.example.Foo'

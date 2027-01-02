@@ -276,7 +276,7 @@ build; absolute paths work too.
 | Property | Effect |
 |---|---|
 | `-Pgrails.test.index` | Indexing run. Present, and not `false`, to enable. |
-| `-Pgrails.test.index.file=<file>` | The test index `selectTests` uses. Without it, with no value or with `true`: `build/test-index.json` of the aggregator. With `false`: none. Without an index, or when the file does not exist, everything is selected. |
+| `-Pgrails.test.index.file=<file>` | The test index `selectTests` uses: a file, or a directory whose index files (`*.json`) are the shards of one indexing run, which are merged (see [Indexes built in shards](#indexes-built-in-shards)). Without it, with no value or with `true`: `build/test-index.json` of the aggregator. With `false`: none. Without an index, or when the file does not exist, everything is selected. |
 | `-Pgrails.test.base=<ref>` | The ref a change is compared with. Default: the target of `origin/HEAD`, else `origin/main`. |
 | `-Pgrails.test.branch=<name>` | The name of the branch being built, for `alwaysFullBranches`. Default: the checkout's current branch (none for a detached HEAD). A `refs/heads/` prefix is removed. |
 | `-Pgrails.test.changedFiles=<file>` | A list of changed files that replaces git; see [Without git](#without-git). |
@@ -312,7 +312,7 @@ testSelection {
 
 | Setting | Default | Read from | Meaning |
 |---|---|---|---|
-| `indexFile` | `-Pgrails.test.index.file`, else `build/test-index.json` of the aggregator | aggregator | The test index `selectTests` selects with. |
+| `indexFile` | `-Pgrails.test.index.file`, else `build/test-index.json` of the aggregator | aggregator | The test index `selectTests` selects with, or a directory of the indexes of the shards of one indexing run. |
 | `baseRef` | `-Pgrails.test.base`, else the target of `origin/HEAD`, else `origin/main` | aggregator | The ref a change is compared with. |
 | `candidateBaseRefs` | `[]` | aggregator | `git for-each-ref` patterns of further refs a branch may have been cut from, such as `refs/remotes/origin/release`. See [Finding the base](#finding-the-base). |
 | `branch` | `-Pgrails.test.branch`, else the current branch | aggregator | The branch being built. |
@@ -923,6 +923,41 @@ How the pieces fit:
 artifact, and pass it with `-Pgrails.test.selection` to every matrix job. Each job applies it to the tasks it runs, and
 a task with nothing selected is skipped. The selection is not checked against git when it is applied, so every job
 must check out the same commit.
+
+### Indexes built in shards
+
+A build that indexes its tests in several jobs, each running some of the test tasks, gets one index per job: each job's
+`testIndex` folds what that job recorded. Keep each job's `build/test-index.json` under its own name in one directory,
+and give `selectTests` the directory: it merges the index files in it (`*.json`) before it selects.
+
+```yaml
+      # index job, one per shard: matrix.tasks are the test tasks of the shard
+      - run: ./gradlew ${{ matrix.tasks }} -Pgrails.test.index --continue
+      - if: ${{ !cancelled() && hashFiles('build/test-index.json') != '' }}
+        run: mv build/test-index.json build/test-index-${{ matrix.shard }}.json
+      - if: ${{ !cancelled() && hashFiles('build/test-index-*.json') != '' }}
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: test-index-${{ matrix.shard }}
+          path: build/test-index-${{ matrix.shard }}.json
+
+      # selection job
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          pattern: test-index-*
+          path: build/test-indexes
+          merge-multiple: true
+      - run: ./gradlew selectTests -Pgrails.test.index.file=build/test-indexes -Pgrails.test.base=origin/${{ github.base_ref }}
+```
+
+The merge keeps every test, class, startup test and source file of every shard, and drops from a shard's
+`unrecordable` the classes another shard's tests executed, as `testIndex` does for its own tests. A merge of shards
+that do not share a commit fails, and the selection runs everything ("selection failed: the test indexes to merge are
+of different commits: ..."). Code on the plugin's classpath can merge index files itself with `TestIndex.merge`.
+
+A shard cannot give its recordings (`build/test-index/<task>/`) to one `testIndex` in another job instead: `testIndex`
+reads the class files the recordings name from the classpath of each test task, which are in the shard's build
+directories.
 
 **Several groups** keep one index and one selection per aggregator, in `<aggregator>/build`: cache or upload each
 group's `test-index.json`, restore each to where its aggregator looks for it, run `selectTests` without

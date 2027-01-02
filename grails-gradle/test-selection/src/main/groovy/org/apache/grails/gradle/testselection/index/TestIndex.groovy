@@ -131,6 +131,44 @@ class TestIndex implements Serializable {
         all
     }
 
+    /**
+     * One index of the shards of an indexing run, each built by its own {@code testIndex} from the test tasks it ran:
+     * every test, class, startup test and source file of any shard. A class one shard lists as
+     * {@link #unrecordable} is dropped when another shard's test executed its outer class, as {@code testIndex} drops
+     * the classes its own tests executed. The shards must be of one commit; the index is as recent as the latest.
+     *
+     * @throws IllegalArgumentException when the shards are of different commits, or there is none
+     */
+    static TestIndex merge(Collection<TestIndex> shards) {
+        if (shards.isEmpty()) {
+            throw new IllegalArgumentException('no test index to merge')
+        }
+        Set<String> commits = new TreeSet<String>(shards.collect { TestIndex shard -> shard.commit ?: '' })
+        if (commits.size() > 1) {
+            throw new IllegalArgumentException("the test indexes to merge are of different commits: ${commits.join(', ')}")
+        }
+        TestIndex merged = new TestIndex(commit: shards.first().commit,
+                built: shards.collect { TestIndex shard -> shard.built ?: '' }.max() ?: null)
+        shards.each { TestIndex shard ->
+            addAll(merged.tests, shard.tests)
+            addAll(merged.classes, shard.classes)
+            merged.startupTests.addAll(shard.startupTests)
+            addAll(merged.sources, shard.sources)
+            addAll(merged.unrecordable, shard.unrecordable)
+        }
+        Set<String> recorded = new HashSet<String>(merged.classes.keySet())
+        recorded.addAll(merged.tests.keySet())
+        merged.unrecordable.values().each { Set<String> declared ->
+            declared.removeAll { String name -> recorded.contains(TestIndexBuilder.outerClassName(name)) }
+        }
+        merged.unrecordable.values().removeAll { Set<String> declared -> declared.isEmpty() }
+        merged
+    }
+
+    private static void addAll(Map<String, Set<String>> into, Map<String, Set<String>> from) {
+        from.each { String key, Set<String> values -> into.computeIfAbsent(key) { String k -> new TreeSet<String>() }.addAll(values) }
+    }
+
     String toJson() {
         JsonOutput.prettyPrint(JsonOutput.toJson([
                 version: VERSION,
