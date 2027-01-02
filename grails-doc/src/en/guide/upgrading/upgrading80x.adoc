@@ -5855,7 +5855,7 @@ grails:
 
 ==== A Restriction in a Deferred Subquery Is No Longer Dropped
 
-A `where` or `buildLazy` criteria that is used as a subquery, for example `inList('organisation', Organisation.whereLazy { name == 'A' })` or inside `exists`, `notExists`, `gtAll` or `notIn`, was translated without running its deferred closure, so the restrictions the closure adds were left out and the subquery matched more rows than it was written to (issue https://github.com/apache/grails-core/issues/16814[#16814]). Up to 8.0.2 that happened; from 8.0.3 the closure runs before the subquery is translated, on Hibernate 5 and Hibernate 7, so the subquery restricts as written. A query that returned too many rows because of this now returns the rows its criteria describe.
+A deferred criteria, one built with `buildLazy`, or with `whereLazy` on Hibernate 7, that is used as a subquery, for example `inList('organisation', Organisation.whereLazy { name == 'A' })` or inside `exists`, `notExists`, `gtAll` or `notIn`, was translated without running its deferred closure, so the restrictions the closure adds were left out and the subquery matched more rows than it was written to (issue https://github.com/apache/grails-core/issues/16814[#16814]). Up to 8.0.2 that happened; from 8.0.3 the closure runs before the subquery is translated, on Hibernate 5 and Hibernate 7, so the subquery restricts as written. A query that returned too many rows because of this now returns the rows its criteria describe.
 
 The same issue fixes a race: a deferred criteria that two threads used for the first time at once could run its closure twice, and add its restrictions and projections twice. The closure now runs once, under a lock.
 
