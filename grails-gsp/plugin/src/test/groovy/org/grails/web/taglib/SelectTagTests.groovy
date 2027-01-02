@@ -150,6 +150,15 @@ class SelectTagTests extends AbstractGrailsTagTests {
     }
 
     @Test
+    void testSelectWithDataAttrsFromAnInterceptedGetAt() {
+        def template = '<g:select name="foo" from="${[1, 2]}" dataAttrs="${[label: labels]}" />'
+        def result = applyTemplate(template, [labels: new IndexedLabels()])
+
+        assertTrue result.contains('<option value="1" data-label="n0">1</option>'), result
+        assertTrue result.contains('<option value="2" data-label="n1">2</option>'), result
+    }
+
+    @Test
     void testSelectWithDataAttrsFromAListThatSuppliesItsValuesWhenRead() {
         def template = '''<g:select name="foo" from="${[1, 2]}" dataAttrs="${[label: [].withDefault { i -> 'label' + i }, code: ['a'].withEagerDefault { i -> 'code' + i }]}" />'''
 
@@ -586,6 +595,17 @@ class SelectTagTests extends AbstractGrailsTagTests {
         assertXPathNotExists(
                 document,
                 "//select[@name='" + fieldName + "']")
+    }
+}
+
+class IndexedLabels implements GroovyInterceptable {
+
+    @Override
+    Object invokeMethod(String method, Object args) {
+        if (method == 'getAt') {
+            return 'n' + args[0]
+        }
+        throw new MissingMethodException(method, IndexedLabels, (Object[]) args)
     }
 }
 

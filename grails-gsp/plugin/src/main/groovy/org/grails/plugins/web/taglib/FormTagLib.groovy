@@ -32,6 +32,7 @@ import org.springframework.context.ApplicationContextAware
 import org.springframework.context.MessageSourceResolvable
 import org.springframework.core.convert.ConversionService
 import org.springframework.http.HttpMethod
+import org.springframework.util.ObjectUtils
 import org.springframework.web.servlet.support.RequestContextUtils as RCU
 import org.springframework.web.servlet.support.RequestDataValueProcessor
 
@@ -1270,7 +1271,7 @@ class FormTagLib implements ApplicationContextAware, InitializingBean, TagLibrar
                     // a value for each element; an element past the end of the collection gets no value
                     ret[k] = v[index]
                 }
-                else if (v.getClass().isArray()) {
+                else if (ObjectUtils.isArray(v)) {
                     // a value for each element
                     int size = Array.getLength(v)
                     if (index >= size) {
