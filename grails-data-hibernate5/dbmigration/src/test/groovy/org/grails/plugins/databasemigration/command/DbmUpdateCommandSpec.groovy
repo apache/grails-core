@@ -19,6 +19,7 @@
 package org.grails.plugins.databasemigration.command
 
 import grails.dev.commands.ApplicationCommand
+import org.grails.plugins.databasemigration.DatabaseMigrationException
 
 class DbmUpdateCommandSpec extends ApplicationContextDatabaseMigrationCommandSpec {
 
@@ -43,12 +44,41 @@ class DbmUpdateCommandSpec extends ApplicationContextDatabaseMigrationCommandSpe
             authors as Set == ['Mary', 'Amelia'] as Set
     }
 
+    def "an explicitly empty context selector runs no changesets"() {
+        given:
+            command.changeLogFile << CHANGE_LOG_CONTENT
+
+        when:
+            command.handle(runCommandContext(prefix, 'dbm-update', *suffix))
+
+        then:
+            def error = thrown(errorType)
+            error.message.contains('--contexts')
+            !sql.rows("SELECT table_name FROM information_schema.tables WHERE table_schema = 'PUBLIC'")
+
+        where:
+            prefix          | suffix          | errorType
+            ['--contexts='] | []              | IllegalArgumentException
+            []              | ['--contexts='] | DatabaseMigrationException
+    }
+
+    def "run-command preserves argument boundaries and option order"() {
+        when:
+            def context = runCommandContext('dbm-update', '--contexts=old', 'first file',
+                    '--contexts=a=b', '--defaultSchema=Sam\'s "test" schema')
+
+        then:
+            context.commandLine.remainingArgs == ['first file']
+            context.commandLine.optionValue('contexts') == 'a=b'
+            context.commandLine.optionValue('defaultSchema') == 'Sam\'s "test" schema'
+    }
+
     def "updates database to current version with contexts"() {
         given:
             command.changeLogFile << CHANGE_LOG_CONTENT
 
         when:
-            command.handle(getExecutionContext('--contexts=test'))
+            command.handle(runCommandContext('dbm-update', '--contexts=test'))
 
         then:
             def tables = sql.rows('SELECT table_name FROM information_schema.tables WHERE table_class = \'org.h2.mvstore.db.MVTable\'').collect { it.table_name.toLowerCase() }

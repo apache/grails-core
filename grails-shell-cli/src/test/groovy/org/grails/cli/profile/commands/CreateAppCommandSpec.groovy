@@ -19,6 +19,8 @@
 package org.grails.cli.profile.commands
 
 import grails.build.logging.GrailsConsole
+import org.grails.build.parsing.CommandLineParser
+import org.grails.cli.profile.ExecutionContext
 import org.grails.cli.profile.Feature
 import org.grails.cli.profile.Profile
 import org.spockframework.util.StringMessagePrintStream
@@ -46,6 +48,23 @@ class CreateAppCommandSpec extends Specification {
 
     void cleanup() {
         GrailsConsole.instance.out = originalOut
+    }
+
+    void "empty inplace is rejected before choosing a destination"() {
+        given:
+        def console = Mock(GrailsConsole)
+        def context = Mock(ExecutionContext) {
+            getCommandLine() >> new CommandLineParser().parse('create-app', 'demo', '--inplace=')
+            getConsole() >> console
+        }
+
+        when:
+        def success = new CreateAppCommand().handle(context)
+
+        then:
+        !success
+        1 * console.error({ String message -> message.contains('--inplace') })
+        0 * context.getBaseDir()
     }
 
     void "test evaluateFeatures - multiple, some valid"() {

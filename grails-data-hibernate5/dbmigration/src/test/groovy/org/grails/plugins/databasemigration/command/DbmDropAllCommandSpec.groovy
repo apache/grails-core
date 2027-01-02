@@ -19,6 +19,7 @@
 package org.grails.plugins.databasemigration.command
 
 import grails.dev.commands.ApplicationCommand
+import org.grails.plugins.databasemigration.DatabaseMigrationException
 
 class DbmDropAllCommandSpec extends ApplicationContextDatabaseMigrationCommandSpec {
 
@@ -39,5 +40,24 @@ class DbmDropAllCommandSpec extends ApplicationContextDatabaseMigrationCommandSp
 
         then:
             !sql.rows('SELECT table_name FROM information_schema.tables WHERE table_class = \'org.h2.mvstore.db.MVTable\'')
+    }
+
+    def "an empty dataSource does not drop objects in the default database"() {
+        given:
+            sql.execute 'CREATE TABLE sentinel (id INT)'
+            sql.execute 'INSERT INTO sentinel VALUES (1)'
+
+        when:
+            command.handle(runCommandContext(prefix, 'dbm-drop-all', *suffix))
+
+        then:
+            def error = thrown(errorType)
+            error.message.contains('--dataSource')
+            sql.firstRow('SELECT id FROM sentinel').id == 1
+
+        where:
+            prefix            | suffix            | errorType
+            ['--dataSource='] | []                | IllegalArgumentException
+            []                | ['--dataSource='] | DatabaseMigrationException
     }
 }
