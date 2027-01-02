@@ -25,15 +25,19 @@ import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.RootBeanDefinition
+import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.core.env.Environment
 
 import grails.config.Config
+import grails.core.GrailsClass
 import grails.orm.bootstrap.HibernateDatastoreSpringInitializer
 import grails.plugins.Plugin
+import org.grails.core.artefact.DomainClassArtefactHandler
 import org.grails.datastore.gorm.plugin.support.ConfigSupport
 import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.grails.orm.hibernate.support.HibernateDatastoreConnectionSourcesRegistrar
 import org.grails.plugin.hibernate.HibernateDatastoreSetup
+import org.grails.plugin.hibernate.HibernateMappingContextPreinitializer
 
 /**
  * Plugin that integrates Hibernate into a Grails application.
@@ -82,6 +86,10 @@ class HibernateGrailsPlugin extends Plugin {
      * <p>The post-processor is registered as a bean definition that holds the name of the data source, as a bean
      * definition the bean builder describes does, so that code generated ahead of time can build it. A bean another
      * plugin registered under its name before is kept.</p>
+     *
+     * <p>With {@code grails.gorm.hibernate.asyncBootstrap} it also starts building the mapping context of the domain
+     * classes on a thread of its own with a {@link HibernateMappingContextPreinitializer}, since they are known from
+     * here on.</p>
      */
     @Override
     BeanRegistrar beanRegistrar() {
@@ -95,6 +103,16 @@ class HibernateGrailsPlugin extends Plugin {
                 RootBeanDefinition definition = new RootBeanDefinition(HibernateDatastoreConnectionSourcesRegistrar)
                 definition.constructorArgumentValues.addIndexedArgumentValue(0, [ConnectionSource.DEFAULT])
                 definitionRegistry.registerBeanDefinition(CONNECTION_SOURCES_REGISTRAR_BEAN_NAME, definition)
+            }
+
+            // the domain classes are known from here on, so with grails.gorm.hibernate.asyncBootstrap their mapping
+            // context is built while the context goes on reading its bean definitions
+            if (applicationContext instanceof ConfigurableApplicationContext) {
+                List<Class> domainClasses = []
+                for (GrailsClass domainClass : grailsApplication.getArtefacts(DomainClassArtefactHandler.TYPE)) {
+                    domainClasses.add(domainClass.clazz)
+                }
+                HibernateMappingContextPreinitializer.start((ConfigurableApplicationContext) applicationContext, config, domainClasses)
             }
         } as BeanRegistrar
     }

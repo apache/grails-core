@@ -56,6 +56,7 @@ import org.grails.datastore.mapping.core.connections.ConnectionSourceSettings;
 import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.validation.ValidatorRegistry;
 import org.grails.orm.hibernate.HibernateEventListeners;
+import org.grails.orm.hibernate.cfg.BackgroundMappingContext;
 import org.grails.orm.hibernate.cfg.BackgroundSessionFactory;
 import org.grails.orm.hibernate.cfg.HibernateMappingContext;
 import org.grails.orm.hibernate.cfg.HibernateMappingContextConfiguration;
@@ -88,6 +89,7 @@ public class HibernateConnectionSourceFactory
     protected Interceptor interceptor;
     protected MessageSource messageSource = new StaticMessageSource();
     private ApplicationContext applicationContext;
+    private BackgroundMappingContext backgroundMappingContext;
 
     private static final String ASYNC_BOOTSTRAP_SETTING = Settings.PREFIX + ".hibernate.asyncBootstrap";
     private static final String BOOTSTRAP_EXECUTOR_BEAN_NAME = "bootstrapExecutor";
@@ -163,6 +165,18 @@ public class HibernateConnectionSourceFactory
         return mappingContext;
     }
 
+    /**
+     * Hands this factory a mapping context that is being built on another thread. The factory takes it in place of
+     * building its mapping context when it is built from the inputs the factory builds its own from, and otherwise
+     * builds its own once that thread has ended.
+     *
+     * @param backgroundMappingContext the mapping context being built, or {@code null} for none
+     * @since 10.0
+     */
+    public void setBackgroundMappingContext(BackgroundMappingContext backgroundMappingContext) {
+        this.backgroundMappingContext = backgroundMappingContext;
+    }
+
     public ConnectionSource<SessionFactory, HibernateConnectionSourceSettings> create(
             String name,
             ConnectionSource<DataSource, DataSourceSettings> dataSourceConnectionSource,
@@ -178,7 +192,7 @@ public class HibernateConnectionSourceFactory
             ConnectionSource<DataSource, DataSourceSettings> dataSourceConnectionSource,
             HibernateConnectionSourceSettings settings) {
         if (mappingContext == null) {
-            mappingContext = new HibernateMappingContext(settings, applicationContext, persistentClasses);
+            mappingContext = createMappingContext(settings);
         }
 
         HibernateConnectionSourceSettings.HibernateSettings hibernateSettings = settings.getHibernate();
@@ -231,6 +245,22 @@ public class HibernateConnectionSourceFactory
      * application context, the executor Spring creates its own background beans with, when the context has one,
      * and otherwise a daemon thread of its own for each session factory, which ends with the build.
      */
+    /**
+     * The mapping context of the persistent classes: the one being built in the background, when it is built from the
+     * same inputs, otherwise one built here.
+     */
+    private HibernateMappingContext createMappingContext(HibernateConnectionSourceSettings settings) {
+        BackgroundMappingContext background = backgroundMappingContext;
+        backgroundMappingContext = null;
+        if (background != null) {
+            HibernateMappingContext taken = background.take(settings, applicationContext, persistentClasses);
+            if (taken != null) {
+                return taken;
+            }
+        }
+        return new HibernateMappingContext(settings, applicationContext, persistentClasses);
+    }
+
     private Executor resolveBootstrapExecutor(String name) {
         if (applicationContext != null &&
                 applicationContext.containsBean(BOOTSTRAP_EXECUTOR_BEAN_NAME) &&

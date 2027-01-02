@@ -84,6 +84,20 @@ public abstract class AbstractConnectionSourceFactory<T, S extends ConnectionSou
         return fallbackSettings;
     }
 
+    /**
+     * Builds the settings that {@link #create(String, PropertyResolver)} creates the connection source of the given
+     * name with, the injected {@link #setTenantResolver(TenantResolver) tenantResolver} and
+     * {@link #setCustomTypes(List) customTypes} applied, without creating the connection source.
+     *
+     * @param name The name of the connection source
+     * @param configuration The configuration
+     * @return The settings
+     * @since 10.0
+     */
+    public S buildSettings(String name, PropertyResolver configuration) {
+        return buildSettings(name, configuration, buildFallbackSettings(configuration), ConnectionSource.DEFAULT.equals(name));
+    }
+
     @Override
     public ConnectionSource<T, S> create(String name, PropertyResolver configuration, ConnectionSource<T, S> fallbackConnectionSource) {
         return create(name, configuration, fallbackConnectionSource.getSettings());

@@ -450,3 +450,23 @@ The context of a unit test, such as one that implements `GrailsUnitTest` or `Dat
 ===== Required Actions
 
 None for most tests. A test that relied on an auto-configuration of a plugin it includes not being read, or on the order the class path listed the auto-configurations in, registers the beans it needs itself.
+
+[[upgradingHibernateAsyncBootstrap]]
+==== 22. GORM for Hibernate Can Map the Domain Classes and Build the Session Factory in the Background (Optional)
+
+GORM for Hibernate 5 and GORM for Hibernate 7 can build their datastore while the application goes on starting:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    gorm:
+        hibernate:
+            asyncBootstrap: true
+----
+
+With the setting, the Hibernate plugin maps the domain classes on a thread of its own from when it registers its beans, while the application context reads its bean definitions, and the session factory of each data source is built on another thread once the datastore is created. The datastore waits for the mapping when it is created, and the application context waits for the session factories once it has created its singleton beans, so the application starts with the same datastore as without the setting, and a failure stops the startup with the exception the mapping or Hibernate threw. The datastore maps the domain classes again when the application declares beans that change what they are mapped from, such as its own `hibernateConnectionSourceFactory` or `hibernateDatastore`. The setting is off by default. See the Building the Session Factory in the Background section of the GORM for link:{hibernate7Guide}index.html#asyncBootstrap[Hibernate 7] or link:{hibernate5Guide}index.html#asyncBootstrap[Hibernate 5] guide.
+
+===== Required Actions
+
+None. An application that turns the setting on makes sure that the `mapping` and `constraints` blocks of its domain classes, and the closures of `grails.gorm.default.mapping` and `grails.gorm.default.constraints`, do not look up beans of the application context: with the setting they run before the application context has created its beans.

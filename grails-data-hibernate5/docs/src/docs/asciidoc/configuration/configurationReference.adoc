@@ -54,7 +54,7 @@ name,description,default value
 `hibernate.dialect`, The hibernate dialect to use, detected automatically from DataSource
 `hibernate.readOnly`, Whether Hibernate should be read-only, `false`
 `hibernate.configClass`, The configuration class to use, `HibernateMappingContextConfiguration`
-`grails.gorm.hibernate.asyncBootstrap`, Whether the session factory is built on another thread while the application goes on starting (see Building the Session Factory in the Background), `false`
+`grails.gorm.hibernate.asyncBootstrap`, Whether the domain classes are mapped and the session factory is built on other threads while the application goes on starting (see Building the Session Factory in the Background), `false`
 `hibernate.hbm2ddl.auto`, Whether to create the tables on startup, `none`
 `hibernate.use_second_level_cache`, Whether to use the second level cache, `true`
 `hibernate.cache.queries`, Whether to cache queries (see Caching Queries), `false`
@@ -84,12 +84,13 @@ hibernate:
 
 With this setting enabled, `toString()` on an uninitialized proxy returns `entityName:id` (for example `com.example.Author:1`) without initializing it. Once the proxy has been initialized, `toString()` always delegates to the domain class's implementation.
 
+[[asyncBootstrap]]
 ==== Building the Session Factory in the Background
 
 
-Building the Hibernate `SessionFactory` is the largest single step of starting GORM. It has two parts: GORM and Hibernate first build the mapping metadata from the domain classes, and Hibernate then builds the session factory from that metadata, creating the persisters and their SQL and, depending on `dataSource.dbCreate` (`hibernate.hbm2ddl.auto`), creating, updating or validating the schema. Hibernate does each part on a single thread, and the second part is usually the longer one.
+Building the Hibernate `SessionFactory` is the largest single step of starting GORM. It has three parts: GORM first maps the domain classes, reading their `mapping` and `constraints` blocks, GORM and Hibernate then build the mapping metadata from that mapping, and Hibernate finally builds the session factory from the metadata, creating the persisters and their SQL and, depending on `dataSource.dbCreate` (`hibernate.hbm2ddl.auto`), creating, updating or validating the schema. Each part runs on a single thread.
 
-With `grails.gorm.hibernate.asyncBootstrap` the second part runs on another thread while the thread that creates the datastore goes on with the rest of the startup:
+With `grails.gorm.hibernate.asyncBootstrap` the last part runs on another thread while the thread that creates the datastore goes on with the rest of the startup, and in a Grails application so does the first (see <<asyncBootstrapMapping,Mapping the Domain Classes in the Background>>):
 
 [source,yaml]
 ----
@@ -107,15 +108,25 @@ A bean that opens a transaction with the Hibernate transaction manager, `transac
 
 Each data source has a session factory, and so does each tenant in `DATABASE` multi-tenancy. Their metadata is built one after the other, and their session factories are built at the same time. A connection source added to a running datastore is built before the call that adds it returns.
 
-The builds run on the `bootstrapExecutor` bean of the application context when it has a bean of that name that is a `java.util.concurrent.Executor`, the executor Spring itself uses for beans it initializes in the background. Spring Boot registers its `applicationTaskExecutor` under that name when the application defines no `bootstrapExecutor` of its own, so in an application that has Spring Boot's task executor the builds run on it. Otherwise each session factory is built on a daemon thread of its own, named `hibernate-bootstrap-` followed by the name of the data source, which ends with the build.
+The session factories are built on the `bootstrapExecutor` bean of the application context when it has a bean of that name that is a `java.util.concurrent.Executor`, the executor Spring itself uses for beans it initializes in the background. Spring Boot registers its `applicationTaskExecutor` under that name when the application defines no `bootstrapExecutor` of its own, so in an application that has Spring Boot's task executor the builds run on it. Otherwise each session factory is built on a daemon thread of its own, named `hibernate-bootstrap-` followed by the name of the data source, which ends with the build.
 
 Keep the following in mind when enabling the setting:
 
 * The schema management of `dataSource.dbCreate` runs on the background thread, at the same time as the beans created after the datastore. A bean that changes the schema as it is created, such as a `SpringLiquibase` bean, is no longer ordered before or after it; let only one of the two manage the schema.
 * Standalone GORM, where a `HibernateDatastore` is created without an application context, has nothing that waits for the build: the constructor returns while the session factory is being built, and the first operation waits for it and throws the failure. Call `afterSingletonsInstantiated()` on the datastore to wait at a point of your choosing.
-* With `DISCRIMINATOR` multi-tenancy the datastore registers a listener with the session factory as it is created, and with `SCHEMA` multi-tenancy it creates the schema of each tenant on the database of the default session factory, so in both modes it waits for each build as it is created and the setting saves nothing.
+* With `DISCRIMINATOR` multi-tenancy the datastore registers a listener with the session factory as it is created, and with `SCHEMA` multi-tenancy it creates the schema of each tenant on the database of the default session factory, so in both modes it waits for each session factory as it is created, and the setting saves only the time of mapping the domain classes in a Grails application.
 * A `hibernate.configClass` that overrides `buildSessionFactory()` without calling the inherited method builds the session factory its own way, and the setting has no effect on it.
 * Code that runs while the session factory is built, such as a Hibernate `Integrator` or `SessionFactoryObserver`, must use the session factory it is given. A call to the session factory of the datastore from the thread that is building it fails with an `IllegalStateException`, since it would wait for itself.
+
+
+[[asyncBootstrapMapping]]
+===== Mapping the Domain Classes in the Background
+
+In a Grails application the Hibernate plugin starts mapping the domain classes as soon as they are known: when the plugin registers its beans, before the application context reads the configuration classes of the application and the auto-configurations. The mapping runs on a daemon thread of its own, named `hibernate-bootstrap-mapping-context`, which ends with it, since the `bootstrapExecutor` bean that builds the session factories does not exist yet. The datastore takes that mapping when it is created, and waits for it if it is not complete, so the domain classes are mapped while the application context reads its bean definitions rather than when it creates the datastore. A failure of the mapping stops the startup when the datastore is created, with the exception the mapping threw.
+
+The datastore uses the mapping only when it was made from what the datastore is built from: the same domain classes, the same `grails.gorm.default.mapping`, `grails.gorm.default.constraints` and `grails.gorm.default.nullable`, the same multi-tenancy mode and the same custom types. Otherwise it maps the domain classes again on the thread that creates it, as without the setting, once the thread of the first mapping has ended. It does so as well when the application or a plugin declares its own `hibernateConnectionSourceFactory` or `hibernateDatastore` bean. A context that is not started as a Grails application, such as one that `HibernateDatastoreSpringInitializer` sets up, a `HibernateSpec` or a `HibernateDatastore` created without an application context, maps the domain classes on the thread that creates the datastore.
+
+The domain classes are mapped before the application context has created its beans, so with the setting on, the `mapping` and `constraints` blocks of the domain classes, and the closures of `grails.gorm.default.mapping` and `grails.gorm.default.constraints`, must not look up beans of the application context. A bean looked up from there would be created before the application context has registered the post-processors that process it. A lookup that waits for the thread that creates the datastore fails the startup with an `IllegalStateException` that says so.
 
 
 TIP: The above table covers the common configuration options. For all configuration refer to properties of the link:../api/org/grails/orm/hibernate/connections/HibernateConnectionSourceSettings.html[HibernateConnectionSourceSettings] class.
