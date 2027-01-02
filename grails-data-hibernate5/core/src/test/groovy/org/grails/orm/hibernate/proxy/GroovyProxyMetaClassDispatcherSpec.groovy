@@ -20,6 +20,7 @@ package org.grails.orm.hibernate.proxy
 
 import java.util.concurrent.Callable
 
+import org.codehaus.groovy.runtime.InvokerHelper
 import spock.lang.Specification
 
 class GroovyProxyMetaClassDispatcherSpec extends Specification {
@@ -43,5 +44,21 @@ class GroovyProxyMetaClassDispatcherSpec extends Specification {
 
         expect:
         dispatcher.intercept({ assigned } as Callable).is(assigned)
+    }
+
+    void "the answer for a generated proxy is the persistent class MetaClass while the proxy has none"() {
+        when: "the stock proxy class answered Hibernate's stub value (null) during construction"
+        MetaClass metaClass = GroovyProxyMetaClassDispatcher.metaClassOr(null, String)
+
+        then: "the entity's MetaClass is used"
+        metaClass.is(InvokerHelper.getMetaClass(String))
+    }
+
+    void "the answer for a generated proxy is the proxy's own once it has one"() {
+        given:
+        MetaClass assigned = InvokerHelper.getMetaClass(Integer)
+
+        expect:
+        GroovyProxyMetaClassDispatcher.metaClassOr(assigned, String).is(assigned)
     }
 }

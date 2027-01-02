@@ -18,6 +18,8 @@
  */
 package org.grails.orm.hibernate.proxy
 
+import java.util.concurrent.ConcurrentHashMap
+
 import org.codehaus.groovy.runtime.InvokerHelper
 import org.hibernate.HibernateException
 import org.hibernate.proxy.HibernateProxy
@@ -63,6 +65,21 @@ class GroovyProxyClassBuilderSpec extends Specification {
         proxy.getMetaClass() == InvokerHelper.getMetaClass(GroovyProxyBuilderEntity)
     }
 
+    void "building the proxy class of an entity initializes no class, and creating its first proxy initializes them"() {
+        when:
+        Class<?> proxyClass = builder.build('GroovyProxyInitializedEntity', GroovyProxyInitializedEntity, INTERFACES)
+
+        then: 'the entity class was not initialized, so neither were the proxy classes that extend it'
+        !GroovyProxyClassInitializations.INITIALIZED.contains('GroovyProxyInitializedEntity')
+
+        when:
+        def proxy = proxyClass.getDeclaredConstructor().newInstance()
+
+        then: 'the classes were initialized before the proxy was created, and it answers the entity MetaClass'
+        GroovyProxyClassInitializations.INITIALIZED.contains('GroovyProxyInitializedEntity')
+        proxy.getMetaClass() == InvokerHelper.getMetaClass(GroovyProxyInitializedEntity)
+    }
+
     void "the wrapper is cached, so a second builder for the same entity reuses this one"() {
         given: 'a second builder with its own proxy helper, as a second SessionFactory would have'
         def otherHelper = new GrailsBytecodeProvider().getByteBuddyProxyHelper()
@@ -106,4 +123,21 @@ class GroovyProxyClassBuilderSpec extends Specification {
 
 class GroovyProxyBuilderEntity {
     Long id
+}
+
+class GroovyProxyInitializedEntity {
+
+    static {
+        GroovyProxyClassInitializations.INITIALIZED.add('GroovyProxyInitializedEntity')
+    }
+
+    Long id
+}
+
+/**
+ * The entity classes whose static initializer has run, kept apart from them so that reading it initializes none.
+ */
+class GroovyProxyClassInitializations {
+
+    static final Set<String> INITIALIZED = ConcurrentHashMap.newKeySet()
 }
