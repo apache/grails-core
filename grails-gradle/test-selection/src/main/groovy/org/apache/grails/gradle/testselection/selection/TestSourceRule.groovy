@@ -24,12 +24,12 @@ import org.apache.grails.gradle.testselection.layout.DirKind
 import org.apache.grails.gradle.testselection.layout.DirMatch
 
 /**
- * A changed test source is one of: a test the index ran, which runs in the tasks its source directory belongs to (the
- * same name can exist as a unit and an integration test); test support the index saw tests execute (a helper, an
- * abstract base), which runs those tests; or a class the index never saw. Of the last, an added file or one named like
- * a test runs by name, because it is most likely a test newer than the index, and anything else is unmapped: selecting
- * a helper by name would match no test and let the task pass without running anything. A deleted test source selects
- * nothing.
+ * A changed test source declares one or more classes (see {@link SelectionContext#classesOf}), each of them one of: a
+ * test the index ran, which runs in the tasks its source directory belongs to (the same name can exist as a unit and an
+ * integration test); test support the index saw tests execute (a helper, an abstract base), which runs those tests; or
+ * a class the index never saw. When the index knows none of them, an added file or one named like a test runs by name,
+ * because it is most likely a test newer than the index, and anything else is unmapped: selecting a helper by name
+ * would match no test and let the task pass without running anything. A deleted test source selects nothing.
  */
 @CompileStatic
 @PackageScope
@@ -45,13 +45,20 @@ class TestSourceRule implements SelectionRule {
         if (change.deleted) {
             return true
         }
-        if (context.index.isTest(name)) {
-            match.taskPaths.each { String taskPath -> context.select(name, taskPath, 'changed on the branch') }
-            return true
+        boolean known = false
+        context.classesOf(match).each { String declared ->
+            if (context.index.isTest(declared)) {
+                match.taskPaths.each { String taskPath -> context.select(declared, taskPath, 'changed on the branch') }
+                known = true
+                return
+            }
+            Set<String> users = context.index.testsCovering(declared)
+            if (users) {
+                users.each { String test -> context.select(test, "uses ${SelectionSettings.simpleName(declared)}".toString()) }
+                known = true
+            }
         }
-        Set<String> users = context.index.testsCovering(name)
-        if (users) {
-            users.each { String test -> context.select(test, "uses ${SelectionSettings.simpleName(name)}".toString()) }
+        if (known) {
             return true
         }
         if (change.added || context.settings.looksRunnable(name)) {

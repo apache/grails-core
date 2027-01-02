@@ -572,6 +572,49 @@ class TestSelectorSpec extends Specification {
         !select([['M', 'common/grails-app/services/com/example/book/BookService.groovy']]).toMarkdown().contains('no indexed test executes')
     }
 
+    void 'a changed source file selects by every class compiled from it, whatever their names: #status #path'() {
+        given: 'the index files classes under source files not named after them, and a helper under a specification'
+        index.tests.putAll([
+                'com.example.shop.CheckoutSpec': [':common:test'] as Set,
+                'com.example.shop.TaxSpec': [':common:test'] as Set,
+                'com.example.shop.RoundedTotalSpec': [':common:test'] as Set,
+                'com.example.shop.PaymentSpec': [':common:test'] as Set,
+                'com.example.shop.RefundSpec': [':common:test'] as Set,
+        ])
+        index.classes.putAll([
+                'com.example.shop.PriceRules': ['com.example.shop.CheckoutSpec'] as Set,
+                'com.example.shop.Tax': ['com.example.shop.TaxSpec'] as Set,
+                'com.example.shop.Rounding': ['com.example.shop.RoundedTotalSpec'] as Set,
+                'com.example.shop.Cards': ['com.example.shop.PaymentSpec', 'com.example.shop.RefundSpec'] as Set,
+        ])
+        index.sources.putAll([
+                'com/example/shop/Pricing.groovy': ['com.example.shop.PriceRules'] as Set,
+                'com/example/shop/Tax.groovy': ['com.example.shop.Rounding', 'com.example.shop.Tax'] as Set,
+                'com/example/shop/PaymentSpec.groovy': ['com.example.shop.Cards', 'com.example.shop.PaymentSpec'] as Set,
+        ])
+
+        when:
+        TestSelection s = select([[status, path]])
+
+        then:
+        s.selective
+        s.tasks == (selected ? [':common:test': selected.collect { String test -> "com.example.shop.${test}".toString() } as Set] : [:])
+        s.selectedBy == reasons.collectEntries { String test, List<String> why -> ["com.example.shop.${test}".toString(), why as Set] }
+        s.unindexedClasses == unindexed as Set
+
+        where:
+        status | path                                                           || selected                           | reasons                                                                                              | unindexed
+        // a file that declares one class of another name, as WriterFilteringMap.groovy declares WriteFilteringMap
+        'M'    | 'common/src/main/groovy/com/example/shop/Pricing.groovy'       || ['CheckoutSpec']                   | [CheckoutSpec: ['executes com.example.shop.PriceRules']]                                             | []
+        // a file that declares a second class, as GormApiResolver.groovy declares its datastore selectors
+        'M'    | 'common/src/main/groovy/com/example/shop/Tax.groovy'           || ['RoundedTotalSpec', 'TaxSpec']    | [RoundedTotalSpec: ['executes com.example.shop.Rounding'], TaxSpec: ['executes com.example.shop.Tax', 'named after Tax']] | []
+        'D'    | 'common/src/main/groovy/com/example/shop/Tax.groovy'           || ['RoundedTotalSpec', 'TaxSpec']    | [RoundedTotalSpec: ['executes com.example.shop.Rounding'], TaxSpec: ['executes com.example.shop.Tax', 'named after Tax']] | []
+        // a helper declared in a specification's file, which another specification uses too
+        'M'    | 'common/src/test/groovy/com/example/shop/PaymentSpec.groovy'   || ['PaymentSpec', 'RefundSpec']      | [PaymentSpec: ['changed on the branch', 'uses Cards'], RefundSpec: ['uses Cards']]                  | []
+        // a file none of whose classes the index knows counts as the class its path names
+        'M'    | 'common/src/main/groovy/com/example/shop/Basket.groovy'        || []                                 | [:]                                                                                                  | ['com.example.shop.Basket']
+    }
+
     void 'a class only startup tests execute selects every test of the tasks those tests ran in'() {
         given: 'BookControllerSpec was the first test class of its JVM, and the only test to execute a class that runs at startup'
         index.tests['com.example.book.ShelfControllerSpec'] = [':app:integrationTest'] as Set

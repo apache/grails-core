@@ -19,13 +19,16 @@
 package org.apache.grails.gradle.testselection.plugin
 
 import groovy.transform.CompileStatic
+import org.apache.grails.gradle.testselection.index.TestIndexBuilder
 import org.gradle.api.Action
 import org.gradle.api.Task
+import org.gradle.api.tasks.testing.Test
 
 /**
  * Runs before a test task records per-test execution data: the recorder appends, so the directory is emptied first;
- * and a warning is logged when the task runs test classes in parallel inside one JVM, which the index cannot tell
- * apart.
+ * the task's classpath is written to it, where {@code testIndex} finds the class files of the classes the tests
+ * executed, and the source files they name ({@value TestIndexBuilder#CLASSPATH_FILE}); and a warning is logged when
+ * the task runs test classes in parallel inside one JVM, which the index cannot tell apart.
  */
 @CompileStatic
 class PrepareIndexRecording implements Action<Task> {
@@ -48,6 +51,9 @@ class PrepareIndexRecording implements Action<Task> {
             throw new IllegalStateException("Cannot empty the test index directory ${indexDir}")
         }
         indexDir.mkdirs()
+        if (task instanceof Test) {
+            new File(indexDir, TestIndexBuilder.CLASSPATH_FILE).setText(((Test) task).classpath.files*.absolutePath.join('\n') + '\n', 'UTF-8')
+        }
         if (parallelWarning) {
             task.logger.warn(parallelWarning)
         }

@@ -198,7 +198,7 @@ abstract class TestSelectionExtension {
     /** The names of the test tasks that are never selected, only recommended. Empty by default. */
     abstract SetProperty<String> getAdvisoryTaskNames()
 
-    /** How many modified classes may be missing from the index before everything runs. Convention: 10. */
+    /** How many modified source files may have no class in the index before everything runs. Convention: 10. */
     abstract Property<Integer> getUnindexedLimit()
 
     /** The simple-name suffixes of a runnable test class. Convention: {@code Spec}, {@code Test}, {@code Tests}. */
@@ -207,7 +207,7 @@ abstract class TestSelectionExtension {
     /** The simple-name prefixes of a test base class. Convention: {@code Abstract}, {@code Base}. */
     abstract ListProperty<String> getNonRunnablePrefixes()
 
-    /** The extensions of source files named after their class. Convention: {@code groovy}, {@code java}. */
+    /** The extensions of the source files the rules match to the classes compiled from them. Convention: {@code groovy}, {@code java}. */
     abstract ListProperty<String> getSourceExtensions()
 
     /**

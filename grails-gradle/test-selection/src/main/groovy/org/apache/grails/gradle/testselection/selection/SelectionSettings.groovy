@@ -90,15 +90,15 @@ class SelectionSettings implements Serializable {
      */
     Set<String> advisoryTaskNames = new LinkedHashSet<>()
     /**
-     * More modified classes than this missing from the index means the index no longer describes the code (it is stale,
-     * or the branch is far from the base), and everything runs.
+     * More modified source files than this with no class in the index means the index no longer describes the code (it
+     * is stale, or the branch is far from the base), and everything runs.
      */
     int unindexedLimit = 10
     /** The simple-name suffixes of a runnable test class. */
     List<String> testClassSuffixes = ['Spec', 'Test', 'Tests']
     /** The simple-name prefixes of a test class that is a base for others, not runnable itself. */
     List<String> nonRunnablePrefixes = ['Abstract', 'Base']
-    /** The extensions of the source files that declare a class named after the file. */
+    /** The extensions of the source files the rules match to the classes compiled from them. */
     List<String> sourceExtensions = ['groovy', 'java']
     /**
      * What a changed file no rule maps to tests does: run everything (the default), or stay in

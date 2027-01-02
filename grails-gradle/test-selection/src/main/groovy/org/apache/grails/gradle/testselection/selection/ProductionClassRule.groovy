@@ -24,10 +24,13 @@ import org.apache.grails.gradle.testselection.layout.DirKind
 import org.apache.grails.gradle.testselection.layout.DirMatch
 
 /**
- * A production class (any main source) runs every test the index says executes it, and every test named after it. A
- * deleted class runs the tests that executed it. A modified class the index has no test for counts towards
- * {@link SelectionSettings#unindexedLimit} and is listed in {@link TestSelection#unindexedClasses}; an added class is
- * remembered, so that a change that adds classes and selects nothing at all runs everything.
+ * A production source file (any main source) runs every test the index says executes a class compiled from it, and
+ * every test named after one of them: the classes its class files name it as their source, whatever their names, and
+ * the class its path names (see {@link SelectionContext#classesOf}). A deleted file runs the tests that executed its
+ * classes. A modified file none of whose classes the index has a test for counts towards
+ * {@link SelectionSettings#unindexedLimit}, and the class its path names is listed in
+ * {@link TestSelection#unindexedClasses}; an added file is remembered, so that a change that adds classes and selects
+ * nothing at all runs everything.
  *
  * <p>A class only startup tests execute (every test that executed it was the first test class of a test JVM, see
  * {@link org.apache.grails.gradle.testselection.index.TestIndex#startupTests}) is code that runs while a test JVM
@@ -47,21 +50,25 @@ class ProductionClassRule implements SelectionRule {
         if (!className) {
             return false
         }
-        String simple = SelectionSettings.simpleName(className)
         String origin = SelectionContext.origin(change)
-        Set<String> covering = context.index.testsCovering(className)
-        if (covering && covering.every { String test -> context.index.isStartupTest(test) }) {
-            Set<String> tasks = new TreeSet<String>(covering.collectMany { String test -> context.index.tasksOf(test) })
-            tasks.each { String taskPath ->
-                context.index.testsOf(taskPath).each { String test ->
-                    context.select(test, taskPath, "only startup executes ${className}${origin}".toString())
+        boolean reached = false
+        context.classesOf(match).each { String declared ->
+            Set<String> covering = context.index.testsCovering(declared)
+            reached = reached || !covering.isEmpty()
+            if (covering && covering.every { String test -> context.index.isStartupTest(test) }) {
+                Set<String> tasks = new TreeSet<String>(covering.collectMany { String test -> context.index.tasksOf(test) })
+                tasks.each { String taskPath ->
+                    context.index.testsOf(taskPath).each { String test ->
+                        context.select(test, taskPath, "only startup executes ${declared}${origin}".toString())
+                    }
                 }
+            } else {
+                covering.each { String test -> context.select(test, "executes ${declared}${origin}".toString()) }
             }
-        } else {
-            covering.each { String test -> context.select(test, "executes ${className}${origin}".toString()) }
+            String simple = SelectionSettings.simpleName(declared)
+            context.testsNamedAfter(declared).each { String test -> context.select(test, "named after ${simple}".toString()) }
         }
-        context.testsNamedAfter(className).each { String test -> context.select(test, "named after ${simple}".toString()) }
-        if (covering.isEmpty() && !change.added && !change.deleted) {
+        if (!reached && !change.added && !change.deleted) {
             context.unindexed.add(className)
         }
         if (change.added) {

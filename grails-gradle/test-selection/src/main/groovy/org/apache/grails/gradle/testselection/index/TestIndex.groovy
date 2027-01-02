@@ -33,9 +33,10 @@ import groovy.transform.CompileStatic
  * is a public contract, for tools that report on an index (the number of tests is the size of {@code tests}, the
  * number of classes the size of {@code classes}) and for steps that review a selection against it. Its keys are
  * {@code version} (currently {@value #VERSION}; another version is refused), {@code commit}, {@code built},
- * {@code tests} (test class to the task paths that ran it), {@code classes} (class to the tests that executed it) and
- * {@code startupTests} (the test classes that were the first of a test JVM; absent in an index written before the key
- * existed, which then has none). A version change marks an incompatible change; keys may be added.</p>
+ * {@code tests} (test class to the task paths that ran it), {@code classes} (class to the tests that executed it),
+ * {@code startupTests} (the test classes that were the first of a test JVM) and {@code sources} (source file to the
+ * classes compiled from it); an index written before one of the last two keys existed has none of it. A version change
+ * marks an incompatible change; keys may be added.</p>
  */
 @CompileStatic
 class TestIndex implements Serializable {
@@ -65,10 +66,22 @@ class TestIndex implements Serializable {
      * that runs while a JVM starts, which every later test of the JVM depends on without executing it.
      */
     Set<String> startupTests = new TreeSet<>()
+    /**
+     * Source file, relative to its source directory ({@code com/example/Tax.groovy}), to the classes of the index
+     * compiled from it, tests included: the package directory of each class and the source file its class file names,
+     * which is how JaCoCo's reports find the source of a class. A file can declare classes of other names than its own,
+     * and more than one. A class whose class file the indexing run did not find is in none.
+     */
+    Map<String, Set<String>> sources = new TreeMap<>()
 
     /** The tests that execute the class, empty when the index has none. */
     Set<String> testsCovering(String className) {
         classes.get(className) ?: Collections.<String> emptySet()
+    }
+
+    /** The classes of the index compiled from the source file, relative to its source directory; empty when it has none. */
+    Set<String> classesIn(String sourcePath) {
+        sources.get(sourcePath) ?: Collections.<String> emptySet()
     }
 
     /** Whether the indexed run ran a test class of this name. */
@@ -112,6 +125,7 @@ class TestIndex implements Serializable {
                 tests: tests.collectEntries { String test, Set<String> tasks -> [(test): tasks.sort()] },
                 classes: classes.collectEntries { String name, Set<String> covering -> [(name): covering.sort()] },
                 startupTests: startupTests.sort(),
+                sources: sources.collectEntries { String file, Set<String> declared -> [(file): declared.sort()] },
         ]))
     }
 
@@ -136,6 +150,9 @@ class TestIndex implements Serializable {
             index.classes.put(name, new TreeSet<String>(covering))
         }
         index.startupTests.addAll((map.startupTests ?: []) as List<String>)
+        ((map.sources ?: [:]) as Map<String, List<String>>).each { String file, List<String> declared ->
+            index.sources.put(file, new TreeSet<String>(declared))
+        }
         index
     }
 }

@@ -258,7 +258,7 @@ Tasks
 
 | Task | Project | What it does |
 |---|---|---|
-| `testIndex` | aggregator | Folds `build/test-index/<task>/<test class>.exec` of every project of its group into `build/test-index.json`, with the commit of the checkout (`git rev-parse HEAD`). In an indexing run every test task of the group is finalized by it, so it also runs after failing tests. Fails when nothing was recorded. |
+| `testIndex` | aggregator | Folds `build/test-index/<task>/<test class>.exec` of every project of its group into `build/test-index.json`, with the commit of the checkout (`git rev-parse HEAD`), and files each class under the source file its class file names (see [Matching a file to its classes](#matching-a-file-to-its-classes)). In an indexing run every test task of the group is finalized by it, so it also runs after failing tests. Fails when nothing was recorded. |
 | `selectTests` | aggregator | Writes `build/test-selection.json`, its Markdown summary `build/test-selection.md`, and the group's layout `build/test-selection-layout.json`. Logs the summary. Never fails the build over the selection: whatever goes wrong, it selects everything and says why. |
 | `testSelectionShadowReport` | aggregator | Writes `build/test-selection-shadow.json` and `.md` from what the test tasks of its group recorded in shadow mode. In shadow mode every test task of the group is finalized by it. |
 | `testSelectionLayout` | each | Writes the project's source and test directories, and its group, to `build/test-selection/project-layout.json` for `selectTests`. |
@@ -325,10 +325,10 @@ testSelection {
 | `browserTaskNames` | `[]` | aggregator | Names of test tasks whose tests drive a browser. |
 | `detectBrowserTasks` | `true` | aggregator | Also count the tasks the projects' layouts report as browser tasks (with the Grails plugins, the test tasks with a `grails-geb` dependency). |
 | `advisoryTaskNames` | `[]` | aggregator | Names of test tasks that are never selected, only recommended. |
-| `unindexedLimit` | `10` | aggregator | How many modified classes may be missing from the index before everything runs. Those that count are listed in the selection (`unindexedClasses`). |
+| `unindexedLimit` | `10` | aggregator | How many modified source files may have no class in the index before everything runs. The class each one's path names is listed in the selection (`unindexedClasses`). |
 | `testClassSuffixes` | `['Spec', 'Test', 'Tests']` | aggregator | Simple-name suffixes of a runnable test class. |
 | `nonRunnablePrefixes` | `['Abstract', 'Base']` | aggregator | Simple-name prefixes of a test base class. |
-| `sourceExtensions` | `['groovy', 'java']` | aggregator | Extensions of source files named after the class they declare. |
+| `sourceExtensions` | `['groovy', 'java']` | aggregator | Extensions of the source files the rules match to the classes compiled from them. |
 | `unmappedFiles` | `FULL_RUN` | aggregator | `FULL_RUN`: a file no rule maps selects everything. `REPORT`: the selection stays selective and lists the file for a later step. |
 | `githubActions` | `true` | aggregator | Write the job summary and step outputs when running in GitHub Actions. |
 | `aggregator` | the nearest project at or above this one that applies an aggregate plugin, else the root project | each | The path of the aggregator of the project's group; see [One group or several](#one-group-or-several). A project whose aggregator applies no aggregate plugin is in no group. |
@@ -380,6 +380,21 @@ How a selection is made
    tree, plus untracked files as additions. A rename is a deletion of the old path and an addition of the new one.
    Paths are relative to the build's root directory, also when it is below the root of the git repository.
 
+### Matching a file to its classes
+
+A source file is matched to the classes compiled from it as JaCoCo's reports match them: every class file names its
+source file in its `SourceFile` attribute, and the source of a class is that file in the directory of the class's
+package. In an indexing run each test task writes its classpath to its recording directory
+(`build/test-index/<task>/classpath.txt`), and `testIndex` reads the class file of every class the task's tests
+executed from it, the first on the classpath as in the test JVM, and files the class under its source file (the
+index's `sources`). So `com/example/Tax.groovy` holds `com.example.Tax` and the `com.example.Rounding` the file also
+declares, and `WriterFilteringMap.groovy` holds the `WriteFilteringMap` it declares.
+
+A changed file's classes are the ones the index files under it, and the class its path names by the source-set
+convention (`com/example/Tax.groovy` is `com.example.Tax`). The second is all there is to go on for a file none of
+whose classes a test executed, for an added file, and for a class whose class file the indexing run did not find (one
+generated at run time).
+
 ### Without git
 
 With `-Pgrails.test.changedFiles=<file>` (or `testSelection.changedFiles`), git is not used at all: the listed changes
@@ -408,21 +423,23 @@ Then each changed file goes through these rules, and the first that applies deci
    layout, any file under a project's configuration directories, its main resource directories (other than the views,
    message bundle and assets directories inside them), or a test task's resource directories. The reason is "build,
    configuration or resources changed: ...".
-3. **A test source** (under a test task's source directory): a test the index ran selects itself in every task that
-   runs that directory, so a unit and an integration test of the same name are told apart. Test support the index saw
-   tests execute (a helper, an abstract base) selects those tests. A class the index never saw selects itself by name
-   when it was added or looks like a test (a `testClassSuffixes` suffix and no `nonRunnablePrefixes` prefix), and is
-   otherwise unmapped. A deleted test source selects nothing.
+3. **A test source** (under a test task's source directory), for each of its classes: a test the index ran selects
+   itself in every task that runs that directory, so a unit and an integration test of the same name are told apart.
+   Test support the index saw tests execute (a helper, an abstract base) selects those tests. When the index knows none
+   of its classes, the class its path names selects itself by name when the file was added or the class looks like a
+   test (a `testClassSuffixes` suffix and no `nonRunnablePrefixes` prefix), and the file is otherwise unmapped. A
+   deleted test source selects nothing.
 4. **The rules of the `conventions`**, in the order of the conventions (with the Grails plugins: an interceptor added
    under `grails-app`, a view, an asset or a message bundle).
-5. **A production class** (any main source directory) selects every test that executed it and every test named after
-   it (`BookServiceSpec` and `BookServiceIntegrationSpec` are named after `BookService`). When every test that executed
-   it was a startup test, the first test class of a test JVM (see [The recorder](#the-recorder)), the class is code
-   that runs while a JVM starts, which every later test of the JVM depends on without executing it: it selects every
-   indexed test of the tasks those tests ran in ("only startup executes ..."). A deleted class selects the tests that
-   executed it. A modified class that no test executed counts towards `unindexedLimit` and is listed in
-   `unindexedClasses`. An added class selects the tests named after it: it takes effect through a class that
-   references it, which is part of the change too.
+5. **A production source** (any main source directory), for each of its classes, selects every test that executed the
+   class and every test named after it (`BookServiceSpec` and `BookServiceIntegrationSpec` are named after
+   `BookService`). When every test that executed a class was a startup test, the first test class of a test JVM (see
+   [The recorder](#the-recorder)), the class is code that runs while a JVM starts, which every later test of the JVM
+   depends on without executing it: it selects every indexed test of the tasks those tests ran in ("only startup
+   executes ..."). A deleted file selects the tests that executed its classes. A modified file none of whose classes a
+   test executed counts towards `unindexedLimit`, and the class its path names is listed in `unindexedClasses`. An
+   added file selects the tests named after the class its path names: it takes effect through a class that references
+   it, which is part of the change too.
 6. **Anything else is unmapped**: with `unmappedFiles = FULL_RUN` it selects everything, with `REPORT` it is listed in
    the selection for a later step.
 
@@ -505,9 +522,10 @@ needs; every method contributes nothing by default:
 A `SelectionRule` decides for one changed file, `boolean apply(ChangedFile change, SelectionContext context)`, and
 returns false to leave it to the next rule. The context has the `index`, the group's `layout` (`layout.find(path,
 DirKind.VIEWS)` matches a file to a directory of a kind), the `settings` and the `selection`, and records the decision:
-`select(test, why)` in every task the index ran the test in, `select(test, taskPath, why)`, `testsNamedAfter(className)`,
-`selectBrowserTests(project, path, why)`, `unmapped(path)`, and `runEverything(path, why)`, which makes the selection
-run everything with the reason `<why>: <paths>`. The settings are an input of `selectTests` and are stored in the
+`select(test, why)` in every task the index ran the test in, `select(test, taskPath, why)`, `classesOf(match)` (the
+classes compiled from the matched source file, see [Matching a file to its classes](#matching-a-file-to-its-classes)),
+`testsNamedAfter(className)`, `selectBrowserTests(project, path, why)`, `unmapped(path)`, and
+`runEverything(path, why)`, which makes the selection run everything with the reason `<why>: <paths>`. The settings are an input of `selectTests` and are stored in the
 configuration cache, so conventions and rules must be serializable and should hold no state.
 
 **`layoutContribution { ProjectLayoutCapture capture -> }`**, run for each project that applies the plugin, while the
@@ -753,7 +771,7 @@ it: a script, a person, or a tool that looks at the diff. Two settings make that
 | File | Keys |
 |---|---|
 | `build/test-selection.json` | `version`, `mode` (`full`/`selected`), `reason`, `base`, `head`, `indexCommit`, `units`, `unitTaskNames`, `tasks` (task path to test classes), `selectedBy` (test class to reasons), `advisoryTasks` (task path to reasons), `unmappedFiles`, `aggregator` (the path of the project whose group it is for), `scope` (the test task paths it covers; a file without it covers every task), `outsideGroupFiles` (changed files left to other groups), `unindexedClasses` (modified classes no indexed test executes), `selectedCount` (written for readers, ignored when read) |
-| `build/test-index.json` | `version`, `commit`, `built`, `tests` (test class to the task paths that ran it), `classes` (class to the test classes that executed it), `startupTests` (the test classes that were the first of a test JVM; an index without the key has none) |
+| `build/test-index.json` | `version`, `commit`, `built`, `tests` (test class to the task paths that ran it), `classes` (class to the test classes that executed it), `startupTests` (the test classes that were the first of a test JVM; an index without the key has none), `sources` (source file, relative to its source directory, to the classes of the index compiled from it; an index without the key has none) |
 | `build/test-selection-layout.json` | `version`, `projects` (those of the group), each with `path`, `dir`, `sourceDirs`, `resourceDirs`, `viewsDirs`, `assetsDirs`, `i18nDirs`, `configDirs` (the last four as the layout contributions filled them, empty without a framework's plugin), `testTasks` (`path`, `sourceDirs`, `resourceDirs`); every directory relative to the root directory |
 
 A review step may add tests or run everything; removing tests is possible but defeats the point. For example with
@@ -898,7 +916,7 @@ when it finishes, the recorder reads the agent's execution data, resets it, and 
 
 | System property | Meaning |
 |---|---|
-| `grails.test.index.dir` | The directory to write one `<test class>.exec` file per outermost test class, and the `.startup` marker of the first, to. Unset or blank: the recorder is inactive. The plugin sets it to `build/test-index/<task>` and empties that directory before the task runs. |
+| `grails.test.index.dir` | The directory to write one `<test class>.exec` file per outermost test class, and the `.startup` marker of the first, to. Unset or blank: the recorder is inactive. The plugin sets it to `build/test-index/<task>`, empties that directory before the task runs and writes the task's classpath there (`classpath.txt`). |
 | `grails.test.index.passthrough` | A file every chunk is also appended to. The plugin sets it to the task's own JaCoCo file. |
 
 Known limitations
@@ -944,10 +962,15 @@ Known limitations
   age of the index, and a full-run file changed on the base branch after the index was built (a build script, say)
   runs everything in every change build until the next index is built. What the index says about a class is still as
   of its commit; only the number of modified classes missing from it (`unindexedLimit`) forces a full run.
-- **Constants** that the compiler copies into the classes that use them, such as a Java class of
-  `static final` primitives and strings, are never executed, so no test is known to execute the class that declares
-  them: a change to it selects only the tests named after it, and is listed in the selection's `unindexedClasses` and
-  its summary. Add such a class to `fullRunPaths` when tests depend on its values.
+- **Classes with no code to run** are never executed, so no test is known to execute them: constants that the
+  compiler copies into the classes that use them, such as a Java class of `static final` primitives and strings, and an
+  annotation, whose default values the classes that read it at run time return. A change to one selects only the tests
+  named after it, and is listed in the selection's `unindexedClasses` and its summary. Add such a file to
+  `fullRunPaths` when tests depend on its values.
+- **An added source file** is matched only by the class its path names, because the index has not seen its classes:
+  one it declares under another name selects no test named after it, and, with the Grails plugins, an interceptor added
+  in a file not named after it is not recognised as one. A source file that is not in the directory of its package
+  (Groovy allows it) is matched by that name too.
 - **Grails conventions**: the view rule maps `views/<controller>/` to `<Controller>Controller` by name; a view rendered
   by another controller, or a template referenced by a path built at runtime, is only found through coverage of the
   browser tests.

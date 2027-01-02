@@ -217,7 +217,7 @@ class SelectionGroupsSpec extends TestSelectionFunctionalSpec {
         then:
         outcome(indexing, ':test') == TaskOutcome.SUCCESS
         indexing.task(':testIndex') == null
-        new File(projectDir, 'build/test-index/test').list().sort() == ['com.example.ShelfSpec.exec', 'com.example.ShelfSpec.startup']
+        new File(projectDir, 'build/test-index/test').list().sort() == ['classpath.txt', 'com.example.ShelfSpec.exec', 'com.example.ShelfSpec.startup']
 
         when:
         clearRan()

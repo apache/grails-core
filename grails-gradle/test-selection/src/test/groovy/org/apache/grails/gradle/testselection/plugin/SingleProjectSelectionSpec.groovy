@@ -94,8 +94,11 @@ class SingleProjectSelectionSpec extends TestSelectionFunctionalSpec {
         outcome(result, ':testIndex') == TaskOutcome.SUCCESS
         result.output.contains('Test index: 2 test classes over :test, 2 classes')
 
-        and: 'one execution-data file per outermost test class, the nested JUnit class folded into its outer class, and a marker of the first'
-        new File(projectDir, 'build/test-index/test').list().sort() == ['com.example.AlphaSpec.exec', 'com.example.AlphaSpec.startup', 'com.example.BetaTest.exec']
+        and: 'one execution-data file per outermost test class, the nested JUnit class folded into its outer class, a marker of the first, and the classpath of the task'
+        new File(projectDir, 'build/test-index/test').list().sort() ==
+                ['classpath.txt', 'com.example.AlphaSpec.exec', 'com.example.AlphaSpec.startup', 'com.example.BetaTest.exec']
+        new File(projectDir, 'build/test-index/test/classpath.txt').readLines().containsAll(
+                ['build/classes/groovy/main', 'build/classes/java/test'].collect { String dir -> new File(projectDir, dir).absolutePath })
 
         and: 'the JaCoCo file of the task still gets everything the tests ran'
         new File(projectDir, 'build/jacoco/test.exec').length() > 0
@@ -105,6 +108,14 @@ class SingleProjectSelectionSpec extends TestSelectionFunctionalSpec {
         index().tests == ['com.example.AlphaSpec': [':test'] as Set, 'com.example.BetaTest': [':test'] as Set]
         index().classes == ['com.example.Alpha': ['com.example.AlphaSpec'] as Set, 'com.example.Beta': ['com.example.BetaTest'] as Set]
         index().startupTests == ['com.example.AlphaSpec'] as Set
+
+        and: 'each class is filed under the source file its class file names, tests included'
+        index().sources == [
+                'com/example/Alpha.groovy': ['com.example.Alpha'] as Set,
+                'com/example/AlphaSpec.groovy': ['com.example.AlphaSpec'] as Set,
+                'com/example/Beta.groovy': ['com.example.Beta'] as Set,
+                'com/example/BetaTest.java': ['com.example.BetaTest'] as Set,
+        ]
     }
 
     void 'a selection narrows the test task to the test of the changed class'() {

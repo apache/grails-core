@@ -22,6 +22,7 @@ import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
 import org.apache.grails.gradle.testselection.index.TestIndex
 import org.apache.grails.gradle.testselection.layout.BuildLayout
+import org.apache.grails.gradle.testselection.layout.DirMatch
 import org.apache.grails.gradle.testselection.layout.ProjectLayout
 
 /**
@@ -79,6 +80,23 @@ class SelectionContext {
             return
         }
         selection.select(taskPath, test, why)
+    }
+
+    /**
+     * The classes compiled from the source file of the match, as far as the index knows them: those it files under the
+     * file ({@link TestIndex#sources}), which its class files name as their source, and the class the file's path names
+     * by the source-set convention ({@code com/example/Foo.groovy} is {@code com.example.Foo}), which is all an index
+     * knows of a file none of whose classes it recorded. Empty when the file's extension is not one of
+     * {@link SelectionSettings#sourceExtensions}.
+     */
+    Set<String> classesOf(DirMatch match) {
+        String named = match.className(settings.sourceExtensions)
+        if (!named) {
+            return Collections.<String> emptySet()
+        }
+        Set<String> classes = new TreeSet<>(index.classesIn(match.relativePath))
+        classes.add(named)
+        classes
     }
 
     /** The indexed tests named after the class. */

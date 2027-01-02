@@ -43,6 +43,7 @@ dependencies {
 
     // reads the per-test execution data files; the same JaCoCo version the build's own coverage uses
     implementation "org.jacoco:org.jacoco.core:${jacocoVersion}"
+    implementation 'org.ow2.asm:asm'
 
     // Testing - Gradle TestKit is auto-added by java-gradle-plugin
     testImplementation('org.spockframework:spock-core') { transitive = false }

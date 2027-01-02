@@ -31,14 +31,23 @@ import org.jacoco.core.data.SessionInfo
 /**
  * Turns the per-test execution data files a test run records under JaCoCo into a {@link TestIndex}.
  *
- * <p>Input layout, one directory per test task: {@code <test class FQCN>.exec}, and an empty
+ * <p>Input layout, one directory per test task: {@code <test class FQCN>.exec}, an empty
  * {@code <test class FQCN>.startup} marker for each test class that was the first of a test JVM, which becomes
- * {@link TestIndex#startupTests}. A class counts as executed by a test when any of its probes was hit. Inner classes
- * and Groovy closure classes ({@code Foo$_closure3}, {@code Foo$Bar}) fold into their outer class, test classes
- * included, because the index is class level and a change to a source file changes all of them together.</p>
+ * {@link TestIndex#startupTests}, and {@value #CLASSPATH_FILE}, the task's classpath, one file per line. A class
+ * counts as executed by a test when any of its probes was hit. Inner classes and Groovy closure classes
+ * ({@code Foo$_closure3}, {@code Foo$Bar}) fold into their outer class, test classes included, because the index is
+ * class level and a change to a source file changes all of them together.</p>
+ *
+ * <p>Each executed class is also filed under its source file in {@link TestIndex#sources}, as the class file found on
+ * the task's classpath names it (see {@link ClassSources}): a file can declare classes of other names, and more than
+ * one, so a changed file is matched to its classes through it rather than through its name. Without the classpath
+ * file, or for a class whose class file is not on it, the class is filed under no source.</p>
  */
 @CompileStatic
 class TestIndexBuilder {
+
+    /** The classpath of the test task, one file per line, which the plugin writes before the task runs. */
+    static final String CLASSPATH_FILE = 'classpath.txt'
 
     private static final String EXEC_SUFFIX = '.exec'
     private static final String STARTUP_SUFFIX = '.startup'
@@ -58,20 +67,32 @@ class TestIndexBuilder {
      */
     static TestIndex build(Map<String, File> taskDirs, String commit, Instant built) {
         TestIndex index = new TestIndex(commit: commit, built: built.truncatedTo(ChronoUnit.SECONDS).toString())
-        taskDirs.each { String taskPath, File dir ->
-            File[] files = dir.listFiles({ File f -> f.file && f.name.endsWith(EXEC_SUFFIX) } as FileFilter)
-            (files ?: new File[0]).sort { File f -> f.name }.each { File file ->
-                String test = outerClassName(file.name.substring(0, file.name.length() - EXEC_SUFFIX.length()))
-                // the same test name can run in two tasks of a project (unit and integration BookSpec): keep both
-                index.tests.computeIfAbsent(test) { new TreeSet<String>() }.add(taskPath)
-                executedClasses(file).each { String className ->
-                    index.classes.computeIfAbsent(className) { new TreeSet<String>() }.add(test)
+        ClassSources classSources = new ClassSources()
+        try {
+            taskDirs.each { String taskPath, File dir ->
+                List<File> classpath = classpathOf(dir)
+                // the source of each class this task executed, the empty string for none
+                Map<String, String> taskSources = [:]
+                File[] files = dir.listFiles({ File f -> f.file && f.name.endsWith(EXEC_SUFFIX) } as FileFilter)
+                (files ?: new File[0]).sort { File f -> f.name }.each { File file ->
+                    String test = outerClassName(file.name.substring(0, file.name.length() - EXEC_SUFFIX.length()))
+                    // the same test name can run in two tasks of a project (unit and integration BookSpec): keep both
+                    index.tests.computeIfAbsent(test) { new TreeSet<String>() }.add(taskPath)
+                    executedClasses(file).each { String className ->
+                        index.classes.computeIfAbsent(className) { new TreeSet<String>() }.add(test)
+                        String source = taskSources.computeIfAbsent(className) { String name -> classSources.sourceOf(name, classpath) ?: '' }
+                        if (source) {
+                            index.sources.computeIfAbsent(source) { new TreeSet<String>() }.add(className)
+                        }
+                    }
+                }
+                File[] markers = dir.listFiles({ File f -> f.file && f.name.endsWith(STARTUP_SUFFIX) } as FileFilter)
+                (markers ?: new File[0]).each { File marker ->
+                    index.startupTests.add(outerClassName(marker.name.substring(0, marker.name.length() - STARTUP_SUFFIX.length())))
                 }
             }
-            File[] markers = dir.listFiles({ File f -> f.file && f.name.endsWith(STARTUP_SUFFIX) } as FileFilter)
-            (markers ?: new File[0]).each { File marker ->
-                index.startupTests.add(outerClassName(marker.name.substring(0, marker.name.length() - STARTUP_SUFFIX.length())))
-            }
+        } finally {
+            classSources.close()
         }
         // a marker without execution data names a test the index does not know
         index.startupTests.retainAll(index.tests.keySet())
@@ -79,6 +100,12 @@ class TestIndexBuilder {
         // classes stay: a change to a helper or an abstract base selects the tests that ran it
         index.classes.keySet().removeAll { String name -> index.tests.containsKey(name) }
         index
+    }
+
+    /** The classpath the task wrote to its directory before it ran; empty when there is none. */
+    private static List<File> classpathOf(File dir) {
+        File listing = new File(dir, CLASSPATH_FILE)
+        listing.file ? listing.readLines('UTF-8').findAll { String line -> line.trim() }.collect { String line -> new File(line.trim()) } : []
     }
 
     /** The outer classes of every class the execution data file records a probe hit for. */
