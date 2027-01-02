@@ -95,6 +95,10 @@ class CriterionContext {
         return criteriaBuilder;
     }
 
+    ConversionService getConversionService() {
+        return conversionService;
+    }
+
     boolean isComparedAsStatement() {
         return comparedAsStatement;
     }

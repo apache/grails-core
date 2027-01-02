@@ -235,9 +235,8 @@ class RequestedJoinBulkIdentifierSpec extends GrailsDataTckSpec<GrailsDataHibern
 
     /**
      * Comparing with a subquery leaves the subquery as it was: it still has no projection and still lists the second
-     * node. Hibernate 7 adds the projection of {@code next} to it, so that it lists the third node afterwards.
+     * node. Hibernate 7 used to add the projection of {@code next} to it, so that it listed the third node afterwards.
      */
-    @PendingFeature
     @Issue('https://github.com/apache/grails-core/issues/16815')
     @Unroll
     void '#api with #shape of a subquery without a projection leaves the subquery as it was'() {

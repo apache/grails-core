@@ -5852,3 +5852,31 @@ grails:
       enabled: true
       blacklistPattern: 'transactionManager_custom'
 ----
+
+==== Functions in Where Queries on Hibernate 7
+
+Up to 8.0.2, a where query that calls a function on a property, such as `upper(name) == 'A'` or `year(created) > 2000`, failed on Hibernate 7 with `Unsupported property name criterion`. From 8.0.3 Hibernate 7 reads these queries. The functions are `lower`, `upper`, `trim`, `length`, `second`, `hour`, `minute`, `day`, `month` and `year`.
+
+* A function that is not equal to a value, as in `upper(name) != 'A'`, leaves out the rows whose `name` is `null`, as SQL does.
+* A function compared with `null`, as in `lower(name) == value` with a `null` value, is read as `is null` or `is not null`.
+* A criterion built by hand that names any other function throws an `InvalidDataAccessResourceUsageException`.
+* A `like`, `ilike` or `rlike` on the result of `length`, `second`, `hour`, `minute`, `day`, `month` or `year`, such as `year(created) ==~ '201%'`, throws a message that says the function returns a number. Compare the result with a number, or match a pattern on a text property.
+* `updateAll` and `deleteAll` with a function throw, as before. A function inside a subquery that a text property is compared with by `==`, `!=`, `>`, `>=`, `<` or `<=` does not make them throw: they compare the property with the text of the criteria object and not with the results of the subquery, so they can write every row that has a value, or none. Read the value first and compare with it.
+* Hibernate 5 is unchanged, and differs here. A `like` on a numeric function does not throw: `year(created) ==~ '202%'` matches the year as text. A function compared with a `null` value, as in `lower(name) == value`, matches no row. A criterion built by hand can also name another function that the database dialect knows.
+
+==== A Comparison with a Property That Cannot Be Resolved Is Logged
+
+With Hibernate 7, a comparison of two properties in a query, such as `eqProperty('name', 'nickname')`, `neProperty`, `gtProperty` or `name == nickname` in a where query, is left out when either property cannot be resolved, as a misspelled property or a path through an association the entity does not have. The criterion then restricts nothing, so the query returns more rows than it names. A comparison inside a subquery with a property of the enclosing query through its root alias, as `exists(Club.where { id == t.club }.property('name'))` with `def t = Team`, is left out the same way (issue https://github.com/apache/grails-core/issues/16884[#16884]). An `updateAll` or `deleteAll` with such a comparison throws and writes nothing, as it did.
+
+Results are the same as up to 8.0.2. From 8.0.3 a query that leaves a comparison out logs a warning on the `org.grails.orm.hibernate.query.PropertyComparisonCriterionHandler` logger that names the comparison, the class and the property that was not resolved.
+
+* Check the log for the warning and correct the name: fix the spelling, or name the alias or association that holds the property.
+* Remove a criterion that is not needed. Fixing one changes the rows that the query returns.
+
+==== Where Queries on Hibernate 7: Subqueries, null and Empty Lists
+
+* A `null` in an `in` list of a property that is not a collection no longer throws a `ConfigurationException` in a query. It matches no row, and a negated list that holds a `null` matches no row either, as on Hibernate 5. An empty list matches no row in a query that is read.
+* A property that is not text, compared by `>`, `>=`, `<` or `<=` with a subquery that has a projection, is now compared with the results of the subquery in a query that is read; up to 8.0.2 it threw. The subquery must return one value. **A text property is compared as before, with the text of the criteria object and not with the results of the subquery**, so such a query, `updateAll` or `deleteAll` can return or write all instances or none. `updateAll` and `deleteAll` also compare a text property with that text by `==` and `!=`, where a query compares with the results: a `!=` that lists every row but one writes every row that has a value. Where the write selects the identifiers first, as with a requested inner join on a subquery, it compares with the results. A warning is now logged. Correcting it changes results, so it is left for a release that allows that. Until then, read the value first and compare with it, as `gt('name', Book.createCriteria().get { projections { min('name') } })`.
+* A number compared by `eq`, `ne`, `in` or a comparison with all or some results with a subquery that selects text, as `inList('id', Book.where { title == '1' }.property('title'))`, now logs a warning, and the database converts one of the values. `in` and the all and some comparisons return what they did. `eq` and `ne` threw in 8.0.x and now return rows.
+* A `where` query used as a subquery is no longer changed by that use. In 8.0.x, `eq`, `ne`, `in` and the all and some comparisons added a projection to it, so that a later `list()` of the same query returned property values, and a second use under another property name selected the first property. Its `list()` now returns instances, and each use selects its own property.
+* An association compared by `eq` or `ne` with a subquery of the associated class, its subclass or its superclass, as `eq('parent', new DetachedCriteria(Node).build { eq('name', 'B') })`, is still compared with the instances, whatever the subquery projects. `updateAll` and `deleteAll` now run it too where the subquery has no projection and the comparison is a criterion of their own query, also inside `and`, `or` and `not`; up to 8.0.2 they threw. Where the only such comparison is inside a subquery or an association block, they still throw, as they do for an entity with a composite identifier. A query compares the association with the instances even when a subquery of another class has a projection; use `inList` to compare with the projected values.
