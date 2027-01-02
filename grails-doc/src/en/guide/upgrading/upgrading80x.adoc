@@ -5852,3 +5852,24 @@ grails:
       enabled: true
       blacklistPattern: 'transactionManager_custom'
 ----
+
+==== Spring Boot Finds the Auto-Configuration of GORM for Neo4j
+
+This affects only a Spring Boot application that uses GORM for Neo4j without Grails, through `grails-data-neo4j-spring-boot`. A Grails application is not affected: the GORM for Neo4j plugin, `grails-data-neo4j`, registers its datastore itself and does not use that module.
+
+Spring Boot reads the auto-configurations of a module from `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`, and no longer from `META-INF/spring.factories`. The auto-configuration of `grails-data-neo4j-spring-boot` was registered only in `META-INF/spring.factories`, so a Spring Boot application with the module on its classpath got no `Neo4jDatastore`, no `neo4jDatastoreTransactionManager` and no beans for its GORM data services, unless it imported `Neo4jAutoConfiguration` itself. An application that injected the datastore failed to start because there was no such bean. As of Grails 8.0.3 the module registers it in the imports file, so such an application gets them from its `grails.neo4j` configuration, as the Spring Boot page of the GORM for Neo4j guide describes.
+
+The auto-configuration registers the beans of the GORM data services when it creates the datastore, so a bean that Spring creates before the datastore cannot take a data service: it fails to start with a `NoSuchBeanDefinitionException`, as it did before. A component that component scanning finds is created before the datastore, also when the application imports `Neo4jAutoConfiguration`, and so is the bean of a `@Bean` method of an application that does not import it. Annotate such a component, or such a `@Bean` method, with `@DependsOn("neo4jDatastore")`, so that Spring creates the datastore first.
+
+An application that imports `Neo4jAutoConfiguration` itself, with `@Import` or `@ImportAutoConfiguration`, gets one datastore whether it keeps the import or not. It can remove the import, except in two cases:
+
+* When auto-configuration is turned off, with `spring.boot.enableautoconfiguration=false` or by a Spring Boot test slice such as `@WebMvcTest`, Spring Boot does not apply the auto-configurations it finds, and the import is the only thing that registers `Neo4jAutoConfiguration`. Keep it there.
+* The import creates the datastore before the beans of the `@Bean` methods of the class that imports it. A `@Bean` method of that class that takes a GORM data service therefore fails without the import, unless it is annotated with `@DependsOn("neo4jDatastore")`.
+
+An application that declares a `Neo4jDatastore` bean of its own keeps it, because the auto-configuration backs off when the context has one. One that builds a datastore without declaring it as a bean, or that has the module on its classpath without using GORM for Neo4j, now also gets the datastore of the auto-configuration when it starts, for the server its `grails.neo4j` configuration names, `bolt://localhost:7687` by default. That changes three of its results:
+
+* It fails to start when it cannot reach that server, also when it has no entities, because the datastore opens a transaction on the server when it is created, to set up the indexes of its entities.
+* When it builds its datastore in a component, the static GORM methods of its entities, such as `list()` and `count()`, use the datastore of the auto-configuration instead of the one it built. The auto-configuration maps the entities in the package of the application class and the packages below it, Spring creates the datastore of the auto-configuration after the components of the application, and the static methods of an entity use the datastore that was created for it last.
+* An application that also uses JDBC no longer gets the `transactionManager` of Spring Boot, because Spring Boot creates its JDBC transaction manager only when the context has no transaction manager. Its `@Transactional` methods then run in transactions of `neo4jDatastoreTransactionManager`, so a method that throws no longer rolls back what it wrote through JDBC.
+
+To keep the earlier results, exclude the auto-configuration, with `spring.autoconfigure.exclude=org.grails.datastore.gorm.neo4j.boot.autoconfigure.Neo4jAutoConfiguration` or the `exclude` attribute of `@SpringBootApplication`, or remove the module. An application that builds its datastore can also declare it as a bean instead.

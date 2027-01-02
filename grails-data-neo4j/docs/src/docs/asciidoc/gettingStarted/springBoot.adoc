@@ -59,3 +59,26 @@ class Person {
 ----
 
 To configure GORM for Neo4j within Spring Boot create an `application.yml` file and populate your <<configurationOptions,configuration>> options within it.
+
+Spring Boot finds the auto-configuration of GORM for Neo4j on the classpath, so the application imports nothing: with `EnableAutoConfiguration`, or `SpringBootApplication`, it gets a `Neo4jDatastore` built from these options, its `neo4jDatastoreTransactionManager`, and a bean for each GORM data service. An application that declares a `Neo4jDatastore` bean of its own keeps it, and GORM declares none.
+
+GORM registers the beans of the data services when it creates the `neo4jDatastore` bean, and Spring creates the components of the application, and the beans of its `@Bean` methods, before it. A component or a `@Bean` method that takes a data service is therefore annotated with `@DependsOn("neo4jDatastore")`, so that the datastore is created first. Here `PersonService` is a GORM data service for `Person`:
+
+[source,groovy]
+----
+import org.springframework.context.annotation.DependsOn
+import org.springframework.stereotype.Component
+
+@Component
+@DependsOn('neo4jDatastore')
+class PersonReport {
+
+    final PersonService personService
+
+    PersonReport(PersonService personService) {
+        this.personService = personService
+    }
+}
+----
+
+Without it, the application fails to start with a `NoSuchBeanDefinitionException` for the data service.
