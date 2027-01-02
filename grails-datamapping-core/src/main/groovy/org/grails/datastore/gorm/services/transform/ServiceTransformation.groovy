@@ -57,6 +57,7 @@ import org.springframework.transaction.PlatformTransactionManager
 
 import grails.gorm.services.Service
 import grails.gorm.transactions.NotTransactional
+import grails.gorm.transactions.ReadOnly
 import grails.gorm.transactions.Transactional
 import org.apache.grails.common.compiler.GroovyTransformOrder
 import org.grails.datastore.gorm.GormEnhancer
@@ -281,14 +282,18 @@ class ServiceTransformation extends AbstractTraitApplyingGormASTTransformation i
             weaveTraitWithGenerics(impl, getTraitClass(), targetDomainClass)
 
             // Auto-inherit datasource from domain class's mapping if the service
-            // does not already have an explicit @Transactional(connection=...)
+            // does not name a connection itself with @Transactional or @ReadOnly
             if (targetDomainClass != ClassHelper.OBJECT_TYPE) {
                 def domainConnection = resolveDomainDatasource(targetDomainClass)
                 if (domainConnection != null
                         && ConnectionSource.DEFAULT != domainConnection
                         && ConnectionSource.ALL != domainConnection) {
-                    if (!hasExplicitConnectionAnnotation(classNode)) {
+                    final namedConnection = findNamedConnection(classNode)
+                    if (namedConnection == null) {
                         applyDomainConnectionToService(classNode, impl, domainConnection)
+                    } else if (isAbstractClass) {
+                        // the implementation inherits a transaction manager that Spring sets to the default one
+                        generateConnectionAwareTransactionManager(impl, namedConnection)
                     }
                 }
             }
@@ -514,12 +519,15 @@ class ServiceTransformation extends AbstractTraitApplyingGormASTTransformation i
             }
             def call = (MethodCallExpression) stmtExpr
             def methodName = call.methodAsString
-            if ('datasource' == methodName || 'connection' == methodName || 'connections' == methodName) {
+            if (methodName in ['datasource', 'datasources', 'connection', 'connections']) {
                 def args = call.arguments
                 if (args instanceof ArgumentListExpression) {
                     def argExprs = ((ArgumentListExpression) args).expressions
                     if (!argExprs.isEmpty() && argExprs[0] instanceof ConstantExpression) {
                         return ((ConstantExpression) argExprs[0]).value?.toString()
+                    }
+                    if (!argExprs.isEmpty() && argExprs[0] instanceof ListExpression) {
+                        return extractDatasourceFromList((ListExpression) argExprs[0])
                     }
                 }
             }
@@ -527,16 +535,35 @@ class ServiceTransformation extends AbstractTraitApplyingGormASTTransformation i
         return null
     }
 
-    private static boolean hasExplicitConnectionAnnotation(ClassNode classNode) {
-        def ann = findAnnotation(classNode, Transactional)
-        if (ann != null) {
-            def connection = ann.getMember('connection')
-            if (connection instanceof ConstantExpression) {
-                def value = ((ConstantExpression) connection).value?.toString()
-                return value != null && !value.isEmpty()
-            }
+    /**
+     * Finds the data source that GORM methods called without a connection use for a domain class
+     * that lists its data sources: the default one when it is in the list, otherwise the first one.
+     *
+     * @param list The data sources of the domain class
+     * @return The data source, or {@code null} when the list is empty or not all names are constants
+     */
+    private static String extractDatasourceFromList(ListExpression list) {
+        if (!list.expressions || !list.expressions.every { it instanceof ConstantExpression }) {
+            return null
         }
-        return false
+        final names = list.expressions.collect { ((ConstantExpression) it).value?.toString() }
+        if (ConnectionSource.DEFAULT in names || ConnectionSource.ALL in names) {
+            return ConnectionSource.DEFAULT
+        }
+        return names.first()
+    }
+
+    /**
+     * Finds the connection that a service names, as the {@code connection} or the {@code value} of
+     * {@code @Transactional} or {@code @ReadOnly}. When a service has both annotations,
+     * {@code @Transactional} decides, as in {@link TransactionalTransform#findTransactionalAnnotation}.
+     *
+     * @param classNode The service
+     * @return The name of the connection, or {@code null} when the service does not name one
+     */
+    private static Expression findNamedConnection(ClassNode classNode) {
+        final ann = findAnnotation(classNode, Transactional) ?: findAnnotation(classNode, ReadOnly)
+        [ann?.getMember('connection'), ann?.getMember('value')].find { it?.text }
     }
 
     private static void applyDomainConnectionToService(ClassNode classNode, ClassNode implClass, String connectionName) {
@@ -564,11 +591,11 @@ class ServiceTransformation extends AbstractTraitApplyingGormASTTransformation i
 
     /**
      * Generates a {@code getTransactionManager()} method on the impl class that resolves the
-     * transaction manager for the inherited connection source. This mirrors the logic in
+     * transaction manager for the connection that the service inherits or names. This mirrors the logic in
      * {@link org.grails.datastore.gorm.transactions.transform.TransactionalTransform#weaveTransactionManagerAware}
      * for classes implementing the {@link org.grails.datastore.mapping.services.Service} trait.
      */
-    private static void generateConnectionAwareTransactionManager(ClassNode implClass, ConstantExpression connectionExpr) {
+    private static void generateConnectionAwareTransactionManager(ClassNode implClass, Expression connectionExpr) {
         // Remove any existing getTransactionManager() that was added without connection awareness
         implClass.getMethods('getTransactionManager').each {
             implClass.removeMethod(it)

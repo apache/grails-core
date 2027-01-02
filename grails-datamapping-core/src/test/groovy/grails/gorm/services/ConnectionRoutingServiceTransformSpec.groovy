@@ -18,12 +18,14 @@
  */
 package grails.gorm.services
 
+import grails.gorm.transactions.ReadOnly
 import grails.gorm.transactions.Transactional
 import org.grails.datastore.gorm.services.Implemented
 import org.grails.datastore.gorm.services.implementers.DeleteImplementer
 import org.grails.datastore.gorm.services.implementers.FindAndDeleteImplementer
 import org.grails.datastore.gorm.services.implementers.FindOneImplementer
 import org.grails.datastore.gorm.services.implementers.SaveImplementer
+import org.grails.datastore.mapping.core.connections.ConnectionSource
 import spock.lang.Specification
 
 /**
@@ -593,4 +595,126 @@ class TxItem {
         impl.getAnnotation(Transactional).connection() == 'secondary'
     }
 
+    void 'test a service gets connection #connection from a domain mapped with #mapping'() {
+        when: 'a service names no connection and its domain lists its data sources'
+        final service = new GroovyClassLoader().parseClass("""
+import grails.gorm.annotation.Entity
+import grails.gorm.services.Service
+
+@Service(ListItem)
+abstract class ListItemService {
+
+    abstract ListItem save(ListItem item)
+}
+
+@Entity
+class ListItem {
+
+    String name
+
+    static mapping = {
+        $mapping
+    }
+}
+""")
+
+        and: 'the generated implementation is loaded'
+        final impl = service.classLoader.loadClass('$ListItemServiceImplementation')
+
+        then: 'it has the connection that GORM methods of the domain use without a connection'
+        (impl.getAnnotation(Transactional)?.connection() ?: null) == connection
+
+        where:
+        mapping                                                     || connection
+        "datasources(['secondary'])"                                || 'secondary'
+        "datasources(['secondary', 'other'])"                       || 'secondary'
+        "connections(['secondary'])"                                || 'secondary'
+        "datasources(['secondary', '${ConnectionSource.DEFAULT}'])" || null
+        "datasources(['${ConnectionSource.DEFAULT}', 'secondary'])" || null
+        "datasources(['ALL'])"                                      || null
+        'datasources([])'                                           || null
+        "datasources(['second' + 'ary'])"                           || null
+    }
+
+    void 'test a service with #annotation keeps its connection when its domain is mapped with #mapping'() {
+        when: 'a service names a connection and its domain names another one'
+        final service = new GroovyClassLoader().parseClass("""
+import grails.gorm.annotation.Entity
+import grails.gorm.services.Service
+import grails.gorm.transactions.ReadOnly
+import grails.gorm.transactions.Transactional
+
+@Service(NamedConnectionItem)
+$annotation
+abstract class NamedConnectionItemService {
+
+    abstract NamedConnectionItem get(Serializable id)
+}
+
+@Entity
+class NamedConnectionItem {
+
+    String name
+
+    static mapping = {
+        $mapping
+    }
+}
+""")
+
+        and: 'the annotation that the generated implementation takes its connection from is read'
+        final impl = service.classLoader.loadClass('$NamedConnectionItemServiceImplementation')
+        final transactional = impl.getAnnotation(Transactional) ?: impl.getAnnotation(ReadOnly)
+
+        then: 'it has the connection of the service and not that of the domain'
+        'auditing' in [transactional.connection(), transactional.value()]
+        transactional.connection() != 'lookup'
+
+        where:
+        [annotation, mapping] << [
+                [
+                        "@ReadOnly('auditing')",
+                        "@ReadOnly(connection = 'auditing')",
+                        "@Transactional('auditing')",
+                        "@Transactional(connection = 'auditing')"
+                ],
+                ["datasource 'lookup'", "datasources(['lookup', 'auditing'])"]
+        ].combinations()
+    }
+
+    void 'test a service with #annotation gets the connection of its domain'() {
+        when: 'a service has a transactional annotation that names no connection'
+        final service = new GroovyClassLoader().parseClass("""
+import grails.gorm.annotation.Entity
+import grails.gorm.services.Service
+import grails.gorm.transactions.ReadOnly
+import grails.gorm.transactions.Transactional
+
+@Service(UnnamedConnectionItem)
+$annotation
+abstract class UnnamedConnectionItemService {
+
+    abstract UnnamedConnectionItem get(Serializable id)
+}
+
+@Entity
+class UnnamedConnectionItem {
+
+    String name
+
+    static mapping = {
+        datasources(['lookup', 'auditing'])
+    }
+}
+""")
+
+        and: 'the generated implementation is loaded'
+        final impl = service.classLoader.loadClass('$UnnamedConnectionItemServiceImplementation')
+
+        then: 'it has the first connection of the domain'
+        impl.getAnnotation(Transactional).connection() == 'lookup'
+
+        where:
+        annotation << ['@ReadOnly', "@ReadOnly('')", '@Transactional', "@Transactional(connection = '')"]
+    }
 }

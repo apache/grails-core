@@ -137,6 +137,35 @@ class DatastoreServiceMethodInvokingFactoryBeanSpec extends Specification {
         exception.message.contains("service [${DomainService.name}]")
     }
 
+    void 'domain class mapping to #datasources uses connection #connection'() {
+        given:
+        final defaultDatastore = Mock(MultipleConnectionSourceCapableDatastore)
+        final mappingContext = Mock(MappingContext)
+        final entity = Mock(PersistentEntity)
+        final classMapping = Mock(ClassMapping)
+        final resolvedDatastore = Mock(Datastore)
+        final factory = new DatastoreServiceMethodInvokingFactoryBean(DomainService)
+
+        and:
+        defaultDatastore.mappingContext >> mappingContext
+        mappingContext.getPersistentEntity(SampleDomain.name) >> entity
+        entity.mapping >> classMapping
+        classMapping.mappedForm >> new Entity(datasources: datasources)
+        defaultDatastore.getDatastoreForConnection('first') >> resolvedDatastore
+
+        expect:
+        factory.resolveEffectiveDatastore(defaultDatastore).is(connection == ConnectionSource.DEFAULT ? defaultDatastore : resolvedDatastore)
+
+        where:
+        datasources                                   || connection
+        ['first', 'second']                           || 'first'
+        ['first', ConnectionSource.DEFAULT]           || ConnectionSource.DEFAULT
+        ['first', 'second', ConnectionSource.DEFAULT] || ConnectionSource.DEFAULT
+        [ConnectionSource.DEFAULT, 'first']           || ConnectionSource.DEFAULT
+        ['first', ConnectionSource.ALL]               || ConnectionSource.DEFAULT
+        [ConnectionSource.ALL]                        || ConnectionSource.DEFAULT
+    }
+
     void "transactional DEFAULT connection does not override default datastore"() {
         given:
         MultipleConnectionSourceCapableDatastore defaultDatastore = Mock(MultipleConnectionSourceCapableDatastore)
