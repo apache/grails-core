@@ -1,0 +1,316 @@
+////
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+https://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+////
+
+An application does most of the work of its start on one thread, the thread that starts it. The settings on this page hand parts of that work to threads of their own, which do it while the thread that starts the application goes on with the rest of the start. They complement <<deploymentAot,ahead-of-time processing>> and <<deploymentAotCache,ahead-of-time caching>>, which move work from the start to the build. They take effect wherever the application starts: under `./gradlew bootRun` in development as well as from its executable archive or in a servlet container.
+
+*Every setting on this page is off by default.* An application that turns none of them on does this work on the thread that starts it. Each section below says what the setting asks of the application; turn a setting on only once the application meets that.
+
+[cols="3,2,1,4",options="header"]
+|===
+|Setting |Module |Default |What it does
+
+|<<backgroundInit,A `bootstrapExecutor` bean and beans marked for background initialization>>
+|Spring Framework
+|No bean is marked
+|Spring creates each marked bean on the executor while the thread that starts the application creates the other beans.
+
+|<<asyncBootstrap,`grails.gorm.hibernate.asyncBootstrap`>>
+|GORM for Hibernate 5 and GORM for Hibernate 7
+|`false`
+|The domain classes are mapped, and the session factory of each data source is built, on threads of their own.
+
+|<<metaClassWarmup,`grails.groovy.metaClassWarmup`>>
+|Grails
+|`false`
+|The Groovy metaclasses of the artefact classes are created on up to four threads of their own.
+
+|<<parseChangeLogsInBackground,`grails.plugin.databasemigration.parseChangeLogsInBackground`>>
+|Database migration plugin
+|`false`
+|The change logs of the update on start are parsed on a thread of their own from when their data source is created.
+|===
+
+Grails also leaves out some work of every start without a setting, such as Groovy's lookup of custom metaclasses. `grails.groovy.customMetaClassLookup`, listed in <<builtInOptions,Built-in Properties>>, only keeps that lookup on for an application that needs it.
+
+=== Choosing What to Turn On
+
+Measure before turning anything on. The startup report of the `grails-startup-progress` module, described in <<startupProgress,Watching the Application Start>>, lists how long each stage of the start took, the beans that took longest to create, and the tasks the framework and the application reported, and so shows which of the work on this page the start spends its time on:
+
+* `Mapping the domain classes` and `Building the session factory of data source [<name>]` are reported as tasks of the thread that starts the application when `grails.gorm.hibernate.asyncBootstrap` is off. When they take a large part of the start, that setting is the one to try first.
+* `Reading the change logs`, a task within the update on start of the database migration plugin, `Running database migrations`, is mostly the parsing that `grails.plugin.databasemigration.parseChangeLogsInBackground` moves to another thread. It is worth turning on in an application that updates its database on start and has many Groovy change logs.
+* The creation of the metaclasses is not reported without `grails.groovy.metaClassWarmup`, since it is spread over the reading of the artefacts' static properties and the mapping of the domain classes. It is worth trying in an application with thousands of artefact classes.
+* A bean high in the slowest beans that no other bean needs while the start goes on is a candidate for background initialization.
+
+Turn the settings on one at a time and compare the reports. Work the start never waits for takes nothing from the time the start takes, while work the start waits for saves only the part of it that ran before the wait began. The `waits` of the report, and its `waitedMillis`, say how long the start waited for each, and `elapsedMillis` how long the start took (see <<startupProgressParallel,Work Running in Parallel>>). A setting whose work the start waits for from the moment it begins saves nothing, and only takes processor time from the rest of the start.
+
+=== Checking That a Setting Is in Use
+
+Each setting shows its work in the startup report as the work of a thread other than the one that starts the application: on the progress page, in a lane of that thread, and in the JSON report under `parallel.tasks`, with the name of the thread in `thread`:
+
+[cols="2,3,3",options="header"]
+|===
+|Setting |Task or bean in the report |Thread
+
+|A bean created in the background
+|The bean's name, with a `kind` of `BEAN`
+|A thread of the `bootstrapExecutor` bean
+
+.2+|`grails.gorm.hibernate.asyncBootstrap`
+|`Mapping the domain classes`
+|`hibernate-bootstrap-mapping-context`
+
+|`Building the session factory of data source [<name>]`
+|A thread of the `bootstrapExecutor` bean, or `hibernate-bootstrap-<name>` when the application context has none
+
+|`grails.groovy.metaClassWarmup`
+|`Creating the metaclasses of the artefact classes`, with an item for each class
+|`grails-metaclass-warmup-1`, `grails-metaclass-warmup-2` and so on
+
+|`grails.plugin.databasemigration.parseChangeLogsInBackground`
+|`Parsing the change logs`, or `Parsing the change logs of dataSource_<name>` for a data source other than the default one
+|`database-migration-changelog-dataSource`, or `database-migration-changelog-dataSource_<name>`
+|===
+
+When the work of a setting is reported as a task of the thread that starts the application, or not at all, the setting is off, or the work was done on the starting thread for one of the reasons its section gives under _When It Falls Back_. Without the `grails-startup-progress` module, the `startup` endpoint of Spring Boot Actuator, when the application records its start for it, lists the same tasks as `grails.startup.task` steps, each tagged with its `description` and the `thread` it ran on.
+
+[[backgroundInit]]
+=== Creating Beans in the Background
+
+Spring Framework can create a singleton bean on another thread while the thread that starts the application goes on creating the others. It does so for each bean marked for background initialization, on the executor the application context has under the name `bootstrapExecutor`. A bean declared in `grails-app/conf/spring/resources.groovy` is marked through its bean definition, and a bean of a configuration class with `@Bean(bootstrap = Bean.Bootstrap.BACKGROUND)`:
+
+[source,groovy]
+.grails-app/conf/spring/resources.groovy
+----
+import org.springframework.core.task.SimpleAsyncTaskExecutor
+
+beans = {
+    bootstrapExecutor(SimpleAsyncTaskExecutor, 'bootstrap-')
+    reportCache(ReportCache) { bean ->
+        bean.beanDefinition.backgroundInit = true
+    }
+}
+----
+
+[cols="1,4"]
+|===
+|Setting
+|A bean named `bootstrapExecutor` that is a `java.util.concurrent.Executor`, and the beans marked for background initialization. Spring Boot gives its `applicationTaskExecutor` bean the name `bootstrapExecutor` as well, when the application context has that bean and no `bootstrapExecutor` of its own.
+
+|Default
+|No bean is marked.
+
+|Module
+|Spring Framework
+|===
+
+==== When It Helps
+
+A bean that takes long to create, such as one that fills a cache or connects to a remote service as it is created, and that no other bean needs while the start goes on. The thread that starts the application creates the other beans meanwhile, and waits for the beans created in the background once it has created every other singleton. A bean that needs a bean being created in the background, as it is created itself, waits for it at that point, and the time saved is then only what the background thread did before then.
+
+==== What the Application Must Not Do
+
+A bean created in the background is created at the same time as the beans the thread that starts the application goes on creating, so its creation must not depend on the order in which the beans of the application context are created, such as on something another bean sets up as it is created. The beans it names in `dependsOn`, and its factory bean, are created on the thread that starts the application before the bean is handed to the executor; the beans it is given as it is created are created on the executor's thread.
+
+==== When Its Work Fails
+
+Spring waits for the beans created in the background once it has created the other singletons, and a failure to create one stops the startup with the exception its creation threw, on the thread that starts the application. A bean that needs it earlier meets the failure when it asks for it.
+
+==== When It Falls Back
+
+Without a `bootstrapExecutor` bean, a bean marked for background initialization is created on the thread that starts the application, as any other bean is.
+
+==== On the Startup Progress Page
+
+Each bean created in the background is shown in the lane of the thread that created it, with its name. Spring does not report the start waiting for these beans, so the page takes the wait to have lasted from when the thread that starts the application had created every other bean until the last of them was created.
+
+[[asyncBootstrap]]
+=== Mapping the Domain Classes and Building the Session Factories in the Background
+
+GORM for Hibernate starts in three steps, each on a single thread: GORM maps the domain classes, reading their `mapping` and `constraints` blocks; GORM and Hibernate build the mapping metadata from that mapping; and Hibernate builds the session factory of each data source from the metadata, creating its persisters and their SQL and, depending on `dataSource.dbCreate`, creating, updating or validating the schema. With `grails.gorm.hibernate.asyncBootstrap`, the Hibernate plugin maps the domain classes on a thread of its own from when it registers its beans, while the application context goes on reading its bean definitions, and the session factory of each data source is built on another thread from when the datastore is created, while the application context goes on creating its other beans:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    gorm:
+        hibernate:
+            asyncBootstrap: true
+----
+
+[cols="1,4"]
+|===
+|Setting
+|`grails.gorm.hibernate.asyncBootstrap`. A data source other than the default one sets its own value with `dataSources.<name>.hibernate.asyncBootstrap`. The top-level `hibernate.asyncBootstrap` is not read.
+
+|Default
+|`false`
+
+|Module
+|GORM for Hibernate 5 and GORM for Hibernate 7, whose configuration reference lists the setting in the GORM for link:{hibernate7Guide}index.html#asyncBootstrap[Hibernate 7] and link:{hibernate5Guide}index.html#asyncBootstrap[Hibernate 5] guides.
+|===
+
+The mapping metadata is still built on the thread that creates the datastore, which waits for the mapping, so the mapping of every domain class is complete when the datastore is created, as without the setting. The application context waits for the session factories once it has created its singleton beans, so the application starts with the same datastore as without the setting, and the schema is in place before the application context is refreshed: before the `BootStrap` classes, the `ContextRefreshedEvent` listeners and the update on start of the database migration plugin run.
+
+==== When It Helps
+
+The time saved is the time the start spends on other work while the domain classes are mapped and the session factories built: the mapping overlaps the reading of the bean definitions, and the builds overlap the creation of the beans the application context creates after the datastore. Each data source has a session factory, and so does each tenant in `DATABASE` multi-tenancy. Their metadata is built one after the other, and their session factories at the same time.
+
+A bean that uses the session factory as it is created waits for the build at that point, and the overlap ends there: one that queries the database in its constructor, or in an `afterPropertiesSet` or `@PostConstruct` method, and one that begins a transaction with the Hibernate transaction manager, `transactionManager`, which opens a session. The common case is Quartz with a JDBC job store: Spring's `SchedulerFactoryBean`, given a transaction manager as Spring Boot's Quartz auto-configuration gives it one with `spring.quartz.job-store-type: jdbc`, and as the Grails Quartz plugin gives it `transactionManager` with `quartz.jdbcStore: true`, registers its jobs and triggers in a transaction as it is created. To keep the overlap, give the scheduler a transaction manager of its own data source, such as a `DataSourceTransactionManager`, which Spring Boot's Quartz auto-configuration uses when the bean is annotated with `@QuartzTransactionManager`, or have such a bean do its work once the application has started, for example from an `ApplicationReadyEvent` listener. The startup report names the bean the start was creating when it began to wait, which points to such a bean.
+
+With `DISCRIMINATOR` multi-tenancy the datastore registers a listener with each session factory as it is created, and with `SCHEMA` multi-tenancy it creates the schema of each tenant on the database of the default session factory, so in both modes it waits for each session factory as it is created, and the setting saves only the time of mapping the domain classes.
+
+==== What the Application Must Not Do
+
+* The `mapping` and `constraints` blocks of the domain classes, and the closures of `grails.gorm.default.mapping` and `grails.gorm.default.constraints`, must not look up beans of the application context. With the setting they run before the application context has created its beans, and a bean looked up from there would be created before the application context has registered the post-processors that process it. An application whose blocks look up beans leaves the setting off.
+* Code that runs while a session factory is built, such as a Hibernate `Integrator` or `SessionFactoryObserver`, must use the session factory it is given. A call to the session factory of the datastore from the thread that is building it fails with an `IllegalStateException`, since it would wait for itself.
+* The schema management of `dataSource.dbCreate` runs on the background thread, at the same time as the creation of the beans created after the datastore. A bean that changes the schema as it is created, such as a `SpringLiquibase` bean, is no longer ordered before or after it; let only one of the two manage the schema.
+
+==== When Its Work Fails
+
+The thread that starts the application meets the failure with the exception the other thread threw:
+
+* A failure to map the domain classes stops the startup when the datastore is created, with the exception the mapping threw.
+* A failure to build a session factory stops the startup once the application context has created its singleton beans, before it is refreshed, with the exception Hibernate threw. A bean that uses the session factory before then meets the failure there.
+* A `mapping` or `constraints` block that looks up a bean whose creation waits for the thread that creates the datastore stops the startup with an `IllegalStateException` that says so, rather than leaving the two threads waiting for each other.
+
+==== When It Falls Back
+
+* The domain classes are mapped in the background only when `grails.gorm.hibernate.asyncBootstrap` itself is set. A data source that sets only `dataSources.<name>.hibernate.asyncBootstrap` has its session factory built in the background, and the domain classes are mapped on the thread that creates the datastore.
+* The datastore uses the mapping made in the background only when it was made from what the datastore is built from: the same domain classes, the same `grails.gorm.default.mapping`, `grails.gorm.default.constraints` and `grails.gorm.default.nullable`, the same multi-tenancy mode and the same custom types. Otherwise it maps the domain classes again on the thread that creates it, once the thread of the first mapping has ended. It does so as well when the application or a plugin declares its own `hibernateConnectionSourceFactory` or `hibernateDatastore` bean.
+* Nothing is mapped in the background while the application is processed ahead of time, or when it runs on what that generated.
+* A session factory the `bootstrapExecutor` bean refuses to build is built on the thread that creates the datastore.
+* A `hibernate.configClass` that overrides `buildSessionFactory()` without calling the inherited method builds the session factory its own way, and the setting has no effect on it.
+* A data source added to the datastore once the application is running is built before the call that adds it returns.
+
+==== On the Startup Progress Page
+
+The mapping is shown as the task `Mapping the domain classes` in the lane of the thread `hibernate-bootstrap-mapping-context`. The build of each session factory is shown as the task `Building the session factory of data source [<name>]` in the lane of the thread it is built on: a thread of the `bootstrapExecutor` bean, when the application context has one, and otherwise a daemon thread of its own, named `hibernate-bootstrap-` followed by the name of the data source, which ends with the build. The start waiting for the mapping, when the datastore is created, and for a session factory is shown as a wait, with the bean the waiting thread was creating. Without the setting, the same two tasks are shown as tasks of the thread that starts the application, so the report tells how long they take before the setting is turned on.
+
+[[metaClassWarmup]]
+=== Creating the Metaclasses of the Artefacts in the Background
+
+Groovy creates a metaclass for a class the first time the class is used dynamically, and an application uses the metaclasses of its artefact classes as it starts: to read their static properties, such as the `transactional` property of a service or the `mapping` of a domain class, and to map its domain classes. Creating a metaclass loads the classes its methods and properties name, introspects the class as a bean and indexes its methods. With `grails.groovy.metaClassWarmup`, the application creates these metaclasses on a few threads of their own while it starts, so that the thread that starts it finds them created:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    groovy:
+        metaClassWarmup: true
+----
+
+Like any setting, it can also be given as a system property, such as `-Dgrails.groovy.metaClassWarmup=true`, or as the environment variable `GRAILS_GROOVY_METACLASSWARMUP`.
+
+[cols="1,4"]
+|===
+|Setting
+|`grails.groovy.metaClassWarmup`
+
+|Default
+|`false`
+
+|Module
+|Grails, which lists the setting in <<builtInOptions,Built-in Properties>>.
+|===
+
+As soon as the application has found its artefact classes, before it loads its plugins, it hands them to the threads, which create the metaclasses in the order the application needs them: first those of the artefact classes the plugins provide, once the plugins are loaded, then those of the application's, with the domain classes last. The application never waits for the threads: a metaclass it needs before they have created it, it creates itself, and Groovy creates one metaclass for each class, whichever thread asks for it first. There are half as many threads as the JVM may use processors, at least one and at most four. They are daemon threads in the thread group of the thread that starts the application, so that the bean information the JDK keeps for each thread group is shared with it, and they have its context class loader. They stop once the application context is refreshed, or when it closes or fails to start: each finishes the class it is on, the start waits for that, and the metaclasses not created by then are created when they are first needed.
+
+Creating a metaclass loads and links the class, its superclasses and interfaces, and the classes its methods and fields name, but initializes none of them: the static initializers of the artefact classes still run on the thread that starts the application, when it first uses each class. A metaclass the threads create is the one the application would have created, of the kind the metaclass creation handle in use creates, such as an `ExpandoMetaClass` after `ExpandoMetaClass.enableGlobally()`. Methods and properties a plugin adds in `doWithDynamicMethods`, or an application adds through `metaClass`, are added as they are without the setting, and a metaclass the threads created before the creation handle was replaced is replaced as any other.
+
+==== When It Helps
+
+In an application with thousands of artefact classes, creating their metaclasses one after the other takes a noticeable part of the start. The threads create them while the thread that starts the application loads the plugins, reads the bean definitions and creates beans, so that thread finds the metaclasses it needs later created already. The threads take processor time the application would otherwise have had to itself while it starts, so on a machine with few processors the setting saves less.
+
+==== What the Application Must Not Do
+
+* No enum named in the value of an annotation of an artefact class, or of one of its methods, may have a static initializer that needs a class of the application whose own static initializer needs the enum. Creating a metaclass reads those annotations, which initializes the enums, so with the setting such an enum is initialized on one of the threads, and two threads that each initialize one of the two classes can stop the start. The explicit `BeanInfo` class and the custom metaclass of an artefact class, if it has either, are initialized on one of the threads in the same way.
+* The `Application` class must not override `classes()`, or the `packageNames()` and `packages()` methods the inherited `classes()` calls, with code that needs a plugin to have been loaded, or something a plugin sets up as it loads. To find its artefact classes early, the application calls these methods before it loads its plugins, where without the setting it first calls them once the plugins are loaded and the artefact classes they provide are registered. An application class that does so leaves the setting off.
+
+==== When Its Work Fails
+
+The threads never fail the start themselves. A class whose metaclass they cannot create, such as one whose methods name a class that is missing from the class path, is left to the application, which meets the same failure, and logs the same warnings, when it needs the metaclass, as it does without the setting. The threads log what they could not do at debug level only. An enum whose static initializer fails on one of the threads is met by the application as a class that could not be initialized, with that failure as the cause.
+
+==== When It Falls Back
+
+* A metaclass the application needs before the threads have created it, and every metaclass not created when the threads stop, is created on the thread that needs it.
+* When the JVM cannot start the threads, the application starts without them.
+* Nothing is started in unit tests, which do not start an application, while the application is processed ahead of time, when it runs on what that generated, or in a native image.
+
+==== On the Startup Progress Page
+
+Each thread is shown in a lane of its own, `grails-metaclass-warmup-1`, `grails-metaclass-warmup-2` and so on, with the task `Creating the metaclasses of the artefact classes` and an item for each class. When the application context is refreshed while a thread is still creating a metaclass, the start waiting for it to finish is shown as a wait.
+
+[[parseChangeLogsInBackground]]
+=== Parsing the Change Logs in the Background
+
+The update on start of the database migration plugin reads the change logs of a data source, parsing every Groovy change log, on the thread that starts the application once the application context is refreshed, and then runs the change sets that are left. With `grails.plugin.databasemigration.parseChangeLogsInBackground`, the change logs are parsed on a thread of their own from when the data source they update is created, while the application context goes on creating its beans, and the update takes them once the context is refreshed:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    plugin:
+        databasemigration:
+            updateOnStart: true
+            parseChangeLogsInBackground: true
+----
+
+[cols="1,4"]
+|===
+|Setting
+|`grails.plugin.databasemigration.parseChangeLogsInBackground`. Like the other settings of the update on start, it is set for each data source, as `grails.plugin.databasemigration.<data source name>.parseChangeLogsInBackground` for a data source other than the default one, or once for all of them with `updateAllOnStart`.
+
+|Default
+|`false`
+
+|Module
+|The database migration plugin, whose configuration lists the setting in the GORM for link:{hibernate7Guide}index.html#parseChangeLogsInBackground[Hibernate 7] and link:{hibernate5Guide}index.html#parseChangeLogsInBackground[Hibernate 5] guides.
+|===
+
+Only the parsing moves. The update still runs on the thread that starts the application, at the point of the start it runs at without the setting, so it is still done before the `BootStrap` classes run, and the migration callbacks still run on that thread. The change logs are parsed as the update parses them, with its parameters, contexts and labels, and with a connection of the data source, which the parsing thread holds until it is done, to tell which database it is; no table is read or changed, Liquibase's own included. A data source is created once GORM has created its datastore, or once its bean is, whichever is first.
+
+==== When It Helps
+
+In an application with many Groovy change logs, most of the time the update on start takes goes to parsing them. With the setting, the parsing overlaps the creation of the beans the application context creates after the data source. When the update begins before the parsing is done, it waits for it before it takes a connection of its own, so the time saved is what the parsing did before then.
+
+==== What the Application Must Not Do
+
+* The Groovy change logs must not look up the beans of the application context, nor read, other than as change log parameters, what the application changes while it starts, such as a system property it sets: with the setting, the code of a change log runs while the application context is still creating its beans.
+* The migration callbacks must not set change log parameters for the change logs to be parsed with. The change logs are parsed before the migration callbacks run, as they are whenever the start is recorded, such as by the startup progress page: `onStartMigration` is given a `Liquibase` instance whose change log, `getDatabaseChangeLog()`, is parsed already, and the update runs the change sets as the callback leaves them. A change log parameter the callback sets on the `Liquibase` instance reaches the change sets, but no longer changes how they are parsed. An application whose callbacks rely on that leaves the setting off.
+
+==== When Its Work Fails
+
+A failure to parse the change logs in the background does not stop the start by itself: the update parses them again, on the thread that starts the application and as it does without the setting, so that it fails, if it does, with the exception it fails with without the setting.
+
+==== When It Falls Back
+
+The update parses the change logs itself, on the thread that starts the application and as it does without the setting, when it cannot tell that it would parse them the same:
+
+* when parsing them in the background failed
+* when the update is not the plugin's own, or is configured otherwise than the change logs were parsed with, such as when the application declares its own `grailsLiquibaseFactory` bean
+* when the data source of the update is not the one the change logs were parsed with, such as a data source that is wrapped once it is created
+* when a system property the change logs looked up as a change log parameter, or the `changelogProperties` of the configuration, changed once they were parsed
+* when the thread that starts the application has another context class loader than when the parsing began
+* when the parsing waits for a lock the thread that starts the application holds
+
+Nothing is parsed in the background for a data source that is not created before its update, or while the application is processed ahead of time or runs on what that generated.
+
+==== On the Startup Progress Page
+
+The parsing is shown as the task `Parsing the change logs`, or `Parsing the change logs of dataSource_<name>` for a data source other than the default one, in the lane of its thread, `database-migration-changelog-dataSource` or `database-migration-changelog-dataSource_<name>`, and in red, with its exception, when it failed. The update waiting for it, before the update begins, is shown as a wait of the thread that starts the application. When the update takes the change logs parsed in the background, its own `Reading the change logs` task no longer parses them.
