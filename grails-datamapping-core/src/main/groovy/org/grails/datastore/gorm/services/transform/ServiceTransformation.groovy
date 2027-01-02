@@ -288,8 +288,12 @@ class ServiceTransformation extends AbstractTraitApplyingGormASTTransformation i
                 if (domainConnection != null
                         && ConnectionSource.DEFAULT != domainConnection
                         && ConnectionSource.ALL != domainConnection) {
-                    if (!hasExplicitConnectionAnnotation(classNode)) {
+                    final namedConnection = findNamedConnection(classNode)
+                    if (namedConnection == null) {
                         applyDomainConnectionToService(classNode, impl, domainConnection)
+                    } else if (isAbstractClass) {
+                        // the implementation inherits a transaction manager that Spring sets to the default one
+                        generateConnectionAwareTransactionManager(impl, namedConnection)
                     }
                 }
             }
@@ -550,13 +554,16 @@ class ServiceTransformation extends AbstractTraitApplyingGormASTTransformation i
     }
 
     /**
-     * Whether a service names its connection, as the {@code connection} or the {@code value} of
+     * Finds the connection that a service names, as the {@code connection} or the {@code value} of
      * {@code @Transactional} or {@code @ReadOnly}. When a service has both annotations,
      * {@code @Transactional} decides, as in {@link TransactionalTransform#findTransactionalAnnotation}.
+     *
+     * @param classNode The service
+     * @return The name of the connection, or {@code null} when the service does not name one
      */
-    private static boolean hasExplicitConnectionAnnotation(ClassNode classNode) {
+    private static Expression findNamedConnection(ClassNode classNode) {
         final ann = findAnnotation(classNode, Transactional) ?: findAnnotation(classNode, ReadOnly)
-        ann != null && (ann.getMember('connection')?.text || ann.getMember('value')?.text)
+        [ann?.getMember('connection'), ann?.getMember('value')].find { it?.text }
     }
 
     private static void applyDomainConnectionToService(ClassNode classNode, ClassNode implClass, String connectionName) {
@@ -584,11 +591,11 @@ class ServiceTransformation extends AbstractTraitApplyingGormASTTransformation i
 
     /**
      * Generates a {@code getTransactionManager()} method on the impl class that resolves the
-     * transaction manager for the inherited connection source. This mirrors the logic in
+     * transaction manager for the connection that the service inherits or names. This mirrors the logic in
      * {@link org.grails.datastore.gorm.transactions.transform.TransactionalTransform#weaveTransactionManagerAware}
      * for classes implementing the {@link org.grails.datastore.mapping.services.Service} trait.
      */
-    private static void generateConnectionAwareTransactionManager(ClassNode implClass, ConstantExpression connectionExpr) {
+    private static void generateConnectionAwareTransactionManager(ClassNode implClass, Expression connectionExpr) {
         // Remove any existing getTransactionManager() that was added without connection awareness
         implClass.getMethods('getTransactionManager').each {
             implClass.removeMethod(it)
