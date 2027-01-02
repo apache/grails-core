@@ -341,6 +341,9 @@ databaseChangeLog = {
 
         and: 'the script is created with its binding'
         constructed.count(NoSuchMethodException) == 0
+
+        and: 'the script is read without linking a dynamic call to its class'
+        constructed.count(IncompatibleClassChangeError) == 0
     }
 
     private ParsedNode parse(String changeLogText, ChangeLogParameters parameters = new ChangeLogParameters()) {

@@ -79,7 +79,7 @@ class GroovyChangeLogParser extends AbstractChangeLogParser {
 
             setChangeLogProperties(changeLogProperties, changeLogParameters)
 
-            Closure databaseChangeLogBlock = script.getProperty('databaseChangeLog') as Closure
+            Closure databaseChangeLogBlock = changeLogClosure(script)
 
             DatabaseChangeLogBuilder builder = new DatabaseChangeLogBuilder()
             builder.dataSourceName = changeLogParameters.getValue(DATA_SOURCE_NAME_KEY, null)
@@ -88,6 +88,14 @@ class GroovyChangeLogParser extends AbstractChangeLogParser {
         } catch (Exception e) {
             throw new ChangeLogParseException(e)
         }
+    }
+
+    /**
+     * The closure a change log script assigns to {@code databaseChangeLog}, read with a call compiled statically,
+     * since linking a dynamic call to the class of each script throws {@link IncompatibleClassChangeError}s.
+     */
+    private static Closure changeLogClosure(Script script) {
+        script.getProperty('databaseChangeLog') as Closure
     }
 
     /**
