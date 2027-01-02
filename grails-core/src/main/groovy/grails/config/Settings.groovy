@@ -466,6 +466,16 @@ interface Settings {
     String GROOVY_CUSTOM_METACLASS_LOOKUP = 'grails.groovy.customMetaClassLookup'
 
     /**
+     * Whether an application creates the Groovy metaclasses of its artefact classes on a few threads
+     * of their own while it starts, so that the thread that starts it finds them created. The threads
+     * create the metaclasses without initializing the artefact classes, and stop once the application
+     * context is refreshed, or when it closes or fails to start. Defaults to {@code false}.
+     *
+     * @since 10.0
+     */
+    String GROOVY_METACLASS_WARMUP = 'grails.groovy.metaClassWarmup'
+
+    /**
      * Whether to load cors configuration via a filter (true) or interceptor(false)
      */
     String SETTING_CORS_FILTER = 'grails.cors.filter'

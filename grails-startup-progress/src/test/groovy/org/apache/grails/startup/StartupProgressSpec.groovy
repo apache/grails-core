@@ -72,6 +72,7 @@ import org.springframework.web.SpringServletContainerInitializer
 
 import grails.boot.StartupTask
 import grails.boot.StartupWait
+import grails.boot.config.GrailsAutoConfiguration
 import grails.util.Environment as GrailsEnvironment
 
 class StartupProgressSpec extends Specification {
@@ -1056,6 +1057,27 @@ class StartupProgressSpec extends Specification {
         request('/__grails/startup', HTML).body.contains('id="parallel"')
     }
 
+    void 'shows the threads of grails.groovy.metaClassWarmup creating the metaclasses of the artefact classes, with a count of the classes each did'() {
+        given: 'a bean that takes its time to create, so that a browser signs in while the application starts'
+        Gates.beanCreation = new CountDownLatch(1)
+
+        when: 'a Grails application starts with the setting, a browser signs in, and the application finishes starting'
+        startSignedIn(['grails.startup.progress.enabled': true, 'grails.startup.progress.endpoint.enabled': true,
+                       'grails.groovy.metaClassWarmup': true], WarmupApplication)
+        Gates.beanCreation.countDown()
+        runner.join(30_000)
+        Map report = request('/__grails/startup', 'application/json').json()
+        List<Map> warmups = report.parallel.tasks.findAll { it.description == 'Creating the metaclasses of the artefact classes' }
+
+        then: 'each warm-up thread is shown with its task, done, and how many classes it did, which is not known up front'
+        runFailure == null
+        !warmups.empty
+        warmups.every { Map task -> task.thread.startsWith('grails-metaclass-warmup-') && task.kind == 'TASK' && task.status == 'DONE' && task.total == -1 }
+        warmups*.completed.sum() >= 1
+        warmups*.completed.sum() <= WarmupApplication.CLASSES.size()
+        report.tasks*.id.containsAll(warmups*.id)
+    }
+
     void 'shows the beans Spring initialises in the background on the threads that create them, and the start waiting for them'() {
         given: 'a bean Spring initialises in the background, which takes its time'
         Gates.backgroundBean = new CountDownLatch(1)
@@ -1594,6 +1616,29 @@ class StartupProgressSpec extends Specification {
     }
 
     static class BackgroundBean {
+    }
+
+    /** A Grails application, whose artefact classes are a few plain classes. */
+    static class WarmupApplication extends GrailsAutoConfiguration {
+
+        static final List<Class> CLASSES = [WarmupFirstService, WarmupSecondService, WarmupThirdService].asImmutable()
+
+        @Override
+        Collection<Class> classes() {
+            CLASSES
+        }
+    }
+
+    static class WarmupFirstService {
+        String name
+    }
+
+    static class WarmupSecondService {
+        Integer count
+    }
+
+    static class WarmupThirdService {
+        Date created
     }
 
     /** A bean Spring initialises in the background, on the executor Spring looks for under its bootstrap name. */

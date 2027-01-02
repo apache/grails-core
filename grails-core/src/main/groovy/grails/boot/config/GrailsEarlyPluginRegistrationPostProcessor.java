@@ -19,7 +19,9 @@
 package grails.boot.config;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 
 import org.slf4j.Logger;
@@ -91,6 +93,10 @@ import org.grails.spring.RuntimeSpringConfiguration;
  * {@link grails.boot.GrailsApp} (see {@link #APPLICATION_SOURCE_CLASSES_BEAN_NAME}) and scanned with the
  * same logic {@link GrailsAutoConfiguration#classes()} uses; an application {@code GrailsApp} did not
  * start has its sources read from the context instead.
+ *
+ * <p>With {@link grails.config.Settings#GROOVY_METACLASS_WARMUP}, the application classes are found before the
+ * plugins are loaded, and the Groovy metaclasses of the artefact classes are created on a few threads of their own
+ * while this phase goes on (see {@link MetaClassWarmup}).
  *
  * <p>Once complete, the {@code grailsApplication} and {@code pluginManager} singletons are promoted to
  * the bean factory together with the {@link #EARLY_REGISTRATION_COMPLETE_BEAN_NAME} marker, so
@@ -180,6 +186,15 @@ public class GrailsEarlyPluginRegistrationPostProcessor
         // success path leaves it set and resets on refresh via the listener added at the end.
         Environment.setInitializing(true);
         try {
+            // with the metaclass warm-up, the application classes are found first, so that their metaclasses are
+            // created on the warm-up's threads while the plugins are loaded
+            List<Class<?>> applicationClasses = null;
+            MetaClassWarmup metaClassWarmup = null;
+            if (MetaClassWarmup.isEnabled(applicationContext)) {
+                applicationClasses = scanApplicationClasses(applicationSources);
+                metaClassWarmup = MetaClassWarmup.start(applicationContext, applicationClasses);
+            }
+
             DefaultGrailsApplication grailsApplication = new DefaultGrailsApplication();
             grailsApplication.setConfig(buildConfig());
             grailsApplication.setApplicationContext(applicationContext);
@@ -191,10 +206,18 @@ public class GrailsEarlyPluginRegistrationPostProcessor
 
             pluginManager.doArtefactConfiguration();
             grailsApplication.initialise();
+            if (metaClassWarmup != null) {
+                metaClassWarmup.complete(providedArtefacts(pluginManager));
+            }
             // register plugin provided classes first, this gives the opportunity
             // for application classes to override those provided by a plugin
             pluginManager.registerProvidedArtefacts(grailsApplication);
-            registerApplicationArtefacts(grailsApplication, applicationSources);
+            if (applicationClasses == null) {
+                applicationClasses = scanApplicationClasses(applicationSources);
+            }
+            for (Class<?> applicationClass : applicationClasses) {
+                grailsApplication.addArtefact(applicationClass);
+            }
             // the source-classes stash has been consumed; drop it so it does not linger as an
             // autowire-by-type candidate for the life of the context
             if (applicationContext.getBeanFactory() instanceof DefaultSingletonBeanRegistry singletonRegistry) {
@@ -269,10 +292,15 @@ public class GrailsEarlyPluginRegistrationPostProcessor
         return false;
     }
 
-    private void registerApplicationArtefacts(DefaultGrailsApplication grailsApplication, Class<?>[] sources) {
+    /**
+     * The classes of the application sources that are Grails application classes, in the order they are registered
+     * as artefacts.
+     */
+    private List<Class<?>> scanApplicationClasses(Class<?>[] sources) {
+        List<Class<?>> applicationClasses = new ArrayList<>();
         if (sources.length == 0) {
             LOG.debug("No application source classes available — proceeding without early application artefact discovery");
-            return;
+            return applicationClasses;
         }
         for (Class<?> source : sources) {
             if (!GrailsApplicationClass.class.isAssignableFrom(source)) {
@@ -280,9 +308,26 @@ public class GrailsEarlyPluginRegistrationPostProcessor
                 continue;
             }
             for (Object applicationClass : scanApplicationSource(source)) {
-                grailsApplication.addArtefact((Class<?>) applicationClass);
+                applicationClasses.add((Class<?>) applicationClass);
             }
         }
+        return applicationClasses;
+    }
+
+    /**
+     * The artefact classes the enabled plugins provide, in the order {@code registerProvidedArtefacts} registers them.
+     */
+    private List<Class<?>> providedArtefacts(DefaultGrailsPluginManager pluginManager) {
+        String[] activeProfiles = applicationContext.getEnvironment().getActiveProfiles();
+        List<GrailsPlugin> plugins = new ArrayList<>(Arrays.asList(pluginManager.getAllPlugins()));
+        Collections.reverse(plugins);
+        List<Class<?>> provided = new ArrayList<>();
+        for (GrailsPlugin plugin : plugins) {
+            if (plugin.supportsCurrentScopeAndEnvironment() && plugin.isEnabled(activeProfiles)) {
+                provided.addAll(Arrays.asList(plugin.getProvidedArtefacts()));
+            }
+        }
+        return provided;
     }
 
     /**
