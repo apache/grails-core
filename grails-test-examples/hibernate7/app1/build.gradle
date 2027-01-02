@@ -66,6 +66,7 @@ dependencies {
     implementation project(':grails-test-examples-plugins-loadafter')
 
     integrationTestImplementation testFixtures('org.apache.grails:grails-geb')
+    integrationTestImplementation testFixtures(project(':grails-core'))
     integrationTestImplementation 'org.apache.grails:grails-testing-support-http-client'
 }
 

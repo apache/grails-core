@@ -45,3 +45,8 @@ grails.plugin.springsecurity.controllerAnnotations.staticRules = [
         [pattern: '/**/images/**',   access: ['permitAll']],
         [pattern: '/**/favicon.ico', access: ['permitAll']]
 ]
+
+// A shared constraint a constraints block can reference by name
+grails.gorm.default.constraints = {
+    bindableShared(maxSize: 50)
+}
