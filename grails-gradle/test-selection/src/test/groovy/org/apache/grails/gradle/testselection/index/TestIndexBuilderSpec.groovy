@@ -26,6 +26,7 @@ import org.jacoco.core.data.ExecutionData
 import org.jacoco.core.data.ExecutionDataWriter
 import org.jacoco.core.data.SessionInfo
 import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
 import spock.lang.Specification
 import spock.lang.TempDir
@@ -181,6 +182,65 @@ class TestIndexBuilderSpec extends Specification {
         TestIndex.fromJson('{"version": 1, "commit": "abc", "tests": {"a.ASpec": [":test"]}, "classes": {"a.A": ["a.ASpec"]}}').sources.isEmpty()
     }
 
+    void 'the build\'s own classes whose use coverage cannot record are filed under their source files, unless a test executed them'() {
+        given: 'class files of the build, in a class directory and a jar below its root, and a jar outside it'
+        File root = new File(tempDir, 'shop')
+        File classes = new File(root, 'app/build/classes/java/main')
+        // no code: an annotation, an interface with abstract methods only, an interface of constants
+        writeShape(classes, 'com/example/shop/Limit', 'Limit.java', ANNOTATION, [:], ['value'])
+        writeShape(classes, 'com/example/shop/Port', 'Port.java', INTERFACE, [:], ['open'])
+        writeShape(classes, 'com/example/shop/Sizes', 'Sizes.java', INTERFACE, [SMALL: PUBLIC_CONSTANT], [])
+        // an interface with an initializer has code
+        writeShape(classes, 'com/example/shop/Names', 'Names.java', INTERFACE, [ALL: PUBLIC_STATIC], ['<clinit>': true])
+        // constants: a static field that is not private and has a constant value
+        writeShape(classes, 'com/example/shop/Quantities', 'Quantities.java', CLASS, [MAX_ITEMS: PUBLIC_CONSTANT], ['<init>': true])
+        writeShape(classes, 'com/example/shop/Rates', 'Rates.java', CLASS, [RATE: PACKAGE_CONSTANT], ['<init>': true])
+        // not constants: a private one (a Groovy property, serialVersionUID), an instance one, a static one set in the initializer
+        writeShape(classes, 'com/example/shop/Paging', 'Paging.groovy', CLASS, [PAGE_SIZE: PRIVATE_CONSTANT], ['<clinit>': true, getPAGE_SIZE: true])
+        writeShape(classes, 'com/example/shop/Counter', 'Counter.java', CLASS, [start: INSTANCE_CONSTANT], ['<init>': true])
+        writeShape(classes, 'com/example/shop/Currency', 'Currency.java', CLASS, [CODE: PUBLIC_STATIC], ['<clinit>': true])
+        // a trait: an interface without code, and a helper nested in it with the code
+        writeShape(classes, 'com/example/shop/Greeting', 'Greeting.groovy', INTERFACE, [:], ['greet'])
+        writeShape(classes, 'com/example/shop/Greeting$Trait$Helper', 'Greeting.groovy', CLASS, [:], [greet: true])
+        // an annotation nested in a class with code
+        writeShape(classes, 'com/example/shop/Job', 'Job.groovy', CLASS, [:], [run: true])
+        writeShape(classes, 'com/example/shop/Job$Retries', 'Job.groovy', ANNOTATION, [:], ['value'])
+        // a class a test executed, with a constant
+        writeShape(classes, 'com/example/shop/Tax', 'Tax.groovy', CLASS, [RATE: PUBLIC_CONSTANT], [of: true])
+        File inside = new File(root, 'lib/build/libs/lib.jar')
+        writeShapes(inside, ['com/example/lib/Marker': ['Marker.java', ANNOTATION]])
+        File outside = new File(tempDir, 'cache/dependency.jar')
+        writeShapes(outside, ['com/example/dependency/External': ['External.java', ANNOTATION]])
+
+        and: 'a test that executed Tax, with that classpath'
+        File unit = new File(tempDir, 'test')
+        writeExec(new File(unit, 'com.example.shop.TaxSpec.exec'), ['com/example/shop/Tax': hit()])
+        new File(unit, TestIndexBuilder.CLASSPATH_FILE).text = [classes, inside, outside].collect { File f -> f.absolutePath }.join('\n') + '\n'
+
+        when:
+        TestIndex index = TestIndexBuilder.build([':app:test': unit], 'abc123', Instant.now(), root)
+
+        then:
+        index.unrecordable == [
+                'com/example/lib/Marker.java': ['com.example.lib.Marker'] as Set,
+                'com/example/shop/Job.groovy': ['com.example.shop.Job$Retries'] as Set,
+                'com/example/shop/Limit.java': ['com.example.shop.Limit'] as Set,
+                'com/example/shop/Port.java': ['com.example.shop.Port'] as Set,
+                'com/example/shop/Quantities.java': ['com.example.shop.Quantities'] as Set,
+                'com/example/shop/Rates.java': ['com.example.shop.Rates'] as Set,
+                'com/example/shop/Sizes.java': ['com.example.shop.Sizes'] as Set,
+        ]
+        index.unrecordableIn('com/example/shop/Limit.java') == ['com.example.shop.Limit'] as Set
+        index.unrecordableIn('com/example/shop/Tax.groovy').isEmpty()
+
+        and: 'without the build\'s root no class file is read'
+        TestIndexBuilder.build([':app:test': unit], 'abc123').unrecordable.isEmpty()
+
+        and: 'the key round-trips, and an index written before it existed has none'
+        TestIndex.fromJson(index.toJson()).unrecordable == index.unrecordable
+        TestIndex.fromJson('{"version": 1, "commit": "abc", "tests": {"a.ASpec": [":test"]}, "classes": {"a.A": ["a.ASpec"]}}').unrecordable.isEmpty()
+    }
+
     void 'the outer class of a VM class name'() {
         expect:
         TestIndexBuilder.outerClassName('com/example/Foo$_closure1') == 'com.example.Foo'
@@ -226,6 +286,63 @@ class TestIndexBuilderSpec extends Specification {
 
     private static boolean[] missed() {
         [false, false] as boolean[]
+    }
+
+    static final int ANNOTATION = Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT | Opcodes.ACC_ANNOTATION
+    static final int INTERFACE = Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT
+    static final int CLASS = Opcodes.ACC_PUBLIC
+    static final int PUBLIC_CONSTANT = Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL
+    static final int PACKAGE_CONSTANT = Opcodes.ACC_STATIC | Opcodes.ACC_FINAL
+    static final int PRIVATE_CONSTANT = Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL
+    static final int INSTANCE_CONSTANT = Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL
+    /** A static field without a constant value, set by the initializer. */
+    static final int PUBLIC_STATIC = Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL | 0x10000
+
+    /**
+     * A class file: fields by name to their access, a constant value unless {@link #PUBLIC_STATIC}; methods by name,
+     * abstract when listed in a list, with a body when mapped to true.
+     */
+    private static byte[] shapeFile(String vmName, String sourceFile, int access, Map<String, Integer> fields, Object methods) {
+        ClassWriter writer = new ClassWriter(0)
+        writer.visit(Opcodes.V17, access, vmName, null, 'java/lang/Object', (access & Opcodes.ACC_ANNOTATION) ? ['java/lang/annotation/Annotation'] as String[] : null)
+        writer.visitSource(sourceFile, null)
+        fields.each { String name, Integer fieldAccess ->
+            boolean constant = (fieldAccess & 0x10000) == 0
+            writer.visitField(fieldAccess & 0xFFFF, name, 'I', null, constant ? Integer.valueOf(3) : null).visitEnd()
+        }
+        Map<String, Boolean> bodies = methods instanceof Map ? (Map<String, Boolean>) methods : ((List<String>) methods).collectEntries { String m -> [(m): false] }
+        bodies.each { String name, Boolean body ->
+            int methodAccess = body ? (name == '<clinit>' ? Opcodes.ACC_STATIC : Opcodes.ACC_PUBLIC) : Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT
+            MethodVisitor method = writer.visitMethod(methodAccess, name, '()V', null, null)
+            if (body) {
+                method.visitCode()
+                method.visitInsn(Opcodes.RETURN)
+                method.visitMaxs(0, name == '<clinit>' ? 0 : 1)
+            }
+            method.visitEnd()
+        }
+        writer.visitEnd()
+        writer.toByteArray()
+    }
+
+    private static void writeShape(File dir, String vmName, String sourceFile, int access, Map<String, Integer> fields, Object methods) {
+        File file = new File(dir, "${vmName}.class")
+        file.parentFile.mkdirs()
+        file.bytes = shapeFile(vmName, sourceFile, access, fields, methods)
+    }
+
+    /** A jar of classes without members, each VM name to its source file and access. */
+    private static void writeShapes(File jar, Map<String, List<Object>> classes) {
+        jar.parentFile.mkdirs()
+        jar.withOutputStream { OutputStream out ->
+            ZipOutputStream zip = new ZipOutputStream(out)
+            classes.each { String vmName, List<Object> shape ->
+                zip.putNextEntry(new ZipEntry("${vmName}.class"))
+                zip.write(shapeFile(vmName, (String) shape[0], (int) shape[1], [:], []))
+                zip.closeEntry()
+            }
+            zip.finish()
+        }
     }
 
     /** A class file of the given VM name that names the given source file, or none when it is null. */

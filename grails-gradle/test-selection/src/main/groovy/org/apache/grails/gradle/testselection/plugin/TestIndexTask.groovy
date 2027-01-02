@@ -18,6 +18,7 @@
  */
 package org.apache.grails.gradle.testselection.plugin
 
+import java.time.Instant
 import javax.inject.Inject
 
 import groovy.transform.CompileStatic
@@ -92,7 +93,7 @@ abstract class TestIndexTask extends DefaultTask {
             throw new GradleException('No per-test coverage was recorded: run the test tasks with -Pgrails.test.index first, ' +
                     'in projects that apply the org.apache.grails.gradle.test-selection plugin and belong to the group of this aggregator')
         }
-        TestIndex index = TestIndexBuilder.build(taskDirs, headCommit())
+        TestIndex index = TestIndexBuilder.build(taskDirs, headCommit(), Instant.now(), rootDirectory.get().asFile)
         String json = index.toJson()
         File output = indexJson.get().asFile
         output.parentFile.mkdirs()

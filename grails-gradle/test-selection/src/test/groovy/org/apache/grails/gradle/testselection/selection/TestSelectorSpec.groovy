@@ -35,6 +35,9 @@ import spock.lang.Unroll
  */
 class TestSelectorSpec extends Specification {
 
+    static final String UNRECORDABLE = 'coverage cannot record what depends on these files: their classes have no code, ' +
+            'or declare constants that compilers copy into the classes that use them'
+
     /** The source set directory of each test task. */
     static final Map<String, String> TEST_TASKS = [
             test: 'test',
@@ -613,6 +616,41 @@ class TestSelectorSpec extends Specification {
         'M'    | 'common/src/test/groovy/com/example/shop/PaymentSpec.groovy'   || ['PaymentSpec', 'RefundSpec']      | [PaymentSpec: ['changed on the branch', 'uses Cards'], RefundSpec: ['uses Cards']]                  | []
         // a file none of whose classes the index knows counts as the class its path names
         'M'    | 'common/src/main/groovy/com/example/shop/Basket.groovy'        || []                                 | [:]                                                                                                  | ['com.example.shop.Basket']
+    }
+
+    void 'a modified file no recorded test reaches runs everything when coverage cannot record its classes: #status #file'() {
+        given: 'an annotation, a constant holder, and an annotation nested in a class a test executed'
+        index.tests.put('com.example.shop.JobSpec', [':common:test'] as Set)
+        index.classes.put('com.example.shop.Job', ['com.example.shop.JobSpec'] as Set)
+        if (keyed) {
+            index.unrecordable.putAll([
+                    'com/example/shop/Limit.java': ['com.example.shop.Limit'] as Set,
+                    'com/example/shop/Quantities.java': ['com.example.shop.Quantities'] as Set,
+                    'com/example/shop/Job.groovy': ['com.example.shop.Job$Retries'] as Set,
+            ])
+        }
+        String path = "common/src/main/groovy/com/example/shop/${file}".toString()
+
+        when:
+        TestSelection s = select([[status, path]])
+
+        then:
+        s.selective == !everything
+        s.reason == (everything ? "${UNRECORDABLE}: ${path}".toString() : 'selected from the test index')
+        s.tasks == (selected ? [':common:test': selected.collect { String test -> "com.example.shop.${test}".toString() } as Set] : [:])
+        s.unindexedClasses == unindexed as Set
+
+        where:
+        status | file                | keyed || everything | selected    | unindexed
+        'M'    | 'Limit.java'        | true  || true       | []          | []
+        'M'    | 'Quantities.java'   | true  || true       | []          | []
+        // a file a test reaches selects its tests, whatever else it declares
+        'M'    | 'Job.groovy'        | true  || false      | ['JobSpec'] | []
+        // code no test executed: a full run does not run it either
+        'M'    | 'Audit.groovy'      | true  || false      | []          | ['com.example.shop.Audit']
+        'D'    | 'Limit.java'        | true  || false      | []          | []
+        // an index written before the key existed knows no such class
+        'M'    | 'Limit.java'        | false || false      | []          | ['com.example.shop.Limit']
     }
 
     void 'a class only startup tests execute selects every test of the tasks those tests ran in'() {

@@ -27,9 +27,12 @@ import org.apache.grails.gradle.testselection.layout.DirMatch
  * A production source file (any main source) runs every test the index says executes a class compiled from it, and
  * every test named after one of them: the classes its class files name it as their source, whatever their names, and
  * the class its path names (see {@link SelectionContext#classesOf}). A deleted file runs the tests that executed its
- * classes. A modified file none of whose classes the index has a test for counts towards
+ * classes. A modified file none of whose classes the index has a test for runs everything when one of its classes is
+ * one whose use coverage cannot record ({@link org.apache.grails.gradle.testselection.index.TestIndex#unrecordable}: a
+ * class with no code, or one that declares constants): no recorded test can show what depends on it. Any other such
+ * file has code that no test ran, which a full run does not run either: it counts towards
  * {@link SelectionSettings#unindexedLimit}, and the class its path names is listed in
- * {@link TestSelection#unindexedClasses}; an added file is remembered, so that a change that adds classes and selects
+ * {@link TestSelection#unindexedClasses}. An added file is remembered, so that a change that adds classes and selects
  * nothing at all runs everything.
  *
  * <p>A class only startup tests execute (every test that executed it was the first test class of a test JVM, see
@@ -42,6 +45,10 @@ import org.apache.grails.gradle.testselection.layout.DirMatch
 class ProductionClassRule implements SelectionRule {
 
     private static final long serialVersionUID = 1L
+
+    /** The reason a modified file whose classes coverage cannot record makes everything run. */
+    static final String UNRECORDABLE = 'coverage cannot record what depends on these files: their classes have no code, ' +
+            'or declare constants that compilers copy into the classes that use them'
 
     @Override
     boolean apply(ChangedFile change, SelectionContext context) {
@@ -69,7 +76,11 @@ class ProductionClassRule implements SelectionRule {
             context.testsNamedAfter(declared).each { String test -> context.select(test, "named after ${simple}".toString()) }
         }
         if (!reached && !change.added && !change.deleted) {
-            context.unindexed.add(className)
+            if (context.index.unrecordableIn(match.relativePath)) {
+                context.runEverything(change.path, UNRECORDABLE)
+            } else {
+                context.unindexed.add(className)
+            }
         }
         if (change.added) {
             context.addedClasses.add(className)

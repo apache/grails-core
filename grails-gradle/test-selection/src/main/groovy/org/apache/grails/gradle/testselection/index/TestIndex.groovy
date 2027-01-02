@@ -34,9 +34,10 @@ import groovy.transform.CompileStatic
  * number of classes the size of {@code classes}) and for steps that review a selection against it. Its keys are
  * {@code version} (currently {@value #VERSION}; another version is refused), {@code commit}, {@code built},
  * {@code tests} (test class to the task paths that ran it), {@code classes} (class to the tests that executed it),
- * {@code startupTests} (the test classes that were the first of a test JVM) and {@code sources} (source file to the
- * classes compiled from it); an index written before one of the last two keys existed has none of it. A version change
- * marks an incompatible change; keys may be added.</p>
+ * {@code startupTests} (the test classes that were the first of a test JVM), {@code sources} (source file to the
+ * classes compiled from it) and {@code unrecordable} (source file to the classes of it whose use coverage cannot
+ * record); an index written before one of the last three keys existed has none of it. A version change marks an
+ * incompatible change; keys may be added.</p>
  */
 @CompileStatic
 class TestIndex implements Serializable {
@@ -73,6 +74,14 @@ class TestIndex implements Serializable {
      * and more than one. A class whose class file the indexing run did not find is in none.
      */
     Map<String, Set<String>> sources = new TreeMap<>()
+    /**
+     * Source file, relative to its source directory, to the classes compiled from it whose use coverage cannot record,
+     * none of which a test executed in the indexed run: a class with no code (an annotation, an interface without
+     * default or static methods and without an initializer) and a class that declares a constant, a static field that
+     * is not private and has a constant value, which javac copies into the classes that use it. The build's own
+     * classes on the classpath of the indexed test tasks are read for it.
+     */
+    Map<String, Set<String>> unrecordable = new TreeMap<>()
 
     /** The tests that execute the class, empty when the index has none. */
     Set<String> testsCovering(String className) {
@@ -82,6 +91,11 @@ class TestIndex implements Serializable {
     /** The classes of the index compiled from the source file, relative to its source directory; empty when it has none. */
     Set<String> classesIn(String sourcePath) {
         sources.get(sourcePath) ?: Collections.<String> emptySet()
+    }
+
+    /** The classes of the source file whose use coverage cannot record; empty when it has none. */
+    Set<String> unrecordableIn(String sourcePath) {
+        unrecordable.get(sourcePath) ?: Collections.<String> emptySet()
     }
 
     /** Whether the indexed run ran a test class of this name. */
@@ -126,6 +140,7 @@ class TestIndex implements Serializable {
                 classes: classes.collectEntries { String name, Set<String> covering -> [(name): covering.sort()] },
                 startupTests: startupTests.sort(),
                 sources: sources.collectEntries { String file, Set<String> declared -> [(file): declared.sort()] },
+                unrecordable: unrecordable.collectEntries { String file, Set<String> declared -> [(file): declared.sort()] },
         ]))
     }
 
@@ -152,6 +167,9 @@ class TestIndex implements Serializable {
         index.startupTests.addAll((map.startupTests ?: []) as List<String>)
         ((map.sources ?: [:]) as Map<String, List<String>>).each { String file, List<String> declared ->
             index.sources.put(file, new TreeSet<String>(declared))
+        }
+        ((map.unrecordable ?: [:]) as Map<String, List<String>>).each { String file, List<String> declared ->
+            index.unrecordable.put(file, new TreeSet<String>(declared))
         }
         index
     }

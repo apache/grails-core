@@ -18,6 +18,9 @@
  */
 package org.apache.grails.gradle.testselection.index
 
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.stream.Stream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
@@ -38,6 +41,8 @@ import org.objectweb.asm.Opcodes
 @CompileStatic
 @PackageScope
 class ClassSources implements Closeable {
+
+    private static final String CLASS_SUFFIX = '.class'
 
     private final Map<File, ZipFile> jars = [:]
     private final Map<String, String> found = [:]
@@ -83,10 +88,42 @@ class ClassSources implements Closeable {
         source[0]
     }
 
+    /**
+     * Calls the action with the VM name ({@code com/example/Tax}) and the bytes of every class file of the classpath
+     * entry, a directory or a jar; {@code module-info} is left out.
+     */
+    void eachClassFile(File root, Closure<?> action) {
+        if (root.directory) {
+            Path base = root.toPath()
+            Files.walk(base).withCloseable { Stream<Path> paths ->
+                paths.filter { Path path -> path.toString().endsWith(CLASS_SUFFIX) && Files.isRegularFile(path) }.sorted().forEach { Path path ->
+                    String name = base.relativize(path).toString().replace(File.separatorChar, '/' as char)
+                    visit(name, Files.readAllBytes(path), action)
+                }
+            }
+            return
+        }
+        ZipFile opened = jar(root)
+        if (opened == null) {
+            return
+        }
+        opened.entries().toList().findAll { ZipEntry entry -> !entry.directory && entry.name.endsWith(CLASS_SUFFIX) }.each { ZipEntry entry ->
+            visit(entry.name, opened.getInputStream(entry).withCloseable { InputStream input -> input.bytes }, action)
+        }
+    }
+
     @Override
     void close() {
         jars.values().each { ZipFile jar -> jar?.close() }
         jars.clear()
+    }
+
+    private static void visit(String entryName, byte[] bytes, Closure<?> action) {
+        String vmName = entryName.substring(0, entryName.length() - CLASS_SUFFIX.length())
+        // versioned classes of a multi-release jar repeat a class; the module descriptor is no class of a package
+        if (!vmName.startsWith('META-INF/') && !vmName.endsWith('module-info')) {
+            action.call(vmName, bytes)
+        }
     }
 
     private byte[] read(File root, String entry) {

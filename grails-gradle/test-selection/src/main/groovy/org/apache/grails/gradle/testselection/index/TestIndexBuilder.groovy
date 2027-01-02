@@ -42,6 +42,10 @@ import org.jacoco.core.data.SessionInfo
  * the task's classpath names it (see {@link ClassSources}): a file can declare classes of other names, and more than
  * one, so a changed file is matched to its classes through it rather than through its name. Without the classpath
  * file, or for a class whose class file is not on it, the class is filed under no source.</p>
+ *
+ * <p>Every class file the build itself produced (a classpath entry below the build's root directory, a directory or a
+ * jar) is read too, once, for the classes whose use coverage cannot record ({@link TestIndex#unrecordable}, see
+ * {@link UnrecordableClasses}); without a root directory none is.</p>
  */
 @CompileStatic
 class TestIndexBuilder {
@@ -66,11 +70,28 @@ class TestIndexBuilder {
      * @param built when the index is built, recorded to the second
      */
     static TestIndex build(Map<String, File> taskDirs, String commit, Instant built) {
+        build(taskDirs, commit, built, null)
+    }
+
+    /**
+     * @param taskDirs task path (e.g. {@code :app:integrationTest}) to the directory holding that task's exec files
+     * @param commit the commit the tests ran on
+     * @param built when the index is built, recorded to the second
+     * @param buildRoot the build's root directory: the classpath entries below it are the build's own classes, which
+     * are read for {@link TestIndex#unrecordable}; null for none
+     */
+    static TestIndex build(Map<String, File> taskDirs, String commit, Instant built, File buildRoot) {
         TestIndex index = new TestIndex(commit: commit, built: built.truncatedTo(ChronoUnit.SECONDS).toString())
         ClassSources classSources = new ClassSources()
+        UnrecordableClasses unrecordable = new UnrecordableClasses()
+        Set<File> scanned = new HashSet<>()
+        String root = buildRoot == null ? null : buildRoot.canonicalPath + File.separator
         try {
             taskDirs.each { String taskPath, File dir ->
                 List<File> classpath = classpathOf(dir)
+                classpath.findAll { File entry -> root != null && scanned.add(entry) && entry.canonicalPath.startsWith(root) }.each { File entry ->
+                    classSources.eachClassFile(entry) { String vmName, byte[] bytes -> unrecordable.add(vmName, bytes) }
+                }
                 // the source of each class this task executed, the empty string for none
                 Map<String, String> taskSources = [:]
                 File[] files = dir.listFiles({ File f -> f.file && f.name.endsWith(EXEC_SUFFIX) } as FileFilter)
@@ -94,6 +115,10 @@ class TestIndexBuilder {
         } finally {
             classSources.close()
         }
+        // a class a test executed was recorded, whatever it declares
+        Set<String> recorded = new HashSet<String>(index.classes.keySet())
+        recorded.addAll(index.tests.keySet())
+        index.unrecordable.putAll(unrecordable.bySource(recorded))
         // a marker without execution data names a test the index does not know
         index.startupTests.retainAll(index.tests.keySet())
         // the agent instruments the test classes too. A runnable test is not covered by itself, but the test support

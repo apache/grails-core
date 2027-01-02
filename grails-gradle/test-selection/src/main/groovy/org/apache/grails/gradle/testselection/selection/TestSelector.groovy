@@ -35,7 +35,9 @@ import org.apache.grails.gradle.testselection.layout.BuildLayout
  *   <li>a test source runs that test, or the tests that executed it when it is test support;</li>
  *   <li>the rules of the {@link SelectionSettings#conventions}, in their order;</li>
  *   <li>a production class runs the tests that executed it and the tests named after it, or every test of their tasks
- *   when only the first test classes of test JVMs executed it;</li>
+ *   when only the first test classes of test JVMs executed it; a modified file no test executed runs everything when
+ *   coverage cannot record the use of one of its classes
+ *   ({@link org.apache.grails.gradle.testselection.index.TestIndex#unrecordable});</li>
  *   <li>anything else is unmapped, and runs everything, or with {@link UnmappedFiles#REPORT} is left in
  *   {@link TestSelection#unmappedFiles} for a later step to review.</li>
  * </ol>

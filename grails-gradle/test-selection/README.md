@@ -258,7 +258,7 @@ Tasks
 
 | Task | Project | What it does |
 |---|---|---|
-| `testIndex` | aggregator | Folds `build/test-index/<task>/<test class>.exec` of every project of its group into `build/test-index.json`, with the commit of the checkout (`git rev-parse HEAD`), and files each class under the source file its class file names (see [Matching a file to its classes](#matching-a-file-to-its-classes)). In an indexing run every test task of the group is finalized by it, so it also runs after failing tests. Fails when nothing was recorded. |
+| `testIndex` | aggregator | Folds `build/test-index/<task>/<test class>.exec` of every project of its group into `build/test-index.json`, with the commit of the checkout (`git rev-parse HEAD`), and files each class under the source file its class file names (see [Matching a file to its classes](#matching-a-file-to-its-classes)), and reads the build's own class files for the classes whose use coverage cannot record (see [Classes coverage cannot record](#classes-coverage-cannot-record)). In an indexing run every test task of the group is finalized by it, so it also runs after failing tests. Fails when nothing was recorded. |
 | `selectTests` | aggregator | Writes `build/test-selection.json`, its Markdown summary `build/test-selection.md`, and the group's layout `build/test-selection-layout.json`. Logs the summary. Never fails the build over the selection: whatever goes wrong, it selects everything and says why. |
 | `testSelectionShadowReport` | aggregator | Writes `build/test-selection-shadow.json` and `.md` from what the test tasks of its group recorded in shadow mode. In shadow mode every test task of the group is finalized by it. |
 | `testSelectionLayout` | each | Writes the project's source and test directories, and its group, to `build/test-selection/project-layout.json` for `selectTests`. |
@@ -325,7 +325,7 @@ testSelection {
 | `browserTaskNames` | `[]` | aggregator | Names of test tasks whose tests drive a browser. |
 | `detectBrowserTasks` | `true` | aggregator | Also count the tasks the projects' layouts report as browser tasks (with the Grails plugins, the test tasks with a `grails-geb` dependency). |
 | `advisoryTaskNames` | `[]` | aggregator | Names of test tasks that are never selected, only recommended. |
-| `unindexedLimit` | `10` | aggregator | How many modified source files may have no class in the index before everything runs. The class each one's path names is listed in the selection (`unindexedClasses`). |
+| `unindexedLimit` | `10` | aggregator | How many modified source files may have no class in the index before everything runs. The class each one's path names is listed in the selection (`unindexedClasses`). A file with a class whose use coverage cannot record does not count: it runs everything by itself. |
 | `testClassSuffixes` | `['Spec', 'Test', 'Tests']` | aggregator | Simple-name suffixes of a runnable test class. |
 | `nonRunnablePrefixes` | `['Abstract', 'Base']` | aggregator | Simple-name prefixes of a test base class. |
 | `sourceExtensions` | `['groovy', 'java']` | aggregator | Extensions of the source files the rules match to the classes compiled from them. |
@@ -395,6 +395,32 @@ convention (`com/example/Tax.groovy` is `com.example.Tax`). The second is all th
 whose classes a test executed, for an added file, and for a class whose class file the indexing run did not find (one
 generated at run time).
 
+### Classes coverage cannot record
+
+JaCoCo records a class only when code of it runs. Some classes can be used without running any, so no test is ever
+recorded executing them although tests depend on them:
+
+- **A class with no code**: no method with a body and no initializer, unless a class nested in it has code. An
+  annotation is one: a class that reads it at run time gets its default values without running any of its code. So is
+  an interface with only abstract methods and constants. An interface with a default or static method, or with a field
+  its initializer sets, has code, and so has a Groovy trait, whose code is in a helper class nested in it.
+- **A class that declares a constant**: a static field that is not private and has a constant value in its class file
+  (the `ConstantValue` attribute). javac copies such a value into every class that uses it, so the declaring class is
+  not even loaded for it, and reading the field of a Java class whose fields are all constants runs none of its code,
+  whoever reads it. javac gives the attribute to a `static final` primitive or `String` field set to a constant
+  expression; groovyc gives it to a `static final` primitive field only, and a Groovy class is recorded when Groovy
+  code reads its constants (groovyc copies none, and the class's static initializer runs), but not when javac copies
+  them into a Java class. A private constant is left out: only its own class can read it. So is a Groovy property,
+  which is a private field read through a getter.
+
+In an indexing run `testIndex` reads every class file the build itself produced that is on the classpath of an indexed
+test task, in a directory or a jar below the build's root directory, and lists those classes that no test executed
+under their source files (the index's `unrecordable`). A modified source file that no recorded test reaches and that
+holds such a class runs everything: "coverage cannot record what depends on these files: their classes have no code,
+or declare constants that compilers copy into the classes that use them: ...". A modified file whose classes have code
+that no test ran is different: a full run does not run that code either, so no test can fail for it, and the file
+counts towards `unindexedLimit` as before.
+
 ### Without git
 
 With `-Pgrails.test.changedFiles=<file>` (or `testSelection.changedFiles`), git is not used at all: the listed changes
@@ -437,9 +463,11 @@ Then each changed file goes through these rules, and the first that applies deci
    [The recorder](#the-recorder)), the class is code that runs while a JVM starts, which every later test of the JVM
    depends on without executing it: it selects every indexed test of the tasks those tests ran in ("only startup
    executes ..."). A deleted file selects the tests that executed its classes. A modified file none of whose classes a
-   test executed counts towards `unindexedLimit`, and the class its path names is listed in `unindexedClasses`. An
-   added file selects the tests named after the class its path names: it takes effect through a class that references
-   it, which is part of the change too.
+   test executed runs everything when one of its classes is one whose use coverage cannot record (see
+   [Classes coverage cannot record](#classes-coverage-cannot-record)); otherwise its code ran in no test, it counts
+   towards `unindexedLimit`, and the class its path names is listed in `unindexedClasses`. An added file selects the
+   tests named after the class its path names: it takes effect through a class that references it, which is part of
+   the change too.
 6. **Anything else is unmapped**: with `unmappedFiles = FULL_RUN` it selects everything, with `REPORT` it is listed in
    the selection for a later step.
 
@@ -597,6 +625,8 @@ When everything runs
 - any change is a full-run file, a default one, one of the conventions' (with the Grails plugins the configuration and
   the URL mappings) or one of `fullRunPaths`: "build, configuration or resources changed: ...";
 - a rule of the conventions makes everything run: with the Grails plugins, an interceptor added under `grails-app`;
+- a modified source file that no recorded test reaches holds a class whose use coverage cannot record: "coverage
+  cannot record what depends on these files: ...";
 - more modified classes than `unindexedLimit` are missing from the index;
 - a change is unmapped and `unmappedFiles` is `FULL_RUN`;
 - the change adds a production class but selects no test and recommends no advisory task: "the change adds classes no
@@ -771,7 +801,7 @@ it: a script, a person, or a tool that looks at the diff. Two settings make that
 | File | Keys |
 |---|---|
 | `build/test-selection.json` | `version`, `mode` (`full`/`selected`), `reason`, `base`, `head`, `indexCommit`, `units`, `unitTaskNames`, `tasks` (task path to test classes), `selectedBy` (test class to reasons), `advisoryTasks` (task path to reasons), `unmappedFiles`, `aggregator` (the path of the project whose group it is for), `scope` (the test task paths it covers; a file without it covers every task), `outsideGroupFiles` (changed files left to other groups), `unindexedClasses` (modified classes no indexed test executes), `selectedCount` (written for readers, ignored when read) |
-| `build/test-index.json` | `version`, `commit`, `built`, `tests` (test class to the task paths that ran it), `classes` (class to the test classes that executed it), `startupTests` (the test classes that were the first of a test JVM; an index without the key has none), `sources` (source file, relative to its source directory, to the classes of the index compiled from it; an index without the key has none) |
+| `build/test-index.json` | `version`, `commit`, `built`, `tests` (test class to the task paths that ran it), `classes` (class to the test classes that executed it), `startupTests` (the test classes that were the first of a test JVM; an index without the key has none), `sources` (source file, relative to its source directory, to the classes of the index compiled from it; an index without the key has none), `unrecordable` (source file to the classes compiled from it whose use coverage cannot record and that no test executed; an index without the key has none, and a file of it counts towards `unindexedLimit`) |
 | `build/test-selection-layout.json` | `version`, `projects` (those of the group), each with `path`, `dir`, `sourceDirs`, `resourceDirs`, `viewsDirs`, `assetsDirs`, `i18nDirs`, `configDirs` (the last four as the layout contributions filled them, empty without a framework's plugin), `testTasks` (`path`, `sourceDirs`, `resourceDirs`); every directory relative to the root directory |
 
 A review step may add tests or run everything; removing tests is possible but defeats the point. For example with
@@ -962,11 +992,14 @@ Known limitations
   age of the index, and a full-run file changed on the base branch after the index was built (a build script, say)
   runs everything in every change build until the next index is built. What the index says about a class is still as
   of its commit; only the number of modified classes missing from it (`unindexedLimit`) forces a full run.
-- **Classes with no code to run** are never executed, so no test is known to execute them: constants that the
-  compiler copies into the classes that use them, such as a Java class of `static final` primitives and strings, and an
-  annotation, whose default values the classes that read it at run time return. A change to one selects only the tests
-  named after it, and is listed in the selection's `unindexedClasses` and its summary. Add such a file to
-  `fullRunPaths` when tests depend on its values.
+- **Constants of a class tests execute**: a change to a file whose classes coverage cannot record runs everything
+  only while no recorded test reaches the file (see [Classes coverage cannot record](#classes-coverage-cannot-record)).
+  A class that tests do execute and that also declares constants selects the tests that executed it, not the tests of
+  the classes its constants were copied into. Add such a file to `fullRunPaths` when tests depend on its values.
+- **Class files the index does not read**: only the build's own classes on the classpath of an indexed test task are
+  read for the classes coverage cannot record. An annotation or a constant in a project whose classes no indexed test
+  task has on its classpath, or in another build, counts towards `unindexedLimit` like any other file no test reaches.
+  What the index says about them is as of its commit.
 - **An added source file** is matched only by the class its path names, because the index has not seen its classes:
   one it declares under another name selects no test named after it, and, with the Grails plugins, an interceptor added
   in a file not named after it is not recognised as one. A source file that is not in the directory of its package
