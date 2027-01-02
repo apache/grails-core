@@ -20,9 +20,11 @@ package org.grails.datastore.mapping.core.connections
 
 import spock.lang.Specification
 
+import org.springframework.core.env.CompositePropertySource
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.PropertyResolver
+import org.springframework.core.env.PropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.env.SystemEnvironmentPropertySource
 
@@ -34,7 +36,8 @@ import org.grails.datastore.mapping.core.DatastoreUtils
  * each of their properties under its full name, as the environment of a Spring Boot application does.
  *
  * <p>In a Spring environment every property source that lists its properties can declare a connection, the JVM's
- * system properties among them; an environment variable cannot, because its name is not the name of the property. A
+ * system properties among them; an environment variable cannot, because its name is not the name of the property, and
+ * neither can a property source that cannot list its names, such as a composite one with a member that cannot. A
  * configuration built from a map declares the connections of its map only.</p>
  */
 class ConnectionSourcesInitializerSpec extends Specification {
@@ -61,7 +64,16 @@ class ConnectionSourcesInitializerSpec extends Specification {
         'a Spring environment with a property named like the key'            | environment(["${KEY}Other.one.url": 'a'])                                                      || []
         'a Spring environment that names the default data source'            | environment(["${KEY}.dataSource.url": 'a', "${KEY}.one.url": 'b'])                             || ['one']
         'a Spring environment whose variables alone name one'                | environmentVariables(['TEST_CONNECTIONS_ONE_URL': 'a'])                                        || []
-        'a Spring environment whose system properties name one'              | systemProperties(new StandardEnvironment(), ["${KEY}.one.url": 'a'])                           || ['one']
+        'a Spring environment whose composite property source lists its names' | composite(environment(["${KEY}.one.url": 'a']), ["${KEY}.two.url": 'b'], true)              || ['one', 'two']
+        'a Spring environment whose composite property source cannot list its names' | composite(environment(), ["${KEY}.two.url": 'b'], false)                               || []
+        'a Spring environment with such a composite source and a source that names one' | composite(environment(["${KEY}.one.url": 'a']), ["${KEY}.two.url": 'b'], false)     || ['one']
+        'a Spring environment that names one with a null value'              | environment(["${KEY}.one.url": null, "${KEY}.two.url": 'b'])                                   || ['one', 'two']
+        'a Spring environment that names one with an empty value'            | environment(["${KEY}.one.url": ''])                                                            || ['one']
+        'a Spring environment that names one with a dash in its name'        | environment(["${KEY}.my-conn.url": 'a'])                                                       || ['my-conn']
+        'a Spring environment that names one with an indexed property'       | environment(["${KEY}.one.hosts[0]": 'a'])                                                      || ['one']
+        'a Spring environment that gives one a value and properties below it' | environment(["${KEY}.one": 'x', "${KEY}.one.url": 'a'])                                      || ['one']
+        'a Spring environment that names five'                               | environment(["${KEY}.zeta.url": 'a', "${KEY}.alpha.url": 'b', "${KEY}.mid.url": 'c', "${KEY}.beta.url": 'd', "${KEY}.omega.url": 'e']) || ['zeta', 'alpha', 'mid', 'beta', 'omega']
+        'a Spring environment whose system properties name one'             | systemProperties(new StandardEnvironment(), ["${KEY}.one.url": 'a'])                           || ['one']
         'a configuration map that declares none'                             | DatastoreUtils.createPropertyResolver(['test.other.url': 'a'])                                 || []
         'a configuration map that declares none, with system properties that name one' | systemProperties(DatastoreUtils.createPropertyResolver(['test.other.url': 'a']), ["${KEY}.one.url": 'a']) || []
     }
@@ -69,9 +81,27 @@ class ConnectionSourcesInitializerSpec extends Specification {
     private static PropertyResolver environment(Map<?, ?>... sources) {
         StandardEnvironment environment = new StandardEnvironment()
         sources.eachWithIndex { Map<?, ?> source, int i ->
-            Map<String, Object> properties = source.collectEntries { key, value -> [(key.toString()): value] }
-            environment.propertySources.addLast(new MapPropertySource("source${i}", properties))
+            environment.propertySources.addLast(new MapPropertySource("source${i}", stringKeys(source)))
         }
+        environment
+    }
+
+    /**
+     * @return the environment, with a composite property source last whose member holds the given properties and, when
+     * {@code listsItsNames} is false, a second member that cannot list the names of its properties
+     */
+    private static PropertyResolver composite(PropertyResolver environment, Map<?, ?> properties, boolean listsItsNames) {
+        CompositePropertySource composite = new CompositePropertySource('composite')
+        composite.addPropertySource(new MapPropertySource('member', stringKeys(properties)))
+        if (!listsItsNames) {
+            composite.addPropertySource(new PropertySource<Object>('notEnumerable', new Object()) {
+                @Override
+                Object getProperty(String name) {
+                    null
+                }
+            })
+        }
+        ((ConfigurableEnvironment) environment).propertySources.addLast(composite)
         environment
     }
 
@@ -79,9 +109,8 @@ class ConnectionSourcesInitializerSpec extends Specification {
      * @return the configuration, with the given properties in place of the JVM's system properties
      */
     private static PropertyResolver systemProperties(PropertyResolver configuration, Map<?, ?> properties) {
-        Map<String, Object> systemProperties = properties.collectEntries { key, value -> [(key.toString()): value] }
         ((ConfigurableEnvironment) configuration).propertySources.replace(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME,
-                new MapPropertySource(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME, systemProperties))
+                new MapPropertySource(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME, stringKeys(properties)))
         configuration
     }
 
@@ -89,6 +118,10 @@ class ConnectionSourcesInitializerSpec extends Specification {
         StandardEnvironment environment = new StandardEnvironment()
         environment.propertySources.addFirst(new SystemEnvironmentPropertySource('variables', variables))
         environment
+    }
+
+    private static Map<String, Object> stringKeys(Map<?, ?> source) {
+        source.collectEntries { key, value -> [(key.toString()): value] } as Map<String, Object>
     }
 
     private static class NamingConnectionSourceFactory extends AbstractConnectionSourceFactory<Object, ConnectionSourceSettings> {

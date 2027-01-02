@@ -71,8 +71,9 @@ abstract class AbstractConnectionSources <T, S extends ConnectionSourceSettings>
      *
      * <p>A Spring environment, such as that of a Spring Boot application, holds each property under its full name and
      * no map under the key of the connections, so the connections of such an environment are those its property sources
-     * name below that key. A {@link DatastoreEnvironment}, which GORM builds from a map, holds the map and answers with
-     * it.</p>
+     * name below that key. A property source that cannot list the names of its properties, such as a composite one with
+     * a member that cannot, names none. A {@link DatastoreEnvironment}, which GORM builds from a map, holds the map and
+     * answers with it.</p>
      *
      * @param connectionSourceFactory The factory class for construction {@link ConnectionSource} instances
      * @param configuration The root configuration
@@ -92,7 +93,14 @@ abstract class AbstractConnectionSources <T, S extends ConnectionSourceSettings>
         Map<String, Object> below = new LinkedHashMap<>()
         for (PropertySource<?> propertySource : environment.getPropertySources()) {
             if (propertySource instanceof EnumerablePropertySource) {
-                for (String name : ((EnumerablePropertySource<?>) propertySource).getPropertyNames()) {
+                String[] names
+                try {
+                    names = ((EnumerablePropertySource<?>) propertySource).getPropertyNames()
+                }
+                catch (IllegalStateException ignored) {
+                    continue
+                }
+                for (String name : names) {
                     if (name.length() > prefix.length() && name.startsWith(prefix)) {
                         below.put(name.substring(prefix.length()), name)
                     }
