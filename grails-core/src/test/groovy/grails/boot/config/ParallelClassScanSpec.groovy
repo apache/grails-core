@@ -127,36 +127,6 @@ class ParallelClassScanSpec extends Specification {
             scanThreads().empty
     }
 
-    @Unroll
-    void 'with the setting, the thread that starts the application reads the class files, and a line says why, when the application #how'() {
-        given:
-            ParallelScanClassLoader loader = new ParallelScanClassLoader()
-            SpringProperties.setProperty(flag, 'true')
-            LogCapture log = new LogCapture(ParallelClassScan, Level.INFO)
-
-        when:
-            AnnotationConfigApplicationContext context = start(loader, APPLICATION, 'ParallelScanApplication', PARALLEL_SCAN)
-
-        then: 'the artefact classes were loaded by the starting thread, and no thread of the scan was started'
-            LOADED_ARTEFACTS.every { String name -> loader.loadedBy(name) == Thread.currentThread().name }
-            ParallelScanRecorder.scanThreadsSeen.empty
-            scanThreads().empty
-            registration(context).artefacts.Service.size() == 6
-
-        and:
-            log.events*.formattedMessage == [
-                    "${Settings.CLASS_SCAN_PARALLEL} is on, but no thread of its own reads the class files of the application: ${why}".toString()]
-
-        cleanup:
-            log?.close()
-            SpringProperties.setProperty(flag, null)
-
-        where:
-            how                                                    | flag                                | why
-            'is processed ahead of time'                           | AbstractAotProcessor.AOT_PROCESSING | 'the application is being processed ahead of time'
-            'runs on the bean definitions generated ahead of time' | AotDetector.AOT_ENABLED             | 'the application runs on the bean definitions generated ahead of time'
-    }
-
     void 'with #description, the application registers the same artefacts in the same order, and the same bean definitions, as without'() {
         given: 'the same classes for both starts, so that the order of the sets they are found in is the same'
             ParallelScanClassLoader loader = new ParallelScanClassLoader()
@@ -315,6 +285,36 @@ class ParallelClassScanSpec extends Specification {
                 step.name == StartupTask.WAIT_STEP && tag(step, StartupTask.DESCRIPTION_TAG) == ParallelClassScan.DESCRIPTION &&
                         tag(step, StartupTask.THREAD_TAG) == Thread.currentThread().name
             }
+    }
+
+    @Unroll
+    void 'with the setting, the thread that starts the application reads the class files, and a line says why, when the application #how'() {
+        given:
+            ParallelScanClassLoader loader = new ParallelScanClassLoader()
+            SpringProperties.setProperty(flag, 'true')
+            LogCapture log = new LogCapture(ParallelClassScan, Level.INFO)
+
+        when:
+            AnnotationConfigApplicationContext context = start(loader, APPLICATION, 'ParallelScanApplication', PARALLEL_SCAN)
+
+        then: 'the artefact classes were loaded by the starting thread, and no thread of the scan was started'
+            LOADED_ARTEFACTS.every { String name -> loader.loadedBy(name) == Thread.currentThread().name }
+            ParallelScanRecorder.scanThreadsSeen.empty
+            scanThreads().empty
+            registration(context).artefacts.Service.size() == 6
+
+        and:
+            log.events*.formattedMessage == [
+                    "${Settings.CLASS_SCAN_PARALLEL} is on, but no thread of its own reads the class files of the application: ${why}".toString()]
+
+        cleanup:
+            log?.close()
+            SpringProperties.setProperty(flag, null)
+
+        where:
+            how                                                    | flag                                | why
+            'is processed ahead of time'                           | AbstractAotProcessor.AOT_PROCESSING | 'the application is being processed ahead of time'
+            'runs on the bean definitions generated ahead of time' | AotDetector.AOT_ENABLED             | 'the application runs on the bean definitions generated ahead of time'
     }
 
     /**
