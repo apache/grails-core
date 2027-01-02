@@ -22,12 +22,15 @@ import java.sql.Connection
 import java.time.Instant
 import javax.sql.DataSource
 
+import liquibase.Contexts
+import liquibase.LabelExpression
 import liquibase.Liquibase
 import liquibase.changelog.ChangeSet
 import liquibase.changelog.DatabaseChangeLog
 import liquibase.changelog.visitor.AbstractChangeExecListener
 import liquibase.database.Database
 import liquibase.exception.UnexpectedLiquibaseException
+import liquibase.exception.ValidationFailedException
 import org.h2.jdbcx.JdbcDataSource
 import spock.lang.Specification
 
@@ -138,22 +141,74 @@ class GrailsLiquibaseStartupTaskSpec extends Specification {
         recorder.bufferedTimeline.events*.startupStep.every { it.name != StartupTask.TASK_STEP }
     }
 
-    void 'an update whose change log cannot be read fails, and its task and the reading of the change logs say why'() {
+    void 'an update whose change log cannot be read fails, which the task of the update says, not the reading of the change logs'() {
         when:
         update(newDatabase(), 'dataSource', context, 'no-such-changelog.xml')
 
         then: 'the update fails'
         thrown(UnexpectedLiquibaseException)
 
-        and: 'reading the change logs failed, and the update failed with what stopped it, without saying how many change sets it would run'
-        Map<String, String> reading = tags(readingStep())
-        reading[StartupTask.EXCEPTION_TAG]
-        reading[StartupTask.MESSAGE_TAG].contains('no-such-changelog.xml')
+        and: 'the update failed with what stopped it, without saying how many change sets it would run'
         Map<String, String> update = tags(taskStep())
         update[StartupTask.EXCEPTION_TAG] == UnexpectedLiquibaseException.name
         update[StartupTask.MESSAGE_TAG].contains('no-such-changelog.xml')
         !update.containsKey(StartupTask.TOTAL_TAG)
         items(taskStep()).empty
+
+        and: 'the reading of the change logs, done before the migration callbacks could put anything right, ended as any other task'
+        tags(readingStep()) == [(StartupTask.DESCRIPTION_TAG): 'Reading the change logs', (StartupTask.THREAD_TAG): Thread.currentThread().name]
+    }
+
+    void 'a change set that fails validation until a migration callback puts it right reports no failed task when the update succeeds'() {
+        given: 'a database updated with a change log whose first change set has since been changed'
+        DataSource dataSource = newDatabase()
+        update(dataSource, 'dataSource')
+        recorder.drainBufferedTimeline()
+
+        and: 'migration callbacks that clear the checksums the database holds, as an application does for a change set it changed on purpose'
+        ChecksumClearingCallbacks callbacks = new ChecksumClearingCallbacks()
+        GenericApplicationContext withCallbacks = contextWith(callbacks, recorder)
+
+        when: 'the database is updated with the changed change log'
+        update(dataSource, 'dataSource', withCallbacks, 'startup-task-changed-changelog.xml')
+
+        then: 'the change logs failed validation until the callbacks ran, which read them after the reading of the change logs'
+        callbacks.validationBeforeClearing instanceof ValidationFailedException
+
+        and: 'the update succeeded, running the change set that was new'
+        tables(dataSource).contains('PUBLISHER')
+        items(taskStep()) == ['create-publisher']
+
+        and: 'no task says it failed: not the reading of the change logs, which ended as any other, nor the update'
+        tags(readingStep()) == [(StartupTask.DESCRIPTION_TAG): 'Reading the change logs', (StartupTask.THREAD_TAG): Thread.currentThread().name]
+        recorder.bufferedTimeline.events*.startupStep.every { StartupStep step -> !tags(step).containsKey(StartupTask.EXCEPTION_TAG) }
+
+        cleanup:
+        withCallbacks.close()
+    }
+
+    void 'a change set that fails validation and that nothing puts right fails the update, which the task of the update says'() {
+        given: 'a database updated with a change log whose first change set has since been changed'
+        DataSource dataSource = newDatabase()
+        update(dataSource, 'dataSource')
+        recorder.drainBufferedTimeline()
+
+        when: 'the database is updated with the changed change log, with no migration callbacks to put it right'
+        update(dataSource, 'dataSource', context, 'startup-task-changed-changelog.xml')
+
+        then: 'the update fails validation'
+        UnexpectedLiquibaseException failure = thrown()
+        causes(failure).any { it instanceof ValidationFailedException }
+
+        and: 'the task of the update failed with it, having run no change set'
+        Map<String, String> update = tags(taskStep())
+        update[StartupTask.EXCEPTION_TAG] == UnexpectedLiquibaseException.name
+        update[StartupTask.MESSAGE_TAG].contains('Validation Failed')
+        items(taskStep()).empty
+        !tables(dataSource).contains('PUBLISHER')
+
+        and: 'the reading of the change logs ended as any other task'
+        tags(readingStep()) == [(StartupTask.DESCRIPTION_TAG): 'Reading the change logs', (StartupTask.THREAD_TAG): Thread.currentThread().name]
     }
 
     void 'an update nothing records reports nothing, and updates the database as before'() {
@@ -267,7 +322,7 @@ class GrailsLiquibaseStartupTaskSpec extends Specification {
      * A context with the given migration callbacks, whose start the given recorder records, or nothing does
      * when it is {@code null}.
      */
-    private static GenericApplicationContext contextWith(AuditingCallbacks callbacks, BufferingApplicationStartup recorder) {
+    private static GenericApplicationContext contextWith(Object callbacks, BufferingApplicationStartup recorder) {
         GenericApplicationContext applicationContext = new GenericApplicationContext()
         if (recorder) {
             applicationContext.applicationStartup = recorder
@@ -302,6 +357,14 @@ class GrailsLiquibaseStartupTaskSpec extends Specification {
 
     private static Map<String, String> tags(StartupStep step) {
         step.tags.collectEntries { StartupStep.Tag tag -> [(tag.key): tag.value] }
+    }
+
+    private static List<Throwable> causes(Throwable failure) {
+        List<Throwable> causes = []
+        for (Throwable cause = failure; cause != null && !causes.contains(cause); cause = cause.cause) {
+            causes << cause
+        }
+        causes
     }
 
     private static DataSource newDatabase() {
@@ -355,6 +418,27 @@ class GrailsLiquibaseStartupTaskSpec extends Specification {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Migration callbacks, duck-typed as the plugin calls them, that clear the checksums the database holds for the
+     * change sets it has run, so that a change set changed since it ran passes validation, having first seen whether
+     * the change logs passed it as they were.
+     */
+    static class ChecksumClearingCallbacks {
+
+        /** What validating the change logs failed with when the callbacks ran, before they cleared the checksums. */
+        Throwable validationBeforeClearing
+
+        void onStartMigration(Database database, Liquibase liquibase, String changeLog) {
+            try {
+                liquibase.databaseChangeLog.validate(database, new Contexts('production'), new LabelExpression())
+            }
+            catch (ValidationFailedException failure) {
+                validationBeforeClearing = failure
+            }
+            liquibase.clearCheckSums()
         }
     }
 
