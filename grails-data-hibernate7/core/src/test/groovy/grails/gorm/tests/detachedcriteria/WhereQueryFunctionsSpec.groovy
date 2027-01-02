@@ -23,6 +23,7 @@ import grails.gorm.annotation.Entity
 import grails.gorm.hibernate.HibernateEntity
 import grails.gorm.tests.HibernateGormDatastoreSpec
 import jakarta.persistence.criteria.JoinType
+import org.grails.datastore.mapping.core.exceptions.ConfigurationException
 import org.grails.datastore.mapping.query.Query
 import org.springframework.dao.InvalidDataAccessResourceUsageException
 import org.grails.datastore.mapping.query.criteria.FunctionCallingCriterion
@@ -671,6 +672,50 @@ class WhereQueryFunctionsSpec extends HibernateGormDatastoreSpec {
         criterion = comparison[1]
     }
 
+
+    @Unroll
+    void "#write with a function beside a null comparison that the read rejects writes nothing: #shape"() {
+        given:
+        seedEntities()
+        session.clear()
+        String none = null
+        DetachedCriteria<WhereQueryFunctionEntity> criteria = build(none)
+
+        when:
+        criteria.list()
+
+        then:
+        thrown(ConfigurationException)
+
+        when:
+        write == 'updateAll' ? criteria.updateAll(amount: 7) : criteria.deleteAll()
+
+        then:
+        thrown(ConfigurationException)
+        session.clear()
+        WhereQueryFunctionEntity.list()*.name.sort() == ['a', 'b', 'c', 'd']
+        WhereQueryFunctionEntity.countByAmount(7) == 0
+
+        where:
+        [write, row] << [['updateAll', 'deleteAll'], [
+                ['in a negated subquery', { String value ->
+                    def labels = new DetachedCriteria<>(WhereQueryFunctionEntity).build { eq('name', value) }.property('name')
+                    def negation = new Query.Negation()
+                    negation.add(new FunctionCallingCriterion('lower', new Query.In('name', labels)))
+                    criteriaOf(negation)
+                }],
+                ['beside the function, negated', { String value ->
+                    def negation = new Query.Negation()
+                    def both = new Query.Conjunction()
+                    both.add(new FunctionCallingCriterion('upper', new Query.Equals('name', 'A')))
+                    both.add(new Query.Equals('label', value))
+                    negation.add(both)
+                    criteriaOf(negation)
+                }]
+        ]].combinations()
+        shape = row[0]
+        build = row[1]
+    }
 
     private static List<List<Object>> taggedShapes() {
         [

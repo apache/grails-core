@@ -61,6 +61,7 @@ import org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria;
 import org.grails.datastore.gorm.timestamp.DefaultTimestampProvider;
 import org.grails.datastore.mapping.core.AbstractAttributeStoringSession;
 import org.grails.datastore.mapping.core.Datastore;
+import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.engine.Persister;
 import org.grails.datastore.mapping.model.MappingContext;
 import org.grails.datastore.mapping.model.PersistentEntity;
@@ -350,6 +351,7 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             builder.setConversionService(getMappingContext().getConversionService());
             builder.setHibernateCompatible(true);
             builder.setFunctionsSupported(true);
+            rejectNullComparisonsBesideAFunction(criteria.getCriteria());
             JpaQueryInfo built = builder.buildDelete();
             if (hasRequestedSubqueryJoin(criteria.getCriteria()) || joinsSiblingTable(criteria)) {
                 return modifyByIdentifiers(session, criteria, null);
@@ -536,31 +538,82 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
         return changed;
     }
 
+    private static QueryableCriteria<?> subqueryOf(Query.Criterion criterion) {
+        if (criterion instanceof Query.In in) {
+            return in.getSubquery();
+        }
+        if (criterion instanceof Query.NotIn notIn) {
+            return notIn.getSubquery();
+        }
+        if (criterion instanceof Query.Exists exists) {
+            return exists.getSubquery();
+        }
+        if (criterion instanceof Query.NotExists notExists) {
+            return notExists.getSubquery();
+        }
+        if (criterion instanceof Query.PropertyCriterion property && property.getValue() instanceof QueryableCriteria<?> value) {
+            return value;
+        }
+        if (criterion instanceof FunctionCallingCriterion function &&
+                function.getPropertyCriterion().getValue() instanceof QueryableCriteria<?> value) {
+            return value;
+        }
+        return null;
+    }
+
+    /**
+     * A query rejects a comparison with a null, which a statement binds as it is, so that a negated one can reach
+     * every row. Criteria that call a function, which no statement ran before, are rejected by a write as by a query.
+     */
+    private static void rejectNullComparisonsBesideAFunction(List<Query.Criterion> criteria) {
+        if (callsFunction(criteria)) {
+            rejectNullComparisons(criteria);
+        }
+    }
+
+    private static boolean callsFunction(List<Query.Criterion> criteria) {
+        for (Query.Criterion criterion : criteria) {
+            if (criterion instanceof FunctionCallingCriterion) {
+                return true;
+            }
+            if (criterion instanceof Query.Junction junction && callsFunction(junction.getCriteria())) {
+                return true;
+            }
+            QueryableCriteria<?> subquery = subqueryOf(criterion);
+            if (subquery != null && callsFunction(subquery.getCriteria())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void rejectNullComparisons(List<Query.Criterion> criteria) {
+        for (Query.Criterion criterion : criteria) {
+            if (criterion instanceof Query.Junction junction) {
+                rejectNullComparisons(junction.getCriteria());
+                continue;
+            }
+            QueryableCriteria<?> subquery = subqueryOf(criterion);
+            if (subquery != null) {
+                rejectNullComparisons(subquery.getCriteria());
+                continue;
+            }
+            boolean rejectsNull = criterion instanceof Query.Equals || criterion instanceof Query.GreaterThan ||
+                    criterion instanceof Query.GreaterThanEquals || criterion instanceof Query.LessThan ||
+                    criterion instanceof Query.LessThanEquals || criterion instanceof Query.Like;
+            if (rejectsNull && ((Query.PropertyCriterion) criterion).getValue() == null) {
+                throw new ConfigurationException("Null value for property [" +
+                        ((Query.PropertyCriterion) criterion).getProperty() + "] is not allowed in comparison criteria.");
+            }
+        }
+    }
+
     private boolean hasRequestedSubqueryJoin(List<Query.Criterion> criteria) {
         for (Query.Criterion criterion : criteria) {
             if (criterion instanceof Query.Junction junction && hasRequestedSubqueryJoin(junction.getCriteria())) {
                 return true;
             }
-            QueryableCriteria<?> subquery = null;
-            if (criterion instanceof Query.In in) {
-                subquery = in.getSubquery();
-            }
-            else if (criterion instanceof Query.NotIn notIn) {
-                subquery = notIn.getSubquery();
-            }
-            else if (criterion instanceof Query.Exists exists) {
-                subquery = exists.getSubquery();
-            }
-            else if (criterion instanceof Query.NotExists notExists) {
-                subquery = notExists.getSubquery();
-            }
-            else if (criterion instanceof Query.PropertyCriterion property && property.getValue() instanceof QueryableCriteria<?> value) {
-                subquery = value;
-            }
-            else if (criterion instanceof FunctionCallingCriterion function &&
-                    function.getPropertyCriterion().getValue() instanceof QueryableCriteria<?> value) {
-                subquery = value;
-            }
+            QueryableCriteria<?> subquery = subqueryOf(criterion);
             if (subquery != null) {
                 if (subquery instanceof AbstractDetachedCriteria<?> detached && detached.getJoinTypes().entrySet().stream().anyMatch(requestedJoin ->
                         requestedJoin.getValue() != null && requestedJoin.getValue() != JoinType.LEFT &&
@@ -789,6 +842,7 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             builder.setConversionService(getMappingContext().getConversionService());
             builder.setHibernateCompatible(true);
             builder.setFunctionsSupported(true);
+            rejectNullComparisonsBesideAFunction(criteria.getCriteria());
             GrailsHibernatePersistentEntity targetEntity = (GrailsHibernatePersistentEntity) criteria.getPersistentEntity();
             PersistentProperty lastUpdated = targetEntity.getPropertyByName(GormProperties.LAST_UPDATED);
             if (lastUpdated != null && ((HibernatePersistentEntity) targetEntity).getMapping().getMappedForm().isAutoTimestamp()) {
