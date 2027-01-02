@@ -623,3 +623,23 @@ A `constraints` block of a domain class changed in place by a tool that swaps th
 ===== Required Actions
 
 None. Restart the application after changing the `constraints` block of a domain class through such a tool, as validation already requires.
+
+[[upgradingEventListenerPreCheck]]
+==== 33. An Application Can Look for Event Listeners Only Where There Can Be One (Optional)
+
+Once the singletons of the application context are created, Spring looks at every method of every bean, and of its superclasses and interfaces, for `@EventListener`. An application can now leave out of that search the beans whose class, superclasses and interfaces declare no method carrying `@EventListener` or an annotation that carries it:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    spring:
+        eventListeners:
+            preCheck: true
+----
+
+The setting is off by default. With it, the listeners of every bean other than a controller are registered as without it, and the start spends less time looking for them. The listeners of the artefact types `grails.spring.eventListeners.excludedArtefactTypes` lists, `Controller` by default, are not registered, and a warning names each. See <<eventListenerPreCheck,Looking for Event Listeners Only Where There Can Be One>>.
+
+===== Required Actions
+
+None, unless the application turns the setting on and a controller declares an `@EventListener` method. Such a listener is then no longer registered, and the application logs a warning that names it. Move the listener to a service or another bean; a listener on a controller creates the controller when the event is published, outside any request, and fails when it reads the request. To keep it where it is, set `grails.spring.eventListeners.excludedArtefactTypes` to `[]`, or declare a `grails.boot.config.EventListenerBeanFilter` bean that registers it.

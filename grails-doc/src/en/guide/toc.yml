@@ -419,6 +419,7 @@ spring:
   theBeanBuilderDSLExplained: The BeanBuilder DSL Explained
   propertyPlaceholderConfiguration: Property Placeholder Configuration
   propertyOverrideConfiguration: Property Override Configuration
+  eventListenerPreCheck: Looking for Event Listeners Only Where There Can Be One
   actuators: Spring Boot Actuators
 scaffolding: Scaffolding
 cache:

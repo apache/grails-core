@@ -70,6 +70,8 @@ With Hibernate 5 or Hibernate 7, the optional `grails.gorm.hibernate.asyncBootst
 
 The optional `grails.groovy.metaClassWarmup` setting, off by default, creates the Groovy metaclasses of the artefact classes on a few threads of their own while the application starts. The threads do not initialize the artefact classes, but reading their annotations initializes the enums named in the annotations' values. Before turning it on, check that no such enum has a static initializer that needs a class of the application whose own static initializer needs the enum.
 
+The optional `grails.spring.eventListeners.preCheck` setting, off by default, leaves out of Spring's search for `@EventListener` methods the beans whose classes declare none, and by default does not register the listeners of controllers, logging a warning for each. Before turning it on, move any `@EventListener` method of a controller to a service, or set `grails.spring.eventListeners.excludedArtefactTypes: []` to keep it registered.
+
 Verify these before touching application code:
 
 - The application is on the last Grails 9 release, builds, and passes its tests there.

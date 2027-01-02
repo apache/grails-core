@@ -1,0 +1,113 @@
+////
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+https://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+////
+
+Once the singletons of the application context are created, Spring looks for the methods annotated with `@EventListener`, or with an annotation that carries it, such as `@TransactionalEventListener`, and registers a listener for each. It looks at every bean: for each, it looks at every method of the bean's class, of its superclasses and of its interfaces, and for each method at the methods it overrides. The classes of the artefacts of a Grails application have many methods, and implement many interfaces through the traits Grails gives them, so in an application with many controllers, services and tag libraries this search takes a noticeable part of the start, although almost none of these classes has a listener.
+
+With the `grails.spring.eventListeners.preCheck` setting, the application looks for listeners only where there can be one:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    spring:
+        eventListeners:
+            preCheck: true
+----
+
+Like any setting, it can also be given as a system property, such as `-Dgrails.spring.eventListeners.preCheck=true`, or as the environment variable `GRAILS_SPRING_EVENTLISTENERS_PRECHECK`.
+
+The setting does two things:
+
+* The application first checks whether any method the class of a bean declares, or a superclass or an interface of it declares, carries `@EventListener` or an annotation that carries it at any depth, and leaves the beans whose class has none out of Spring's search. Spring's search cannot find a listener on such a class, because each method it looks at, and each method it looks at the annotations of, is declared there, so the same listeners are registered, in the same order, with or without the check. The check reads the methods of each class and interface once, so the classes that implement the same traits share the work.
+* By default, it does not register the listeners of Grails controllers. This changes what an application registers: see below.
+
+Everything else about the listeners is Spring's: a listener that is registered is registered by Spring's own processor, with its conditions, its order and the event types it declares. A processor the application or a library declares in place of Spring's is kept, and nothing changes while the application is processed ahead of time, when it runs on what that generated, or in a native image.
+
+[[eventListenerControllers]]
+=== Listeners on Controllers
+
+With the setting, the `@EventListener` methods of controllers are not registered, and for each controller that declares one, the application logs a warning that names the methods and the setting that registers them:
+
+----
+The @EventListener methods com.example.BookController.onBookSaved(BookSavedEvent) of bean 'com.example.BookController' are not registered: it is a Grails Controller artefact, and grails.spring.eventListeners.excludedArtefactTypes lists Controller. Handle these events in a service or another bean, or remove Controller from grails.spring.eventListeners.excludedArtefactTypes to register them.
+----
+
+A controller is the wrong place for a listener. Without the setting, this is what Spring does with a listener on a controller:
+
+* A controller is created lazily, when it is first needed. The listener's bean is looked up each time the event is published, so the first event creates the controller, wherever and whenever it is published: while the application starts, on a background thread, or in a request for another controller. With the default scope, `singleton`, that controller is then kept and used for every request as well. A controller whose scope is `prototype`, declared with `static scope = 'prototype'` or with `grails.controllers.defaultScope`, is created anew for each event, and that instance is never used for a request.
+* The listener does not run in a request of its own. An event published at start or from a background thread has no request bound at all: a listener that uses `params`, `request`, `response`, `session` or `flash` then fails with an `IllegalStateException` (`No thread-bound request found`), and the exception is thrown to the code that published the event. An event published while a request is handled, such as from a service an action calls, runs the listener with that request bound, so the listener reads the parameters of whichever action published the event.
+* An action is a request handler: its parameters are bound from the request, and what it returns is rendered as the response. A listener method takes the event and returns nothing the request sees.
+
+Handle an event in a service, or in a bean declared for it, and call that service from the controller where a request needs the result.
+
+Controllers are also the largest classes Spring searches: each has its actions, the methods Grails adds for them and the methods of the controller traits. With the setting, a controller that declares no listener is left out by the check described above in any case, so leaving out the controllers saves little more time; the default says where listeners belong.
+
+[[eventListenerExclusions]]
+=== Choosing What Is Left Out
+
+`grails.spring.eventListeners.excludedArtefactTypes` lists the artefact types whose listeners are not registered. It defaults to `Controller`; each entry is the name of an artefact type, such as `Controller`, `Service`, `TagLib` or `Interceptor`, in any case, and names the classes the application registered as artefacts of that type. A Spring MVC class annotated with `@Controller` that is not a Grails controller is not one of them. To register the listeners of controllers as well, and keep the check:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    spring:
+        eventListeners:
+            preCheck: true
+            excludedArtefactTypes: []
+----
+
+The setting takes artefact types rather than classes or packages, because a class without a listener is already left out by the check: listing it would change nothing, and listing a class that has a listener would only drop its listener.
+
+To decide in code, declare a bean that implements `grails.boot.config.EventListenerBeanFilter`, as an application or a plugin declares any other bean. The application asks the filters only about the beans whose class can have a listener, one after the other, in the order `@Order` or `Ordered` gives them: the first is given what the setting decided for the bean, each one after it what the one before it returned, and what the last one returns is final. A filter can therefore leave out a bean the setting registers the listeners of, or register those of a bean the setting leaves out:
+
+[source,groovy]
+.src/main/groovy/com/example/LegacyListenerFilter.groovy
+----
+package com.example
+
+import groovy.transform.CompileStatic
+
+import grails.boot.config.EventListenerBeanFilter
+
+@CompileStatic
+class LegacyListenerFilter implements EventListenerBeanFilter {
+
+    @Override
+    boolean include(String beanName, Class<?> beanClass, boolean included) {
+        // the listeners of this controller are registered, those of the legacy listeners are not
+        if (beanClass.is(AuditController)) {
+            return true
+        }
+        beanClass.name.startsWith('com.example.legacy.') ? false : included
+    }
+}
+----
+
+[source,groovy]
+.grails-app/conf/spring/resources.groovy
+----
+beans = {
+    legacyListenerFilter(com.example.LegacyListenerFilter)
+}
+----
+
+The listeners of a bean a filter leaves out are not registered, and a warning names them and the filter. Write filters statically compiled, as above: a filter is given the class of every bean that can have a listener, and a dynamically dispatched call on a `Class` creates the Groovy metaclass of the class it is made on. Without the setting, Spring registers the listeners of every bean and the filters are not asked.
+
+Other code that searches the methods of many classes for an annotation can use the same check: `grails.util.MethodAnnotationCandidates` tells whether any method declared in the hierarchy of a class carries a given annotation, or one that carries it.
