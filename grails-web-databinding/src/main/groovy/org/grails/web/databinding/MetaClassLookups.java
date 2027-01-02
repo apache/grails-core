@@ -19,7 +19,6 @@
 package org.grails.web.databinding;
 
 import java.lang.ref.WeakReference;
-import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.List;
 import java.util.Map;
@@ -34,26 +33,27 @@ import groovy.lang.MetaClassImpl;
 import groovy.lang.MetaMethod;
 import groovy.lang.MetaProperty;
 import groovy.lang.MutableMetaClass;
-import groovy.transform.Generated;
-import org.codehaus.groovy.reflection.CachedMethod;
 import org.codehaus.groovy.reflection.ClassInfo;
 import org.codehaus.groovy.runtime.GroovyCategorySupport;
 import org.codehaus.groovy.runtime.metaclass.ClosureMetaMethod;
-import org.codehaus.groovy.transform.trait.Traits;
 
 /**
  * Reads a property or calls a method through the metaclass of a class, as {@link MetaClass#getProperty},
- * {@link MetaClass#invokeMethod} and their static forms do, without making the lookups whose only possible outcome is
- * a {@code MissingPropertyException} or a {@code MissingMethodException}.
+ * {@link MetaClass#invokeMethod} and their static forms do, without the exceptions of the lookups that find nothing.
  *
- * <p>A lookup is left out only where everything the metaclass would consult for it is known to have nothing of that
+ * <p>Where a class's constraints are looked up, only what the class declares is read: a property or a method of its
+ * metaclass, one a metaclass changed at runtime on its hierarchy adds, or one a category in use adds. What a handler of
+ * lookups the class does not otherwise know answers, such as {@code propertyMissing}, {@code methodMissing}, a
+ * {@code get(String)} method or the dynamic attributes of a GORM entity, and the entries of a map, are data rather than
+ * declarations, so they are never read as the class's constraints.</p>
+ *
+ * <p>Where a constraint itself is asked for its {@code bindable} value, the value is read as its metaclass reads it,
+ * and a lookup is left out only where everything the metaclass would consult for it is known to have nothing of that
  * name: the metaclass of the class is a plain {@link MetaClassImpl} that knows no such property or method, no category
  * is in use on the calling thread, no metaclass changed at runtime on a class of the hierarchy (the one every Grails
  * application changes on {@code Object} to add the codec methods, for one) has a method or property of that name or a
- * closure that answers for any, and the class has no handler that answers a lookup it does not otherwise know: no
- * {@code get(String)} method, no {@code propertyMissing} or {@code methodMissing} method and no static form of them,
- * other than the handlers of a GORM entity where the caller needs a map, which those never answer with. Everywhere
- * else the lookup is made, exactly as the metaclass makes it, and a failure is reported as not found.</p>
+ * closure that answers for any, and the class has no handler that answers a lookup it does not otherwise know.
+ * Everywhere else the lookup is made, exactly as the metaclass makes it, and a failure is reported as not found.</p>
  */
 final class MetaClassLookups {
 
@@ -63,8 +63,6 @@ final class MetaClassLookups {
     static final Object NOT_FOUND = new Object();
 
     private static final Object[] NO_ARGUMENTS = new Object[0];
-    private static final String GORM_ENTITY = "org.grails.datastore.gorm.GormEntity";
-    private static final String DYNAMIC_ATTRIBUTES = "org.grails.datastore.gorm.schemaless.DynamicAttributes";
     private static final String PROPERTY_MISSING = "propertyMissing";
     private static final String METHOD_MISSING = "methodMissing";
     private static final String STATIC_PROPERTY_MISSING = "$static_propertyMissing";
@@ -90,16 +88,18 @@ final class MetaClassLookups {
      * @return the value, or {@link #NOT_FOUND}
      */
     static Object getProperty(final Object object, final String name) {
-        return getProperty(object, name, false);
-    }
-
-    /**
-     * Reads a property of an object through the metaclass of its class where only a map is of use to the caller.
-     *
-     * @return the value, or {@link #NOT_FOUND} where it is not found, or where it could not be a map
-     */
-    static Object getMapProperty(final Object object, final String name) {
-        return getProperty(object, name, true);
+        final Class<?> type = object.getClass();
+        final MetaClass metaClass = metaClassOf(type);
+        final Dispatch dispatch = dispatch(type, metaClass);
+        if (dispatch != null && !dispatch.answersMissingProperty() && metaClass.hasProperty(object, name) == null &&
+                !hierarchyAnswers(type, name, true)) {
+            return NOT_FOUND;
+        }
+        try {
+            return metaClass.getProperty(object, name);
+        } catch (Exception ignored) {
+            return NOT_FOUND;
+        }
     }
 
     /**
@@ -124,15 +124,51 @@ final class MetaClassLookups {
     }
 
     /**
-     * Reads a static property of a class through its metaclass, where only a map is of use to the caller.
-     *
-     * @return the value, or {@link #NOT_FOUND} where it is not found, or where it could not be a map
+     * Reads a property an object's class declares, or {@link #NOT_FOUND} where it declares none of that name, or where
+     * the object is a map or a closure, whose properties are its own data.
      */
-    static Object getStaticMapProperty(final Class<?> type, final String name) {
+    static Object getDeclaredProperty(final Object object, final String name) {
+        final Class<?> type = object.getClass();
+        if (readsItself(type)) {
+            return NOT_FOUND;
+        }
         final MetaClass metaClass = metaClassOf(type);
-        final Dispatch dispatch = dispatch(type, metaClass);
-        if (dispatch != null && !dispatch.staticPropertyMissing && staticProperty(metaClass, type, name) == null &&
-                !hierarchyAnswers(type, name, true)) {
+        if (metaClass.hasProperty(object, name) == null && !hierarchyDeclares(type, name, true) && !categoryDeclares(getterOf(name))) {
+            return NOT_FOUND;
+        }
+        try {
+            return metaClass.getProperty(object, name);
+        } catch (Exception ignored) {
+            return NOT_FOUND;
+        }
+    }
+
+    /**
+     * Calls a method without arguments an object's class declares, or answers {@link #NOT_FOUND} where it declares none
+     * of that name, or where the object is a map or a closure.
+     */
+    static Object invokeDeclaredMethod(final Object object, final String name) {
+        final Class<?> type = object.getClass();
+        if (readsItself(type)) {
+            return NOT_FOUND;
+        }
+        final MetaClass metaClass = metaClassOf(type);
+        if (metaClass.respondsTo(object, name, NO_ARGUMENTS).isEmpty() && !hierarchyDeclares(type, name, false) && !categoryDeclares(name)) {
+            return NOT_FOUND;
+        }
+        try {
+            return metaClass.invokeMethod(object, name, NO_ARGUMENTS);
+        } catch (Exception ignored) {
+            return NOT_FOUND;
+        }
+    }
+
+    /**
+     * Reads a static property a class declares, or answers {@link #NOT_FOUND} where it declares none of that name.
+     */
+    static Object getDeclaredStaticProperty(final Class<?> type, final String name) {
+        final MetaClass metaClass = metaClassOf(type);
+        if (staticProperty(metaClass, type, name) == null && !hierarchyDeclares(type, name, true) && !categoryDeclares(getterOf(name))) {
             return NOT_FOUND;
         }
         try {
@@ -143,18 +179,13 @@ final class MetaClassLookups {
     }
 
     /**
-     * Calls a static method without arguments of a class through its metaclass, where only a map is of use to the caller.
-     * The metaclass also looks the method up on the superclasses and on the enclosing class, calls a closure a static
-     * property of that name holds, and asks the class's {@code $static_propertyMissing} for one.
-     *
-     * @return what the method returns, or {@link #NOT_FOUND} where it is not found, or where it could not be a map
+     * Calls a static method without arguments a class declares, or one the class it is nested in declares, as the
+     * metaclass finds it, or answers {@link #NOT_FOUND} where none is declared.
      */
-    static Object invokeStaticMapMethod(final Class<?> type, final String name) {
+    static Object invokeDeclaredStaticMethod(final Class<?> type, final String name) {
         final MetaClass metaClass = metaClassOf(type);
-        final Dispatch dispatch = dispatch(type, metaClass);
-        if (dispatch != null && !dispatch.nested && !dispatch.staticMethodMissing && !dispatch.staticPropertyMissing &&
-                metaClass.getStaticMetaMethod(name, NO_ARGUMENTS) == null && staticProperty(metaClass, type, name) == null &&
-                !hierarchyAnswers(type, name, false) && !hierarchyAnswers(type, name, true)) {
+        if (metaClass.getStaticMetaMethod(name, NO_ARGUMENTS) == null && staticProperty(metaClass, type, name) == null &&
+                !hierarchyDeclares(type, name, false) && !categoryDeclares(name) && !enclosingDeclares(type, name)) {
             return NOT_FOUND;
         }
         try {
@@ -184,19 +215,50 @@ final class MetaClassLookups {
         return dispatch(type, metaClassOf(type)) != null;
     }
 
-    private static Object getProperty(final Object object, final String name, final boolean mapOnly) {
-        final Class<?> type = object.getClass();
-        final MetaClass metaClass = metaClassOf(type);
-        final Dispatch dispatch = dispatch(type, metaClass);
-        if (dispatch != null && !dispatch.answersMissingProperty(mapOnly) && metaClass.hasProperty(object, name) == null &&
-                !hierarchyAnswers(type, name, true)) {
-            return NOT_FOUND;
+    private static boolean readsItself(final Class<?> type) {
+        return Map.class.isAssignableFrom(type) || Closure.class.isAssignableFrom(type);
+    }
+
+    private static String getterOf(final String propertyName) {
+        return "get" + Character.toUpperCase(propertyName.charAt(0)) + propertyName.substring(1);
+    }
+
+    /**
+     * Whether a category in use on the calling thread adds a method of that name.
+     */
+    private static boolean categoryDeclares(final String methodName) {
+        return GroovyCategorySupport.hasCategoryInCurrentThread() && GroovyCategorySupport.getCategoryMethods(methodName) != null;
+    }
+
+    /**
+     * Whether a class a Groovy class is nested in declares a static method of that name, which the metaclass of the
+     * nested class calls when the nested class declares none.
+     */
+    private static boolean enclosingDeclares(final Class<?> type, final String name) {
+        if (!GroovyObject.class.isAssignableFrom(type)) {
+            return false;
         }
-        try {
-            return metaClass.getProperty(object, name);
-        } catch (Exception ignored) {
-            return NOT_FOUND;
+        for (Class<?> enclosing = type.getEnclosingClass(); enclosing != null; enclosing = enclosing.getEnclosingClass()) {
+            if (metaClassOf(enclosing).getStaticMetaMethod(name, NO_ARGUMENTS) != null) {
+                return true;
+            }
         }
+        return false;
+    }
+
+    /**
+     * Whether a metaclass changed at runtime on a class of the hierarchy declares a method, or a property, of that name,
+     * which {@link MetaClassImpl} reads when the class's own metaclass does not know it.
+     */
+    private static boolean hierarchyDeclares(final Class<?> type, final String name, final boolean property) {
+        for (ClassInfo info : ClassInfo.getClassInfo(type).getCachedClass().getHierarchy()) {
+            final MetaClass strong = info.getStrongMetaClass();
+            if (strong instanceof MutableMetaClass && ((MutableMetaClass) strong).isModified() &&
+                    (hasMethod(strong, name) || property && (strong.getMetaProperty(name) != null || hasMethod(strong, getterOf(name))))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static MetaProperty staticProperty(final MetaClass metaClass, final Class<?> type, final String name) {
@@ -280,37 +342,23 @@ final class MetaClassLookups {
 
         private final WeakReference<MetaClass> metaClass;
         private final boolean readsItself;
-        private final boolean nested;
         private final boolean genericGetter;
         private final boolean propertyMissing;
-        private final boolean gormPropertyMissing;
         private final boolean methodMissing;
-        private final boolean staticPropertyMissing;
-        private final boolean staticMethodMissing;
 
-        private Dispatch(final MetaClass metaClass, final boolean readsItself, final boolean nested, final boolean genericGetter,
-                final boolean propertyMissing, final boolean gormPropertyMissing, final boolean methodMissing,
-                final boolean staticPropertyMissing, final boolean staticMethodMissing) {
+        private Dispatch(final MetaClass metaClass, final boolean readsItself, final boolean genericGetter,
+                final boolean propertyMissing, final boolean methodMissing) {
             this.metaClass = new WeakReference<>(metaClass);
             this.readsItself = readsItself;
-            this.nested = nested;
             this.genericGetter = genericGetter;
             this.propertyMissing = propertyMissing;
-            this.gormPropertyMissing = gormPropertyMissing;
             this.methodMissing = methodMissing;
-            this.staticPropertyMissing = staticPropertyMissing;
-            this.staticMethodMissing = staticMethodMissing;
         }
 
         private static Dispatch of(final Class<?> type, final MetaClass metaClass) {
-            final boolean gormEntity = isAssignableTo(type, GORM_ENTITY);
-            final boolean dynamicAttributes = isAssignableTo(type, DYNAMIC_ATTRIBUTES);
             boolean genericGetter = false;
             boolean propertyMissing = false;
-            boolean gormPropertyMissing = false;
             boolean methodMissing = false;
-            boolean staticPropertyMissing = false;
-            boolean staticMethodMissing = false;
             for (MetaMethod method : metaClass.getMethods()) {
                 final int parameterCount = method.getParameterTypes().length;
                 switch (method.getName()) {
@@ -319,40 +367,24 @@ final class MetaClassLookups {
                                 method.getParameterTypes()[0].getTheClass().isAssignableFrom(String.class);
                         break;
                     case PROPERTY_MISSING:
-                        if (!method.isStatic() && parameterCount == 1) {
-                            if (gormEntity && !dynamicAttributes && isTraitBridge(method, GORM_ENTITY)) {
-                                gormPropertyMissing = true;
-                            } else {
-                                propertyMissing = true;
-                            }
-                        }
+                        propertyMissing |= !method.isStatic() && parameterCount == 1;
                         break;
                     case METHOD_MISSING:
                         methodMissing |= !method.isStatic() && parameterCount == 2;
-                        break;
-                    case STATIC_PROPERTY_MISSING:
-                        staticPropertyMissing |= method.isStatic() && parameterCount == 1 && !(gormEntity && isGenerated(method));
-                        break;
-                    case STATIC_METHOD_MISSING:
-                        staticMethodMissing |= method.isStatic() && parameterCount == 2 && !(gormEntity && isGenerated(method));
                         break;
                     default:
                         break;
                 }
             }
-            final boolean readsItself = Map.class.isAssignableFrom(type) || Closure.class.isAssignableFrom(type);
-            final boolean nested = type.getEnclosingClass() != null && GroovyObject.class.isAssignableFrom(type);
-            return new Dispatch(metaClass, readsItself, nested, genericGetter, propertyMissing, gormPropertyMissing,
-                    methodMissing, staticPropertyMissing, staticMethodMissing);
+            return new Dispatch(metaClass, readsItself(type), genericGetter, propertyMissing, methodMissing);
         }
 
         /**
          * Whether a property the metaclass does not know may still be answered: by a map or a closure, which read
-         * themselves, by a {@code get(String)} method, or by a {@code propertyMissing} method, where a GORM entity's
-         * answers only with the API of a data source or with a missing property exception, which is never a map.
+         * themselves, by a {@code get(String)} method, or by a {@code propertyMissing} method.
          */
-        private boolean answersMissingProperty(final boolean mapOnly) {
-            return readsItself || genericGetter || propertyMissing || (gormPropertyMissing && !mapOnly);
+        private boolean answersMissingProperty() {
+            return readsItself || genericGetter || propertyMissing;
         }
 
         /**
@@ -361,37 +393,6 @@ final class MetaClassLookups {
          */
         private boolean answersMissingMethod() {
             return readsItself || genericGetter || methodMissing;
-        }
-
-        private static boolean isTraitBridge(final MetaMethod method, final String traitName) {
-            if (!(method instanceof CachedMethod)) {
-                return false;
-            }
-            final Method reflected = ((CachedMethod) method).getCachedMethod();
-            final Traits.TraitBridge bridge = reflected.getAnnotation(Traits.TraitBridge.class);
-            return bridge != null && traitName.equals(bridge.traitClass().getName());
-        }
-
-        private static boolean isGenerated(final MetaMethod method) {
-            return method instanceof CachedMethod && ((CachedMethod) method).getCachedMethod().isAnnotationPresent(Generated.class);
-        }
-
-        private static boolean isAssignableTo(final Class<?> type, final String typeName) {
-            for (Class<?> current = type; current != null; current = current.getSuperclass()) {
-                if (typeName.equals(current.getName()) || implementsInterface(current.getInterfaces(), typeName)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        private static boolean implementsInterface(final Class<?>[] interfaces, final String typeName) {
-            for (Class<?> candidate : interfaces) {
-                if (typeName.equals(candidate.getName()) || implementsInterface(candidate.getInterfaces(), typeName)) {
-                    return true;
-                }
-            }
-            return false;
         }
     }
 }

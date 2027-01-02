@@ -52,6 +52,20 @@ class ClassPropertyFetcherTests  {
     }
 
     @Test
+    void testGetStaticPropertyInheritanceLeavesOutAPropertyOfAnotherType() {
+        // the closure the subclass declares is found although its superclass declares the property as a map
+        def closures = ClassPropertyFetcher.getStaticPropertyValuesFromInheritanceHierarchy(ClosureOverMapConstraints, 'constraints', Closure)
+        assert closures == [ClosureOverMapConstraints.constraints]
+
+        // and the map, although a subclass declares the property as a closure
+        def maps = ClassPropertyFetcher.getStaticPropertyValuesFromInheritanceHierarchy(ClosureOverMapConstraints, 'constraints', Map)
+        assert maps == [MapConstraints.constraints]
+
+        def all = ClassPropertyFetcher.getStaticPropertyValuesFromInheritanceHierarchy(ClosureOverMapConstraints, 'constraints', Object)
+        assert all == [MapConstraints.constraints, ClosureOverMapConstraints.constraints]
+    }
+
+    @Test
     void testGetStaticPropertyInheritanceSkipsInterfaces() {
         def cpf = ClassPropertyFetcher.forClass(TransientsNextToInterfaceConstant)
 
@@ -195,5 +209,17 @@ class DomainWithMultipleSetter {
 
     void setId(Long id) {
         this.id = id
+    }
+}
+
+class MapConstraints {
+    String name
+    static Map constraints = [name: [maxSize: 5]]
+}
+
+class ClosureOverMapConstraints extends MapConstraints {
+    String other
+    static constraints = {
+        other nullable: true
     }
 }

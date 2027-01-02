@@ -19,6 +19,7 @@
 package org.grails.web.databinding;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.math.BigDecimal;
@@ -42,6 +43,7 @@ import grails.core.GrailsApplication;
 import grails.util.Environment;
 import grails.util.Holders;
 import org.grails.config.NavigableMap;
+import org.grails.databinding.FieldLookups;
 
 /**
  * The properties data binding binds on a type: the include list Grails generates for a domain class
@@ -141,7 +143,7 @@ public final class BindingIncludeLists {
             } else {
                 // Resolve the runtime-derived bindable names only on a cache miss - this walks the
                 // target's constraints and would otherwise run on every bind of a cached class.
-                final List runtimeBindableNames = denyByDefault ? bindablePropertyNames(type) : null;
+                final List runtimeBindableNames = denyByDefault ? runtimeBindablePropertyNames(type) : null;
                 includeList = runtimeBindableNames;
                 // The fields are public and static, so they are found on the type or on the nearest superclass
                 // that has them. Since every class that extends one with include lists gets its own, a type
@@ -183,6 +185,19 @@ public final class BindingIncludeLists {
             includeList = asGenerated(includeList);
         }
         return includeList;
+    }
+
+    /**
+     * The properties a type constrains {@code bindable: true}, or none where its {@code constraints} blocks fail to run:
+     * the include list then holds only what Grails generated, and the bind of the type fails on what it cannot know.
+     */
+    private static List runtimeBindablePropertyNames(final Class type) {
+        try {
+            return bindablePropertyNames(type);
+        } catch (IllegalStateException e) {
+            LOG.debug("No property of [{}] is bound for being constrained bindable: true", type.getName(), e);
+            return Collections.emptyList();
+        }
     }
 
     /**
@@ -335,11 +350,11 @@ public final class BindingIncludeLists {
                 return constrainedProperties;
             }
         }
-        final Object constraintsMap = MetaClassLookups.invokeStaticMapMethod(type, CONSTRAINTS_MAP_ACCESSOR);
+        final Object constraintsMap = MetaClassLookups.invokeDeclaredStaticMethod(type, CONSTRAINTS_MAP_ACCESSOR);
         if (constraintsMap instanceof Map) {
             return (Map) constraintsMap;
         }
-        final Object constraints = MetaClassLookups.getStaticMapProperty(type, "constraints");
+        final Object constraints = BindableConstraints.staticConstraints(type);
         if (constraints instanceof Map) {
             return (Map) constraints;
         }
@@ -357,21 +372,27 @@ public final class BindingIncludeLists {
     }
 
     /**
-     * The constraints the validation support evaluates for a type, or none where it is not on the class path or the
-     * evaluation fails.
+     * The constraints the validation support evaluates for a type, with every {@code bindable} constraint its
+     * {@code constraints} blocks declare, or none where the validation support is not on the class path.
+     *
+     * @throws IllegalStateException where the {@code constraints} blocks of the type fail to run, so that what they
+     * declare {@code bindable: false} is not known: binding then binds nothing of the type rather than all of it
      */
     public static Map evaluateConstrainedProperties(final Class type) {
         final Method evaluation = ConstrainedPropertiesEvaluation.METHOD;
-        if (evaluation != null) {
-            try {
-                Object constrainedProperties = evaluation.invoke(null, type, false);
-                if (constrainedProperties instanceof Map) {
-                    return (Map) constrainedProperties;
-                }
-            } catch (Exception ignored) {
-            }
+        if (evaluation == null) {
+            return Collections.emptyMap();
         }
-        return Collections.emptyMap();
+        final Object constrainedProperties;
+        try {
+            constrainedProperties = evaluation.invoke(null, type);
+        } catch (InvocationTargetException e) {
+            throw new IllegalStateException("The constraints of [" + type.getName() + "] could not be evaluated, so the " +
+                    "properties they declare bindable: false are not known: " + e.getCause().getMessage(), e.getCause());
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException("The constraints of [" + type.getName() + "] could not be evaluated", e);
+        }
+        return constrainedProperties instanceof Map ? (Map) constrainedProperties : Collections.emptyMap();
     }
 
     /**
@@ -422,20 +443,12 @@ public final class BindingIncludeLists {
 
     /** A public field of the class or of the nearest superclass that declares it. */
     private static Field getPublicField(final Class objectClass, final String fieldName) {
-        try {
-            return objectClass.getField(fieldName);
-        } catch (NoSuchFieldException ignored) {
-            return null;
-        }
+        return FieldLookups.publicField(objectClass, fieldName);
     }
 
     private static Field getPublicDeclaredField(final Class objectClass, final String fieldName) {
-        try {
-            final Field field = objectClass.getDeclaredField(fieldName);
-            return Modifier.isPublic(field.getModifiers()) ? field : null;
-        } catch (NoSuchFieldException ignored) {
-            return null;
-        }
+        final Field field = FieldLookups.declaredField(objectClass, fieldName);
+        return field != null && Modifier.isPublic(field.getModifiers()) ? field : null;
     }
 
     /**
@@ -449,7 +462,7 @@ public final class BindingIncludeLists {
         private static Method find() {
             try {
                 return Class.forName("org.grails.web.plugins.support.ValidationSupport", true, BindingIncludeLists.class.getClassLoader())
-                        .getMethod("getConstrainedPropertiesForClass", Class.class, boolean.class);
+                        .getMethod("getBindableConstrainedPropertiesForClass", Class.class);
             } catch (ClassNotFoundException | NoSuchMethodException | LinkageError ignored) {
                 return null;
             }

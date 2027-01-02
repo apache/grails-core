@@ -112,7 +112,7 @@ public class DefaultConstraintEvaluator implements ConstraintsEvaluator {
 
     @Override
     public Map<String, Object> getDefaultConstraints() {
-        return null;
+        return defaultConstraints;
     }
 
     /**

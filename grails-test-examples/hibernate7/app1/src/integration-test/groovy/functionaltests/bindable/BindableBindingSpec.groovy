@@ -167,8 +167,8 @@ class BindableBindingSpec extends Specification {
             'BindableShared|lists|deny': 'include=[code] bindable=[code] unbindable=[name]',
             'BindableDerived|utils|permissive': 'name=v-name;computed=null;hidden=null',
             'BindableDerived|utils|deny': 'name=null;computed=null;hidden=null',
-            'BindableDerived|utils+include|permissive': 'name=v-name;computed=5;hidden=null',
-            'BindableDerived|utils+include|deny': 'name=v-name;computed=5;hidden=null',
+            'BindableDerived|utils+include|permissive': 'name=v-name;computed=null;hidden=null',
+            'BindableDerived|utils+include|deny': 'name=v-name;computed=null;hidden=null',
             'BindableDerived|utils+exclude|permissive': 'name=null;computed=null;hidden=null',
             'BindableDerived|utils+exclude|deny': 'name=null;computed=null;hidden=null',
             'BindableDerived|domain|permissive': 'name=v-name;computed=null;hidden=null',
@@ -177,8 +177,8 @@ class BindableBindingSpec extends Specification {
             'BindableDerived|properties|deny': 'name=null;computed=null;hidden=null',
             'BindableDerived|constructor|permissive': 'name=v-name;computed=null;hidden=null',
             'BindableDerived|constructor|deny': 'name=null;computed=null;hidden=null',
-            'BindableDerived|lists|permissive': 'include=[name] bindable=[] unbindable=[hidden]',
-            'BindableDerived|lists|deny': 'include=[] bindable=[] unbindable=[hidden]',
+            'BindableDerived|lists|permissive': 'include=[name] bindable=[] unbindable=[computed, hidden]',
+            'BindableDerived|lists|deny': 'include=[] bindable=[] unbindable=[computed, hidden]',
             'BindableNoConstraints|utils|permissive': 'name=v-name;other=v-other',
             'BindableNoConstraints|utils|deny': 'name=null;other=null',
             'BindableNoConstraints|utils+include|permissive': 'name=v-name;other=v-other',
@@ -244,7 +244,21 @@ class BindableBindingSpec extends Specification {
         lookupThrowables(second) == []
 
         where:
-        name << FIXTURES.findAll { !it.value.command && it.key != 'BindablePublisher' }.keySet().toList()
+        name << FIXTURES.findAll { !it.value.command && !(it.key in ['BindablePublisher', 'BindableDerived']) }.keySet().toList()
+    }
+
+    void 'binding a domain class with a derived property evaluates its constraints block once, as its validator holds none for that property'() {
+        given:
+        bindAll('BindableDerived')
+        DataBindingUtils.clearBindingCaches()
+
+        when:
+        ConstructedThrowables first = bindAllCounting('BindableDerived')
+        ConstructedThrowables second = bindAllCounting('BindableDerived')
+
+        then: 'each of the three constraints of the block throws a missing method exception as it is evaluated'
+        lookupThrowables(first).size() == 3
+        lookupThrowables(second) == []
     }
 
     void 'binding a domain class that embeds a class no datastore maps evaluates the constraints block of that class once'() {

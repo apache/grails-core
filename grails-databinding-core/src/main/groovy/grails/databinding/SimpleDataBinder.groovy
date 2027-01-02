@@ -38,6 +38,7 @@ import grails.databinding.initializers.ValueInitializer
 import org.grails.databinding.BigDecimalScaleCheck
 import org.grails.databinding.ClosureValueConverter
 import org.grails.databinding.ClosureValueInitializer
+import org.grails.databinding.FieldLookups
 import org.grails.databinding.IndexedPropertyReferenceDescriptor
 import org.grails.databinding.converters.ConversionService
 import org.grails.databinding.converters.FormattedDateValueConverter
@@ -627,16 +628,7 @@ class SimpleDataBinder implements DataBinder {
     }
 
     protected Field getField(Class clazz, String fieldName) {
-        Field field = null
-        try {
-            field = clazz.getDeclaredField(fieldName)
-        } catch (NoSuchFieldException ignored) {
-            def superClass = clazz.getSuperclass()
-            if (superClass != Object) {
-                field = getField(superClass, fieldName)
-            }
-        }
-        return field
+        FieldLookups.declaredFieldInHierarchy(clazz, fieldName, Object)
     }
 
     protected ValueConverter getValueConverterForField(obj, String propName) {

@@ -28,6 +28,19 @@ import jakarta.persistence.Entity
 
 class DefaultConstraintEvaluatorSpec extends Specification {
 
+    void 'the evaluator answers with the mapping context and the default constraints it evaluates with'() {
+        given:
+        def mappingContext = new KeyValueMappingContext('test')
+        Map<String, Object> defaults = [shared: [maxSize: 5]]
+
+        when:
+        def evaluator = new DefaultConstraintEvaluator(new DefaultConstraintRegistry(new StaticMessageSource()), mappingContext, defaults)
+
+        then:
+        evaluator.mappingContext.is(mappingContext)
+        evaluator.defaultConstraints.is(defaults)
+    }
+
     void "test importFrom honors default nullable"() {
         given:
         def evaluator = new DefaultConstraintEvaluator(new DefaultConstraintRegistry(new StaticMessageSource()), new KeyValueMappingContext("test"), Collections.emptyMap())

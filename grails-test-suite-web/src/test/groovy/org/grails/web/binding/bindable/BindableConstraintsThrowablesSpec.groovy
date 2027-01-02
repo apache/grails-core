@@ -40,9 +40,9 @@ import org.grails.validation.ConstraintEvalUtils
  * {@code constraints} block of a domain class again, which threw one for each constraint, nor asks each constraint in
  * the ways it does not answer.
  *
- * <p>A domain class is read from the constraints its validator already holds, so its first bind throws nothing either.
- * Only the exceptions the constraints are found with are counted: binding throws others, such as the ones a lookup of
- * a field the binder makes for an inherited property throws, which these are not about.</p>
+ * <p>A domain class is read from the constraints its validator already holds, so its first bind throws nothing either,
+ * unless it has a derived property, whose constraints a validator does not hold. Only the exceptions the constraints
+ * are found with are counted.</p>
  */
 class BindableConstraintsThrowablesSpec extends Specification implements ControllerUnitTest<BindableMatrixController>, DataTest {
 
@@ -58,6 +58,12 @@ class BindableConstraintsThrowablesSpec extends Specification implements Control
      * The constraints the constraints block of {@link BcAuthor} declares.
      */
     private static final int BC_AUTHOR_CONSTRAINTS = 2
+
+    /**
+     * A validator holds no constraints for a derived property, so the constraints block of {@link BcDerived}, of three
+     * constraints, is evaluated for binding, once.
+     */
+    private static final int BC_DERIVED_CONSTRAINTS_EVALUATED_ONCE = 3
 
     Closure doWithConfig() {{ config ->
         config['grails.gorm.default.constraints'] = {
@@ -93,7 +99,7 @@ class BindableConstraintsThrowablesSpec extends Specification implements Control
         lookupThrowables(thrown) == []
 
         where:
-        fixture << BindableMatrix.FIXTURES.keySet().toList() - 'BcPropertyMissingPogo'
+        fixture << BindableMatrix.FIXTURES.keySet().toList()
     }
 
     @Unroll
@@ -109,18 +115,18 @@ class BindableConstraintsThrowablesSpec extends Specification implements Control
 
         where:
         fixture << DOMAINS
-        expected = fixture == 'BcPublisher' ? EMBEDDED_CONSTRAINTS_EVALUATED_ONCE : 0
+        expected = [BcPublisher: EMBEDDED_CONSTRAINTS_EVALUATED_ONCE, BcDerived: BC_DERIVED_CONSTRAINTS_EVALUATED_ONCE][fixture] ?: 0
     }
 
-    void 'a class with a propertyMissing method of its own is still asked for its constraints map on every bind'() {
+    void 'a class with a propertyMissing method of its own is not asked for its constraints, which it does not declare'() {
         given:
         bind('BcPropertyMissingPogo')
 
         when:
         ConstructedThrowables thrown = bindCounting('BcPropertyMissingPogo')
 
-        then: 'its propertyMissing throws for constraintsMap, which it does not answer, before it answers for constraints'
-        thrown.count(MissingPropertyException) == 1
+        then:
+        thrown.count(MissingPropertyException) == 0
     }
 
     void 'a domain class whose validator holds no constraints has its constraints block evaluated, on its first bind only'() {

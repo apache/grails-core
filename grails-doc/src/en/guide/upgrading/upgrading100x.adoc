@@ -560,3 +560,58 @@ With the setting, the metaclasses the application created one after the other as
 ===== Required Actions
 
 None. An application that turns the setting on checks that no enum named in the value of an annotation of an artefact class, or of one of its methods, has a static initializer that needs a class of the application whose own static initializer needs the enum: with the setting, such an enum is initialized on another thread than the one that starts the application.
+
+[[upgradingBindableWithUnresolvedConstraints]]
+==== 28. Data Binding Leaves Out What Is Constrained `bindable: false` When Other Constraints of the Class Cannot Be Applied
+
+Data binding leaves out the properties a class constrains `bindable: false`, also when a bind names them in an include list. It reads those constraints by evaluating the class's `constraints` blocks. When a block referenced a shared constraint that was not available to that evaluation, whether because `grails.gorm.default.constraints` does not define it or because the evaluation ran without the shared constraints of the configuration, as it does in a controller unit test that does not mock the domain classes, the whole evaluation failed and binding left out none of the properties the class constrains `bindable: false`.
+
+Binding now evaluates the blocks with the shared constraints of the configuration, and a declaration it cannot apply, such as a shared constraint the configuration does not define, no longer ends the evaluation: every `bindable` constraint the blocks declare is read, since none of them depends on the shared constraint, and what could not be applied is logged as a warning once for the class. A class whose `constraints` block fails to run, so that what it declares cannot be read at all, now binds none of its properties, and the bind reports the failure in its binding errors.
+
+===== Required Actions
+
+None for most applications. A property constrained `bindable: false` is no longer bound in the cases above. Correct a shared constraint the warning names, as validating the class fails until it is defined.
+
+[[upgradingBindableConstraintsDeclaredOnly]]
+==== 29. Data Binding Reads What May Be Bound Only From What a Class Declares
+
+Data binding reads what a class constrains `bindable: false` and `bindable: true` from the `constraintsMap`, `getConstraintsMap()` or `constraints` the class, or an instance of it, answers with. It also accepted what a lookup of those names the class did not declare answered with: a `propertyMissing`, `methodMissing` or `get(String)` method of the class, the entries of a map being bound, or a dynamic attribute of a GORM for MongoDB or GORM for Neo4j entity. Such an answer is data rather than a declaration, and a dynamic attribute named `constraintsMap` or `constraints`, which an application can set from request parameters or load from a stored document, replaced the constraints of its class for that bind, so that the properties the class constrains `bindable: false` were bound.
+
+Binding now reads only what the class declares: a property or method of the class, one added at runtime through the metaclass of the class or of a superclass, or one a category in use adds. The property an instance holds its constraints in, such as a `Map constraintsMap` property of a class that has no `constraints` block, is no longer bound, so that a bind cannot change what a later bind of the same instance leaves out.
+
+===== Required Actions
+
+None for most applications. A property constrained `bindable: false` is no longer bound in the cases above. A class that handed binding its constraints only through `propertyMissing`, `methodMissing` or a `get(String)` method declares them in a `constraints` block, in a static `constraints` map or through `grails.validation.Validateable` instead, as binding no longer reads them there.
+
+[[upgradingConstraintsInMoreThanOneForm]]
+==== 30. Classes Whose Hierarchy Declares `constraints` as Both a Block and a Map
+
+A class can declare its `static constraints` as a block (`static constraints = { ... }`) or, for data binding, as a map of constrained properties (`static Map constraints = [...]`). Where one class of a hierarchy declared a block and another a map, the constraints of the class could not be evaluated: validating the class failed with a `NullPointerException`, and data binding bound every property the hierarchy constrains `bindable: false`, or, where the class itself declared the map, only left out what that map constrains.
+
+Such a class is now evaluated from the blocks of its hierarchy, as a class with blocks alone is, so it validates with the constraints its blocks declare. Data binding leaves out every property that either form constrains `bindable: false`; where the map of the class itself constrains a property `bindable: true`, that property is still bound. A class that declares its constraints only in a map also validates now, without them, as validation reads blocks only.
+
+===== Required Actions
+
+None for most applications. A property a superclass constrains `bindable: false` in the other form is no longer bound in the cases above. To bind such a property, constrain it `bindable: true` in the class's own `constraints`.
+
+[[upgradingBindableDerivedProperties]]
+==== 31. Data Binding Leaves Out a Derived Property Constrained `bindable: false`
+
+A derived property, one the `mapping` block of a domain class maps with a `formula`, is not checked by validation, so the constraints of a domain class that GORM maps leave out the constraints its `constraints` block declares for such a property. Data binding read them from there, so a derived property constrained `bindable: false` was bound through an explicit include list, such as the one `bindData` is given, while the same class was left out of binding where no datastore maps it, as in a unit test without `DataTest`.
+
+Data binding now reads the `bindable` constraint of a derived property from the `constraints` block, wherever the class is mapped. Validation is unchanged: a derived property is still not checked, and Grails still warns where its `constraints` block constrains one.
+
+===== Required Actions
+
+None for most applications. A derived property constrained `bindable: false` is no longer bound through an include list. Its value is computed by the database in any case, so binding it only changed the instance until it was read again.
+
+[[upgradingBindableReloading]]
+==== 32. With Reloading On, Data Binding Reads a Domain Class's Constraints as Validation Does
+
+With reloading on, as it is when an application runs in development mode, data binding evaluated the `constraints` block of a domain class again on every bind to find what the class constrains `bindable`. It now reads them from the constraints the validator of the domain class holds, as validation does and as binding already did with reloading off. A domain class that Grails reloads, such as after a restart of the application by Spring Boot DevTools, is a class of its own with a validator of its own, so binding follows the new `constraints` block as validation does.
+
+A `constraints` block of a domain class changed in place by a tool that swaps the code of a loaded class is no longer followed by data binding until the application restarts, just as validation does not follow it. A class that is not a domain class, such as a command object, is still evaluated on every bind while reloading is on, as validation evaluates it on every call.
+
+===== Required Actions
+
+None. Restart the application after changing the `constraints` block of a domain class through such a tool, as validation already requires.

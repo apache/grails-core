@@ -38,6 +38,7 @@ import org.springframework.validation.FieldError;
 
 import grails.databinding.DataBindingSource;
 import grails.databinding.FrameworkPropertyNames;
+import org.grails.databinding.FieldLookups;
 
 import static grails.web.databinding.DataBindingUtils.addUnbindablePropertyNames;
 import static grails.web.databinding.DataBindingUtils.getBindingIncludeList;
@@ -638,16 +639,7 @@ final class MissingPropertyClearer {
     }
 
     private static Field findField(Class type, String propertyName) {
-        Class currentType = type;
-        while (currentType != null) {
-            try {
-                return currentType.getDeclaredField(propertyName);
-            }
-            catch (NoSuchFieldException e) {
-                currentType = currentType.getSuperclass();
-            }
-        }
-        return null;
+        return FieldLookups.declaredFieldInHierarchy(type, propertyName, null);
     }
 
     private static Object getTargetObject(Object object, String targetPathPrefix) {
