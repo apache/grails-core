@@ -214,6 +214,11 @@ def rows($jobs): [$jobs[] | .job as $j | .tasks[] | . + {job: $j}];
 def compared: $base != null;
 def link: if $o.runUrl then " ([run](\($o.runUrl)))" else "" end;
 def compiler: .kind == "compile";
+# A job name comes from the workflow file of the run, which a pull request can change, and may hold a URL: GitHub makes a
+# link of a URL in text, but never of one in a code span, and a name holds no backquote. In the <summary> of a block,
+# which is HTML, GitHub links nothing.
+def code: "`\(.)`";
+def job_name: .job | code;
 
 rows($cur) as $rows
 | (if compared then rows($base) else [] end) as $brows
@@ -284,7 +289,7 @@ rows($cur) as $rows
     else "\(((.delta / 1024) | round) | signed) MiB (\(.deltaPct // 0 | signed) %)"
       + (if .baseline.fullPauses != .fullPauses then ", \(.baseline.fullPauses) → \(plural(.fullPauses; "full GC"))" else "" end) end;
   def cells($withJob):
-    [marker, (if compiler then "compile" else "test" end)] + (if $withJob then [.job] else [] end)
+    [marker, (if compiler then "compile" else "test" end)] + (if $withJob then [job_name] else [] end)
     + [task_cell, ((if .removed then .baseline else . end).heapMax | mib), after_cell,
        (if .removed then "–" else .peakUsed | mib end), (if .removed then "–" else .metaspaceCommitted | mib end),
        (if .removed then "–" else footprint_cell end), end_cell]
@@ -297,7 +302,7 @@ rows($cur) as $rows
     (["---", "---"] + (if $withJob then ["---"] else [] end) + ["---", "--:", "--:", "--:", "--:", "--:", "--:"]
       + (if compared then ["--:", "--:"] else [] end) | "|" + join("|") + "|");
   def count_of(f): $all | map(select(f)) | length;
-  def short: "\(.job) · `\(where)\(.task)` · \(.peakAfterGc | mib) of \(.heapMax | mib) (\(.limitPct) %)";
+  def short: "\(job_name) · `\(where)\(.task)` · \(.peakAfterGc | mib) of \(.heapMax | mib) (\(.limitPct) %)";
   ($notable + $removed | ordered) as $listed
   | ($listed | length) as $count
   | ($o.maxRows // $count) as $max
@@ -325,7 +330,7 @@ rows($cur) as $rows
            + (if $o.baselineDate then " from \($o.baselineDate[:10])" else "" end)
            + (if $o.baselineUrl then " ([run](\($o.baselineUrl)))" else "" end) + "."
          else empty end),
-        (if ($missingJobs | length) > 0 then "", "No report in this run from these jobs of the baseline: \($missingJobs | join(", "))." else empty end),
+        (if ($missingJobs | length) > 0 then "", "No report in this run from these jobs of the baseline: \($missingJobs | map(code) | join(", "))." else empty end),
         (if $o.dropped > 0 then "", "\(plural($o.dropped; "record")) of the report did not pass its checks and are left out." else empty end),
         "",
         (if $count == 0 then "No task or compiler has a notable change."

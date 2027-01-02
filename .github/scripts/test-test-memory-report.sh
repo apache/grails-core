@@ -247,8 +247,9 @@ run_report() {
     shift
     printf '%s\n' "$@" | jq -s '{format: 1, jobs: (group_by(.job) | map({job: .[0].job, tasks: map(.task)}))}' > "$out"
 }
-# The task paths, or compilers, of the rows of a table, in order: the rows marked with the markers given.
-rows_in_order() { grep -E "^\| ($1) \|" "$md" | cut -d'`' -f2 | tr '\n' ' '; }
+# The task paths, or compilers, of the rows of a table, in order: the rows marked with the markers given. The job is the
+# first code span of a row, the task path or the compile at the compiler's highest the second.
+rows_in_order() { grep -E "^\| ($1) \|" "$md" | cut -d'`' -f4 | tr '\n' ' '; }
 md="$work/out.md"
 
 echo "== Rendering"
@@ -265,14 +266,14 @@ run_report "$work/cur.json" "$(row "Job A" :a:test 300)" "$(row "Job A" :b:test 
 "$report" render --workflow CI --branch 7.0.x --baseline "$work/base.json" --baseline-commit 0123456789abcdef \
     --baseline-url https://github.com/x/y/actions/runs/5 --baseline-date 2026-12-30T10:00:00Z \
     --commit fedcba9876543210 --run-url https://github.com/x/y/actions/runs/6 "$work/cur.json" > "$md"
-check "an increase of 100 MiB and 50 % is notable" has "$md" '| 📈 | test | Job A | `:a:test` | 768 MiB | 300 MiB (39 %) |'
+check "an increase of 100 MiB and 50 % is notable" has "$md" '| 📈 | test | `Job A` | `:a:test` | 768 MiB | 300 MiB (39 %) |'
 check "its change is given in MiB and percent" has "$md" "| 200 MiB | +100 MiB (+50 %) |"
 check "an increase of 20 MiB is not notable" has "$md" '|  | test | `:b:test` | 768 MiB | 120 MiB (16 %) |'
-check "a decrease of 150 MiB is notable" has "$md" '| 📉 | test | Job A | `:d:test` |'
+check "a decrease of 150 MiB is notable" has "$md" '| 📉 | test | `Job A` | `:d:test` |'
 check "its change has a minus sign" has "$md" "−150 MiB (−38 %)"
-check "a task the baseline job did not have is new" has "$md" '| 🆕 | test | Job A | `:new:test` |'
-check "a task of the baseline job that this run lacks is removed" has "$md" '| ➖ | test | Job A | `:c:test` |'
-check "a footprint that grew by 200 MiB is notable, with its change beside it" has "$md" '| 📈 | test | Job A | `:e:test` | 768 MiB | 100 MiB (13 %) | 200 MiB | 100 MiB | 1100 MiB (+200) | – |'
+check "a task the baseline job did not have is new" has "$md" '| 🆕 | test | `Job A` | `:new:test` |'
+check "a task of the baseline job that this run lacks is removed" has "$md" '| ➖ | test | `Job A` | `:c:test` |'
+check "a footprint that grew by 200 MiB is notable, with its change beside it" has "$md" '| 📈 | test | `Job A` | `:e:test` | 768 MiB | 100 MiB (13 %) | 200 MiB | 100 MiB | 1100 MiB (+200) | – |'
 check "the summary counts the increases" has "$md" "📈 2 grew by ≥ 10 % and ≥ 32 MiB"
 check "the baseline is named with its commit, date and run" has "$md" 'Compared with the run of `0123456789` on `7.0.x` from 2026-12-30 ([run](https://github.com/x/y/actions/runs/5)).'
 check "the commit and run of the report are named" has "$md" 'commit `fedcba9876` ([run](https://github.com/x/y/actions/runs/6))'
@@ -292,8 +293,8 @@ order=$(rows_in_order '[^| ][^|]*')
 check "test and compile rows in one order: by increase in MiB, a tie by percent, then the rest, near the limit first ($order)" \
     test "$order" == ":big:test :x:compileTestGroovy :tie-high:test :tie-low:test :small:test :down:test :fresh-near:test :fresh:test :gone:test :nojvm:test "
 check "a compile row has its kind, its daemons and compiles, the compile at its highest and what it held at the end" \
-    has "$md" '| 📈 | compile | Job A | Groovy compiler, 3 daemons, 12 compiles, at its highest while `:x:compileTestGroovy` ran | 2048 MiB | 1150 MiB (56 %) | 1250 MiB | 100 MiB | 2400 MiB (+200) | 1100 MiB in use, 948 MiB free | 1000 MiB | +150 MiB (+15 %) |'
-check "a test row has nothing at the end" has "$md" '| 📈 | test | Job A | `:big:test` | 768 MiB | 300 MiB (39 %) | 400 MiB | 100 MiB | 900 MiB (±0) | – |'
+    has "$md" '| 📈 | compile | `Job A` | Groovy compiler, 3 daemons, 12 compiles, at its highest while `:x:compileTestGroovy` ran | 2048 MiB | 1150 MiB (56 %) | 1250 MiB | 100 MiB | 2400 MiB (+200) | 1100 MiB in use, 948 MiB free | 1000 MiB | +150 MiB (+15 %) |'
+check "a test row has nothing at the end" has "$md" '| 📈 | test | `Job A` | `:big:test` | 768 MiB | 300 MiB (39 %) | 400 MiB | 100 MiB | 900 MiB (±0) | – |'
 run_report "$work/cur2.json" "$(row "Job A" :small:test 140)"
 "$report" render --baseline "$work/base.json" "$work/cur2.json" > "$md"
 check "a compiler missing from a run is not a removed row, as its compiles may have come from the build cache" lacks "$md" "Groovy compiler"
@@ -312,14 +313,14 @@ run_report "$work/cur.json" "${rows[@]}" "$(row "Job A" :steady-near:test 720)" 
 "$report" render --tail omit --max-rows 5 --baseline "$work/base.json" "$work/cur.json" > "$md"
 check "a capped table keeps the largest increases" test "$(rows_in_order '[^| ][^|]*')" == ":up-30:test :up-29:test :up-28:test :up-27:test :up-26:test "
 check "the rows near the limit that the cap cut are listed below it" has "$md" 'Also at ≥ 90 % of the heap limit after GC, beyond the rows above:'
-check "a near test row is kept in that list" has "$md" '- Job A · `:steady-near:test` · 720 MiB of 768 MiB (94 %)'
-check "a near compile row is kept in that list" has "$md" '- Job A · `groovyc` · 1900 MiB of 2048 MiB (93 %)'
+check "a near test row is kept in that list" has "$md" '- `Job A` · `:steady-near:test` · 720 MiB of 768 MiB (94 %)'
+check "a near compile row is kept in that list" has "$md" '- `Job A` · `groovyc` · 1900 MiB of 2048 MiB (93 %)'
 check "the rest of the cut rows are counted" has "$md" "… and 27 more rows with a notable change"
 
 run_report "$work/cur.json" "$(row "Job A" :near:test 700)" "$(row "Job A" :killed:test 400 512 4 3)" \
     "$(row "Job A" :nojvm:test -1 768 0 0)" "$(row "Job A" :nodata:test -1 768 2 0)"
 "$report" render "$work/cur.json" > "$md"
-check "a task at 91 % of its limit is near the limit" has "$md" '| 🔴 | test | Job A | `:near:test` | 768 MiB | 700 MiB (91 %) |'
+check "a task at 91 % of its limit is near the limit" has "$md" '| 🔴 | test | `Job A` | `:near:test` | 768 MiB | 700 MiB (91 %) |'
 "$report" render "$job" > "$work/job.md"
 check "the full collections the heap needed are shown next to the heap after GC" has "$work/job.md" '| 160 MiB (21 %), 1 full GC |'
 check "a task with a killed JVM says how many of its JVMs did not exit" has "$md" '`:killed:test` ⚠️ 1 of 4 JVMs ended without their exit record'
@@ -353,19 +354,19 @@ run_report "$work/base.json" "${at_base[@]}"
 run_report "$work/cur.json" "${at_cur[@]}"
 "$report" render --baseline "$work/base.json" "$work/cur.json" > "$md"
 check "a row at its limit with the same heap after GC and 3 more full GCs, four times as many, grew" \
-    has "$md" '| 🔴 📈 | test | Job A | `:limit-grew:test` | 768 MiB | 767 MiB (100 %), 4 full GCs |'
+    has "$md" '| 🔴 📈 | test | `Job A` | `:limit-grew:test` | 768 MiB | 767 MiB (100 %), 4 full GCs |'
 check "its change gives the full GCs of both runs" has "$md" '| 767 MiB | ±0 MiB (±0 %), 1 → 4 full GCs |'
-check "3 full GCs where the baseline needed none is growth" has "$md" '| 🔴 📈 | test | Job A | `:limit-from-none:test` |'
-check "twice as many full GCs, 10 more, is growth" has "$md" '| 🔴 📈 | test | Job A | `:limit-doubled:test` |'
+check "3 full GCs where the baseline needed none is growth" has "$md" '| 🔴 📈 | test | `Job A` | `:limit-from-none:test` |'
+check "twice as many full GCs, 10 more, is growth" has "$md" '| 🔴 📈 | test | `Job A` | `:limit-doubled:test` |'
 check "a compiler at its limit that needed 3 more full GCs, four times as many, grew" \
-    has "$md" '| 🔴 📈 | compile | Job A | Groovy compiler, 1 daemon, 12 compiles'
-check "a sixth of the full GCs, 5 fewer, is a decrease" has "$md" '| 🔴 📉 | test | Job A | `:limit-fewer:test` |'
-check "2 more full GCs, although twice as many, are not notable" has "$md" '| 🔴 | test | Job A | `:limit-two-more:test` |'
-check "9 more full GCs, not twice as many, are not notable" has "$md" '| 🔴 | test | Job A | `:limit-not-doubled:test` |'
-check "13 → 10 full GCs of two runs of the same code are not notable" has "$md" '| 🔴 | test | Job A | `:limit-same-code-fewer:test` |'
-check "7 → 8 full GCs of two runs of the same code are not notable" has "$md" '| 🔴 | test | Job A | `:limit-same-code-more:test` |'
-check "2 → 3 full GCs of two runs of the same code are not notable" has "$md" '| 🔴 | test | Job A | `:limit-same-code-pair:test` |'
-check "0 → 2 full GCs of a compiler in two runs of the same code are not notable" has "$md" '| 🔴 | compile | Job A | Java compiler'
+    has "$md" '| 🔴 📈 | compile | `Job A` | Groovy compiler, 1 daemon, 12 compiles'
+check "a sixth of the full GCs, 5 fewer, is a decrease" has "$md" '| 🔴 📉 | test | `Job A` | `:limit-fewer:test` |'
+check "2 more full GCs, although twice as many, are not notable" has "$md" '| 🔴 | test | `Job A` | `:limit-two-more:test` |'
+check "9 more full GCs, not twice as many, are not notable" has "$md" '| 🔴 | test | `Job A` | `:limit-not-doubled:test` |'
+check "13 → 10 full GCs of two runs of the same code are not notable" has "$md" '| 🔴 | test | `Job A` | `:limit-same-code-fewer:test` |'
+check "7 → 8 full GCs of two runs of the same code are not notable" has "$md" '| 🔴 | test | `Job A` | `:limit-same-code-more:test` |'
+check "2 → 3 full GCs of two runs of the same code are not notable" has "$md" '| 🔴 | test | `Job A` | `:limit-same-code-pair:test` |'
+check "0 → 2 full GCs of a compiler in two runs of the same code are not notable" has "$md" '| 🔴 | compile | `Job A` | Java compiler'
 check "a changed count of full GCs is in the change, also when the change is not notable" has "$md" '| 767 MiB | ±0 MiB (±0 %), 13 → 10 full GCs |'
 check "the summary counts the rows that needed more full GCs as grown" \
     has "$md" "📈 4 grew by ≥ 10 % and ≥ 32 MiB, or needed twice as many full GCs and ≥ 3 more"
@@ -380,10 +381,10 @@ echo "== Several jobs"
 run_report "$work/base.json" "$(row "Linux" :a:test 100)" "$(row "Windows" :a:test 100)" "$(row "macOS" :a:test 100)"
 run_report "$work/cur.json" "$(row "Linux" :a:test 100)" "$(row "Windows" :a:test 200)" "$(row "Linux" :z:test 10)"
 "$report" render --baseline "$work/base.json" "$work/cur.json" > "$md"
-check "the same task is compared job by job" has "$md" '| 📈 | test | Windows | `:a:test` |'
+check "the same task is compared job by job" has "$md" '| 📈 | test | `Windows` | `:a:test` |'
 check "the same task of another job is unchanged" has "$md" "Linux: 1 row without a notable change"
 check "a job of the baseline without a report in this run is named, not listed as removed tasks" \
-    has "$md" "No report in this run from these jobs of the baseline: macOS."
+    has "$md" 'No report in this run from these jobs of the baseline: `macOS`.'
 check "the tasks of a missing job are not listed as removed" lacks "$md" "➖"
 check "each job has its own collapsed block" test "$(grep -c '^<details>' "$md")" -eq 1
 merged="$work/merged.json"
@@ -434,6 +435,26 @@ echo '{"format": 2, "jobs": [{"job": "Later", "tasks": [{"build": "root", "task"
 check "a report of another format renders as empty" bash -c "'$report' render '$work/future.json' | grep -q '0 test tasks'"
 check "a value given on the command line that does not match its form is not written" \
     bash -c "'$report' render --workflow 'CI' --commit 'not-a-sha' --run-url 'https://evil.example/actions/runs/1' '$work/cur.json' 2> /dev/null | grep -vq 'evil.example'"
+
+echo "== Names GitHub would make a link of"
+# A job name comes from the workflow file of the run, which a pull request from a fork can change. These pass the checks
+# of a job name, and GitHub makes a link of each in text, but never in a code span.
+link_job='https://evil.example/login' www_job='www.evil.example'
+run_report "$work/base.json" "$(row "$link_job" :a:test 100)" "$(row "$www_job" :a:test 100)" "$(row "Gone www.evil.example" :a:test 100)"
+run_report "$work/cur.json" "$(row "$link_job" :a:test 300)" "$(row "$www_job" :a:test 100)" "$(row "$www_job" :near:test 740)"
+"$report" render --baseline "$work/base.json" "$work/cur.json" > "$md"
+check "a job name with a URL is a code span in the table" has "$md" '| 📈 | test | `https://evil.example/login` | `:a:test` |'
+check "a job name starting with www. is a code span in the table" has "$md" '| 🔴 🆕 | test | `www.evil.example` | `:near:test` |'
+check "a job of the baseline missing from the run is named in a code span" \
+    has "$md" 'No report in this run from these jobs of the baseline: `Gone www.evil.example`.'
+check "the summary of a job's block, which is HTML, names the job as text" \
+    has "$md" '<details><summary>www.evil.example: 1 row without a notable change</summary>'
+"$report" render --tail omit --max-rows 1 --baseline "$work/base.json" "$work/cur.json" > "$work/cut.md"
+check "a row near its limit that the cut left out names its job in a code span" \
+    has "$work/cut.md" '- `www.evil.example` · `:near:test` · 740 MiB of 768 MiB (96 %)'
+check "a job name in the block of the rows closest to their limit is a code span" has "$work/cut.md" '|  | test | `www.evil.example` | `:a:test` |'
+check "no job name is written outside a code span or a summary" \
+    bash -c "! cat '$md' '$work/cut.md' | grep -v '^<details><summary>' | sed 's/\`[^\`]*\`//g' | grep -q 'evil'"
 
 echo "== Finding the baseline and writing the comment"
 export FAKE="$work/fake" GITHUB_REPOSITORY=x/y GH_TOKEN=token
@@ -569,7 +590,7 @@ baseline_run 7.0.x 52 502 "$work/base.json"
 comment_now
 check "the first comment is created" test "$(writes)" == "POST 7/comments"
 check "it starts with the marker" test "$(head -n 1 "$md")" == "<!-- grails-test-memory-report -->"
-check "it compares the run with the baseline" has "$md" '| 📈 | test | Job A | `:a:test` |'
+check "it compares the run with the baseline" has "$md" '| 📈 | test | `Job A` | `:a:test` |'
 check "it names the new and the removed tasks" bash -c "grep -qF '🆕' '$md' && grep -qF '➖' '$md'"
 check "it explains how to read it" has "$md" "How to read this report"
 check "it takes few requests" test "$(wc -l < "$FAKE/requests")" -le 10
