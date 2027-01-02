@@ -97,7 +97,9 @@ class ConnectionSourceSettings implements Settings {
     /**
      * Whether an association block that is a branch of an or joins the association with a left join, so that
      * the instances without the association are kept for the other branches. When false, the association is
-     * joined with an inner join, which leaves those instances out.
+     * joined with an inner join, which leaves those instances out. GORM for Hibernate 5 changes only a block
+     * on an association to one entity. GORM for Hibernate 7, which reads the setting as of 8.0.3, also changes
+     * a block on a collection and a criterion on a dotted property in an or.
      *
      * @since 7.0.19
      */

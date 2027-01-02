@@ -415,6 +415,16 @@ public class CriteriaMethodInvoker {
                         DetachedAssociationCriteria<?> associationCriteria = alias == null ?
                                 new DetachedAssociationCriteria<>(associationClass, association) :
                                 new DetachedAssociationCriteria<>(associationClass, association, alias);
+                        if (hasMoreThanOneArg && alias == null && (joinedLater || joinedByEarlierBlock)) {
+                            // such a block may configure no join: an earlier block or a dotted property can leave the
+                            // join to the planner, which has to know that the block named a join type, as
+                            // grails.gorm.leftJoinAssociationInOr does not cover it. Beside an earlier block only an
+                            // inner join is kept, as a left join needs nothing more than that block's join
+                            JoinType named = builder.convertFromInt(((Number) args[0]).intValue());
+                            if (!joinedByEarlierBlock || named == JoinType.INNER) {
+                                associationCriteria.setRequestedJoinType(named);
+                            }
+                        }
                         hibernateQuery.setDetachedCriteria(associationCriteria);
                         blockPath = path;
                         try {

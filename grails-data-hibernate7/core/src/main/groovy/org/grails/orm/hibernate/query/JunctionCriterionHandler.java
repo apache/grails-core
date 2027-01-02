@@ -18,8 +18,6 @@
  */
 package org.grails.orm.hibernate.query;
 
-import java.util.List;
-
 import jakarta.persistence.criteria.Predicate;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
@@ -33,9 +31,12 @@ class JunctionCriterionHandler implements InternalCriterionHandler<Query.Junctio
 
     @Override
     public Predicate handle(CriterionContext context, Query.Junction junction) {
+        return context.getOrBranchRequirements().inJunction(junction, () -> combine(context, junction));
+    }
+
+    private Predicate combine(CriterionContext context, Query.Junction junction) {
         HibernateCriteriaBuilder criteriaBuilder = context.getCriteriaBuilder();
-        List<Query.Criterion> criteriaList = junction.getCriteria();
-        Predicate[] predicates = context.getPredicates(criteriaList);
+        Predicate[] predicates = context.getPredicates(junction.getCriteria());
         if (junction instanceof Query.Conjunction) {
             return criteriaBuilder.and(predicates);
         } else if (junction instanceof Query.Disjunction) {

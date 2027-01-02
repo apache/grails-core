@@ -42,6 +42,9 @@ final class JoinPlan {
     private final Set<String> mentioned = new HashSet<>();
     private final Map<String, JoinType> inherited = new HashMap<>();
     private final Map<String, JoinType> configured = new HashMap<>();
+    private final Set<String> alternatives = new HashSet<>();
+    private final Set<String> leftInOr = new HashSet<>();
+    private final Set<String> required = new HashSet<>();
 
     /**
      * Records the join type configured for a path on the criteria, which an association block of the path takes
@@ -49,6 +52,9 @@ final class JoinPlan {
      */
     void configure(String path, JoinType joinType) {
         configured.put(path, joinType);
+        // the caller named the join, so a left join an earlier block in an or chose for the path is no longer the
+        // planner's: the entities without the association are kept by the join the caller named
+        alternatives.remove(path);
     }
 
     /**
@@ -80,6 +86,18 @@ final class JoinPlan {
     }
 
     /**
+     * Records that the left join of a path was chosen by the planner, for a block with criteria or a dotted property in
+     * an {@code or}, and not named by the caller.
+     */
+    void alternative(String path) {
+        alternatives.add(path);
+    }
+
+    boolean isAlternative(String path) {
+        return alternatives.contains(path);
+    }
+
+    /**
      * Whether an alias, an association block or a dotted property names exactly this path.
      */
     boolean names(String path) {
@@ -92,6 +110,23 @@ final class JoinPlan {
     void declare(String path, JoinType joinType) {
         merge(declared, path, joinType);
         forEachAncestor(path, ancestor -> merge(inherited, ancestor, joinType));
+    }
+
+    /**
+     * Records that a block or a dotted property in an {@code or} asks to keep the instances without the association of
+     * the path. Unlike {@link #declare}, this gives way to a dotted property of a criterion outside an {@code or}, which
+     * requires the association.
+     */
+    void declareLeftInOr(String path) {
+        leftInOr.add(path);
+        forEachAncestor(path, ancestor -> merge(inherited, ancestor, JoinType.LEFT));
+    }
+
+    /**
+     * Records that a criterion on a dotted property outside an {@code or} requires the association of the path.
+     */
+    void require(String path) {
+        required.add(path);
     }
 
     /**
@@ -118,6 +153,9 @@ final class JoinPlan {
         JoinType type = declared.get(path);
         if (type != null) {
             return type;
+        }
+        if (leftInOr.contains(path)) {
+            return required.contains(path) ? JoinType.INNER : JoinType.LEFT;
         }
         return mentioned.contains(path) ? JoinType.INNER : inherited.get(path);
     }

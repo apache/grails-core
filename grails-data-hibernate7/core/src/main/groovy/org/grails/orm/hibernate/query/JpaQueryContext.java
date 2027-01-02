@@ -174,6 +174,15 @@ public class JpaQueryContext implements Cloneable {
         return resolver.resolveAssociation(path, joinType);
     }
 
+    boolean isExplicitAlias(String name) {
+        HibernateAlias definition = aliasRegistry.getDefinition(name);
+        return definition != null && definition.explicit();
+    }
+
+    boolean isLeftForAlternatives(String path) {
+        return joinTracker.plannedForAlternatives(path);
+    }
+
     public void registerAlias(String alias, Expression<?> expression) {
         aliasRegistry.realize(alias, expression);
     }

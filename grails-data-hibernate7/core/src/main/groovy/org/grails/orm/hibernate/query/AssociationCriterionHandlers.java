@@ -21,6 +21,7 @@ package org.grails.orm.hibernate.query;
 import java.util.List;
 
 import jakarta.persistence.criteria.From;
+import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
@@ -54,7 +55,12 @@ final class AssociationCriterionHandlers {
         if (criteriaList.isEmpty()) {
             return null;
         }
-        return criteriaBuilder.and(context.getPredicates(associationRoot, criteriaList, nestedContext, associatedEntity));
+        Predicate block = criteriaBuilder.and(context.getPredicates(associationRoot, criteriaList, nestedContext, associatedEntity));
+        // a block that names a left join is not covered by the setting: it does not require the association, as it does not
+        // without the setting, also when a block beside it that names no join type does
+        return associationCriteria.getRequestedJoinType() == JoinType.LEFT ? block :
+                context.getOrBranchRequirements()
+                        .require(fromsByProvider, associationName, associationRoot, associatedEntity, block);
     }
 
     static Predicate handleHibernateAssociationQuery(
@@ -70,6 +76,8 @@ final class AssociationCriterionHandlers {
 
         GrailsHibernatePersistentEntity associatedEntity = associationQuery.getEntity();
         List<Query.Criterion> criteriaList = associationQuery.getAssociationCriteria();
-        return criteriaBuilder.and(context.getPredicates(associationRoot, criteriaList, nestedContext, associatedEntity));
+        Predicate block = criteriaBuilder.and(context.getPredicates(associationRoot, criteriaList, nestedContext, associatedEntity));
+        return criteriaList.isEmpty() ? block : context.getOrBranchRequirements()
+                .require(fromsByProvider, associationName, associationRoot, associatedEntity, block);
     }
 }

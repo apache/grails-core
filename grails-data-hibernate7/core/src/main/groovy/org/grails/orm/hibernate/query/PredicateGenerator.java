@@ -117,16 +117,16 @@ public class PredicateGenerator {
         register(Query.DistinctProjection.class, (context, projection) -> context.getCriteriaBuilder().conjunction());
         register(DetachedAssociationCriteria.class, AssociationCriterionHandlers::handleAssociationCriteria);
         register(HibernateAssociationQuery.class, AssociationCriterionHandlers::handleHibernateAssociationQuery);
-        register(Query.SubqueryCriterion.class, new SubqueryCriterionHandler());
+        register(Query.SubqueryCriterion.class, requiringAssociations(new SubqueryCriterionHandler()));
         register(Query.IdEquals.class, (context, idEquals) -> {
             String propertyName = context.getEntity().getIdentity().getName();
             Expression<?> propertyPath = context.getQueryContext().getFullyQualifiedExpression(propertyName);
             return context.getCriteriaBuilder().equal(propertyPath, context.convertValue(propertyName, idEquals.getValue(), propertyPath));
         });
-        register(Query.PropertyCriterion.class, new PropertyCriterionHandler());
+        register(Query.PropertyCriterion.class, requiringAssociations(new PropertyCriterionHandler()));
         register(ElementsInAll.class, new ElementsInAllCriterionHandler());
-        register(Query.PropertyComparisonCriterion.class, new PropertyComparisonCriterionHandler());
-        register(Query.PropertyNameCriterion.class, new PropertyNameCriterionHandler());
+        register(Query.PropertyComparisonCriterion.class, requiringAssociations(new PropertyComparisonCriterionHandler()));
+        register(Query.PropertyNameCriterion.class, requiringAssociations(new PropertyNameCriterionHandler()));
         register(Query.Exists.class, new ExistsCriterionHandler());
         register(Query.NotExists.class, (context, notExists) -> context.getCriteriaBuilder().not(
                 new ExistsCriterionHandler().handle(context, new Query.Exists(notExists.getSubquery()))));
@@ -136,6 +136,16 @@ public class PredicateGenerator {
 
     private static <T extends Query.QueryElement> void register(Class<T> type, InternalCriterionHandler<? super T> handler) {
         BUILTIN_HANDLERS.put(type, handler);
+    }
+
+    /**
+     * Adds to the predicate of a criterion on a property the requirement of the associations that its dotted name goes
+     * through, when they are left-joined for an {@code or}.
+     */
+    private static <T extends Query.PropertyNameCriterion> InternalCriterionHandler<T> requiringAssociations(
+            InternalCriterionHandler<T> handler) {
+        return (context, criterion) -> context.getOrBranchRequirements()
+                .requireFor(context.getQueryContext(), context.getEntity(), criterion, handler.handle(context, criterion));
     }
 
     /**
@@ -183,10 +193,16 @@ public class PredicateGenerator {
 
     private final HibernateCriteriaBuilder criteriaBuilder;
     private final ConversionService conversionService;
+    private final OrBranchRequirements orBranchRequirements;
 
     public PredicateGenerator(HibernateCriteriaBuilder criteriaBuilder, ConversionService conversionService) {
         this.criteriaBuilder = criteriaBuilder;
         this.conversionService = conversionService;
+        this.orBranchRequirements = new OrBranchRequirements(criteriaBuilder);
+    }
+
+    OrBranchRequirements getOrBranchRequirements() {
+        return orBranchRequirements;
     }
 
     private boolean comparedAsStatement;
@@ -263,7 +279,7 @@ public class PredicateGenerator {
         }
     }
 
-    private static PersistentProperty<?> firstIdentifierProperty(PersistentEntity entity) {
+    static PersistentProperty<?> firstIdentifierProperty(PersistentEntity entity) {
         if (entity.getIdentity() != null) {
             return entity.getIdentity();
         }
