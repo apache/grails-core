@@ -18,6 +18,13 @@
  */
 package org.grails.datastore.mapping.query.criteria;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.Set;
+
+import groovy.transform.Internal;
+
 import org.grails.datastore.mapping.query.Query;
 
 /**
@@ -26,6 +33,16 @@ import org.grails.datastore.mapping.query.Query;
  * Example in SQL: year(date) == 2007 where the function is 'year', the property 'date' and the value is '2007'
  */
 public class FunctionCallingCriterion extends Query.PropertyNameCriterion {
+
+    /**
+     * The functions a where query can call on a property: the ten that the where DSL accepts. A query on
+     * Hibernate 7 accepts no other name, so that the name is never text that changes the query.
+     *
+     * <p>Internal to GORM: the Hibernate modules and the where query transform read it from other packages.</p>
+     */
+    @Internal
+    public static final Set<String> SUPPORTED_FUNCTIONS = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
+            "lower", "upper", "trim", "length", "second", "hour", "minute", "day", "month", "year")));
 
     private String functionName;
     private Query.PropertyCriterion propertyCriterion;

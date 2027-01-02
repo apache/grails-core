@@ -2133,6 +2133,13 @@ When `grails.transaction.chainedTransactionManager.enabled` is `true`, Grails 8.
 - Prototype and other non-singleton beans, prototype-scoped `FactoryBean` definitions, `FactoryBean` classes that override `isSingleton()` (including `AbstractFactoryBean` subclasses), `SmartFactoryBean` classes that override `isPrototype()`, factory-method definitions, and non-final supplier-backed definitions remain excluded unless already instantiated as singletons. Datasources configured with `transactional: false` or `readOnly: true` remain excluded as before.
 - Exclude any transaction manager bean that must stay independent of the chain by setting `grails.transaction.chainedTransactionManager.blacklistPattern` (for example, `blacklistPattern: 'transactionManager_custom'`), or restrict participation with `grails.transaction.chainedTransactionManager.whitelistPattern`.
 
+## Where-query functions on Hibernate 7
+
+From 8.0.3 Hibernate 7 reads where queries that call a function on a property (`upper(name) == 'A'`, `year(created) > 2000`); up to 8.0.2 they threw `Unsupported property name criterion`. The functions are `lower`, `upper`, `trim`, `length`, `second`, `hour`, `minute`, `day`, `month` and `year`.
+
+- A `like`, `ilike` or `rlike` on a numeric function is rejected: compare with a number.
+- `updateAll` and `deleteAll` with a function throw, as before, except where the function is inside a subquery that a text property is compared with (`==`, `!=`, `>`, `>=`, `<`, `<=`): they compare with the text of the criteria object and can write every row that has a value, or none. Read the value first and compare with it.
+
 # After the Upgrade
 
 ## Verification Checklist
