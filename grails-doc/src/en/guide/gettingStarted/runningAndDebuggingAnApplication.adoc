@@ -242,7 +242,7 @@ $ curl -H 'Accept: application/json' http://localhost:8080/__grails/startup
 |The beans that took longest to create, not counting the beans they depend on, the tasks run while they were created, which are listed in `tasks` with times of their own, nor the time their creation waited for another thread's task, each with its `name` and `millis`, and the `thread` it was created on when that was not the thread that started the application. Only for a signed-in client.
 
 |`tasks`
-|The tasks the application and its plugins reported, on any thread, in the order they began, each with its `id`, its `kind` (`TASK`), its `description`, how many items it has `completed` of its `total` (`-1` when not known), whether it is still `running`, the `item` it is on, the `thread` it ran on, when it began in `startMillis` and, once it has, ended in `endMillis`, how long it took in `millis`, its `status` (`RUNNING`, `DONE` or `FAILED`), and for a task that failed, the `failure` it failed with, as its exception's `type` and `message`. Only for a signed-in client.
+|The tasks the application and its plugins reported, on any thread, in the order they began, each with its `id`, its `kind` (`TASK`), its `description`, how many items it has `completed` of its `total` (`-1` when not known), whether it is still `running`, or in the report was still running when the application had started, the `item` it is on, the `thread` it ran on, when it began in `startMillis` and, once it has, ended in `endMillis`, how long it took in `millis`, its `status` (`RUNNING`, `DONE` or `FAILED`), and for a task that failed, the `failure` it failed with, as its exception's `type` and `message`. Only for a signed-in client.
 
 |`parallel`
 |The work done on other threads than the one that started the application, and the waits for it, described in <<startupProgressParallel>>. Only for a signed-in client.
@@ -256,6 +256,8 @@ $ curl -H 'Accept: application/json' http://localhost:8080/__grails/startup
 
 Every time in the report, `startMillis` and `endMillis` as well as `elapsedMillis`, is measured from the moment Spring Boot measures its `Started ... in` time from, so the times of the stages and of the work on other threads can be laid side by side.
 
+The report is of the start as Spring Boot times it: nothing is recorded once the application has started, the moment Spring Boot measures its `Started ... in` time to, on any thread, so nothing application and command line runners do is part of it. Work still under way at that moment, such as a task of another thread or a bean another thread is still creating, is reported as it was then: `running`, with the time it had taken by then in `millis`, and the page says it was still running when the application had started. What it does afterwards changes nothing, so the report reads the same however late it is asked for.
+
 The report does not need the progress page, so it is served wherever the application starts its own embedded web server, including over SSL or on a random port. A different path is set with `grails.startup.progress.endpoint.path`, and the report is turned on outside development mode with `grails.startup.progress.endpoint.enabled`.
 
 [[startupProgressParallel]]
@@ -266,6 +268,8 @@ An application starts sooner when some of the work of its start runs on other th
 A signed-in progress page, and the startup report, show that work in a section of its own. It has a lane for the thread that starts the application, with the stages of the start, and a lane for each other thread, with the tasks and beans it ran, all against one time scale from the moment the start began. A task that is still running is striped and one that failed is red, with its exception in the list below the lanes. A hatched bar is a wait: the time a thread spent waiting for another thread's work before it could go on. The list names, for each wait, the bean the waiting thread was creating when it began to wait, so a wait that comes from deep inside the creation of a bean, such as a scheduler whose creation begins a transaction and so needs the session factory, is traced to that bean.
 
 The waits tell whether running the work in parallel made the start any quicker. Work the start never waited for took nothing from the time it took to start; work the start waited for saved only the part of it that ran before the wait began. The line above the lanes adds up the time the other threads spent on their work and the time the start spent waiting for it.
+
+Before the application has started, every bean created on another thread than the one that starts it is work of that thread, whether Spring creates it in the background or a thread of the application, such as one a scheduler runs its jobs on, creates it when it first needs it. Such a bean is therefore in the report when the thread created it before the application had started, and not when it created it later.
 
 A wait is reported by the code that waits: GORM for Hibernate reports the start waiting for the mapping of the domain classes and for a session factory, and an application or plugin reports its own with `grails.boot.StartupWait`. Spring does not report the wait for the beans it creates in the background, which comes once the starting thread has created every other bean, so it is taken to have lasted from then until the last of those beans was created.
 

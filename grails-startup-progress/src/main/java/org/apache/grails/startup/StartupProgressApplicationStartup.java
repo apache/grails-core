@@ -39,8 +39,9 @@ import grails.boot.StartupTask;
  * tasks applications and plugins report with {@link StartupTask} and the waits they report with
  * {@link grails.boot.StartupWait}, while passing every step on to the application startup the context already had, so a
  * recorder such as the one behind the Actuator {@code startup} endpoint sees the same steps it would without
- * the progress page. Once the application is ready it reads no more, so what the application creates from then
- * on is no part of the report.
+ * the progress page. Once the application has started, as Spring Boot times it, it reads no more, and a step begun
+ * before then that ends after changes nothing, so what the application does from then on, on any thread, is no part
+ * of the report.
  *
  * <p>Steps are begun and ended on whichever thread does the work, so the steps open on a thread are followed
  * per thread: a bean created, or a task run, on another thread than the one that starts the application is
@@ -99,7 +100,7 @@ final class StartupProgressApplicationStartup implements ApplicationStartup {
     @Override
     public StartupStep start(String name) {
         StartupStep step = delegate.start(name);
-        if (!progress.isReporting()) {
+        if (!progress.isRecording()) {
             return step;
         }
         boolean startingThread = progress.isStartingThread();

@@ -525,6 +525,9 @@ td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
                 note.textContent = 'Failed: ' + item.failure.type + (item.failure.message ? ': ' + item.failure.message : '');
                 what.append(note);
             }
+            if (item.running && report) {
+                what.append(stillRunning());
+            }
             var thread = row.insertCell();
             thread.className = 'thread';
             thread.textContent = item.thread;
@@ -549,6 +552,9 @@ td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
             }
             else if (wait.bean || waiter) {
                 what.append(', while creating ', code(wait.bean || waiter.description));
+            }
+            if (wait.running && report) {
+                what.append(stillRunning());
             }
             var thread = row.insertCell();
             thread.className = 'thread';
@@ -576,6 +582,17 @@ td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
         segment.style.width = width;
         segment.style.left = 'min(' + left + ', calc(100% - ' + MIN_BAR + '))';
         segment.style.width = 'max(' + MIN_BAR + ', ' + width + ')';
+    }
+
+    /**
+     * Says that what the report shows as running was still running when the application had started, after which
+     * nothing is recorded, so its time is the time it had taken by then.
+     */
+    function stillRunning() {
+        var note = document.createElement('div');
+        note.className = 'count';
+        note.textContent = 'Still running when the application had started';
+        return note;
     }
 
     /** The name of the phase at the index, as the list of phases names it. */

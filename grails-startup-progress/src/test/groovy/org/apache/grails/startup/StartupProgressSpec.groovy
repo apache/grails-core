@@ -1141,6 +1141,53 @@ class StartupProgressSpec extends Specification {
         report.slowestBeans.find { it.name == 'catalogIndex' }.millis >= 100
     }
 
+    void 'records nothing once the application has started, so work under way then is reported as it was, however late the report is read'() {
+        given: 'a thread of the application that creates beans as it needs them, one of them still being created when the application has started'
+        Gates.lazyWork = true
+        Gates.straddling = new CountDownLatch(1)
+        Gates.straddlingBegun = new CountDownLatch(1)
+        Gates.beanCreation = new CountDownLatch(1)
+
+        when: 'the application starts with the report, a browser signs in while it starts, and reads the report once it is ready'
+        startSignedIn('grails.startup.progress.enabled': true, 'grails.startup.progress.endpoint.enabled': true)
+        Gates.beanCreation.countDown()
+        runner.join(30_000)
+        String first = request('/__grails/startup', 'application/json').body
+
+        and: 'the bean still being created is created, the thread goes on to create another, and the report is read again'
+        Gates.straddling.countDown()
+        Gates.worker.join(30_000)
+        String second = request('/__grails/startup', 'application/json').body
+        Map report = (Map) new JsonSlurper().parseText(second)
+        List<Map> work = report.parallel.tasks.findAll { it.thread == 'app-worker' }
+
+        then: 'the report reads the same'
+        runFailure == null
+        second == first
+
+        and: 'the bean the thread created before the application had started is work of that thread, done'
+        Map early = work.find { it.description == 'workerEarlyBean' }
+        early.kind == 'BEAN'
+        early.status == 'DONE'
+
+        and: 'the bean and the task under way then are reported as they were: running, with the time they had taken by then'
+        Map straddling = work.find { it.description == 'workerStraddlingBean' }
+        straddling.kind == 'BEAN'
+        straddling.status == 'RUNNING'
+        !straddling.containsKey('endMillis')
+        straddling.startMillis + straddling.millis <= report.elapsedMillis + 1
+        Map refreshing = work.find { it.description == 'Refreshing the caches' }
+        refreshing.status == 'RUNNING'
+        refreshing.completed == 1
+        refreshing.total == 2
+        refreshing.item == 'stock'
+
+        and: 'nothing begun after it had started, on any thread, is part of the report'
+        !report.parallel.tasks*.description.contains('workerLateBean')
+        !report.parallel.tasks*.description.contains('workerRunnerBean')
+        report.slowestBeans*.name.intersect(['workerStraddlingBean', 'workerLateBean', 'workerRunnerBean']).empty
+    }
+
     void 'shows the threads of grails.groovy.metaClassWarmup creating the metaclasses of the artefact classes, with a count of the classes each did'() {
         given: 'a bean that takes its time to create, so that a browser signs in while the application starts'
         Gates.beanCreation = new CountDownLatch(1)
@@ -1500,6 +1547,10 @@ class StartupProgressSpec extends Specification {
         static volatile boolean taskInBean
         static volatile boolean reportLateTotal
         static volatile CountDownLatch lateTotal
+        static volatile boolean lazyWork
+        static volatile CountDownLatch straddling
+        static volatile CountDownLatch straddlingBegun
+        static volatile Thread worker
 
         static void reset(int applicationPort) {
             port = applicationPort
@@ -1520,6 +1571,10 @@ class StartupProgressSpec extends Specification {
             taskInBean = false
             reportLateTotal = false
             lateTotal = new CountDownLatch(0)
+            lazyWork = false
+            straddling = new CountDownLatch(0)
+            straddlingBegun = new CountDownLatch(0)
+            worker = null
         }
 
         /** Builds a search index on a thread of its own, as a startup task, and waits for it. */
@@ -1541,6 +1596,7 @@ class StartupProgressSpec extends Specification {
             referenceData.countDown()
             backgroundBean.countDown()
             lateTotal.countDown()
+            straddling.countDown()
         }
 
         static void await(CountDownLatch latch) {
@@ -1750,6 +1806,66 @@ class StartupProgressSpec extends Specification {
             new CatalogIndex()
         }
 
+        /**
+         * Starts a thread of the application's own that creates beans as it needs them, and returns once it is
+         * creating the one whose creation goes on until the test lets it finish.
+         */
+        @Bean
+        LazyWorker lazyWorker(ApplicationContext applicationContext) {
+            if (Gates.lazyWork) {
+                Gates.worker = Thread.start('app-worker') {
+                    applicationContext.getBean('workerEarlyBean')
+                    try (StartupTask task = StartupTask.start(applicationContext, 'Refreshing the caches', 2)) {
+                        task.startItem('prices')
+                        task.endItem()
+                        task.startItem('stock')
+                        applicationContext.getBean('workerStraddlingBean')
+                        task.endItem()
+                    }
+                    applicationContext.getBean('workerLateBean')
+                }
+                Gates.await(Gates.straddlingBegun)
+            }
+            new LazyWorker()
+        }
+
+        @Bean
+        @Scope('prototype')
+        WorkerBean workerEarlyBean() {
+            new WorkerBean()
+        }
+
+        /** Goes on being created until the test lets it finish. */
+        @Bean
+        @Scope('prototype')
+        WorkerBean workerStraddlingBean() {
+            Gates.straddlingBegun.countDown()
+            Gates.await(Gates.straddling)
+            new WorkerBean()
+        }
+
+        @Bean
+        @Scope('prototype')
+        WorkerBean workerLateBean() {
+            new WorkerBean()
+        }
+
+        @Bean
+        @Scope('prototype')
+        WorkerBean workerRunnerBean() {
+            new WorkerBean()
+        }
+
+        /** Has a thread of its own create a bean, once the application has started. */
+        @Bean
+        CommandLineRunner workerRunner(ApplicationContext applicationContext) {
+            { String... args ->
+                if (Gates.lazyWork) {
+                    Thread.start('runner-worker') { applicationContext.getBean('workerRunnerBean') }.join(30_000)
+                }
+            } as CommandLineRunner
+        }
+
         /** Created whenever it is asked for, which the test does once the application has started. */
         @Bean
         @Scope('prototype')
@@ -1783,6 +1899,12 @@ class StartupProgressSpec extends Specification {
     }
 
     static class CatalogLoader {
+    }
+
+    static class LazyWorker {
+    }
+
+    static class WorkerBean {
     }
 
     static class CatalogIndex {
