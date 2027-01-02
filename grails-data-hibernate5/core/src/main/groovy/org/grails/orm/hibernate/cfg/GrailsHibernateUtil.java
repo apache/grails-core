@@ -1060,8 +1060,7 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
 
     /**
      * Returns a restriction to the instances of an entity for which an inner join of an association
-     * path returns a row. The path is joined in a subquery, which is correlated with the query by the
-     * identifier of the entity.
+     * path returns a row. The path is joined in a subquery and matched by the entity identifier.
      * <p>
      * A join through a collection returns an instance once for each element of the collection. That
      * multiplies the rows that a row limit and a count work on, and a collection that is fetched from
@@ -1088,8 +1087,8 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
             subquery.createAlias(parentAlias + '.' + association, alias, JoinType.INNER_JOIN);
             parentAlias = alias;
         }
-        subquery.add(Restrictions.eqProperty(subqueryAlias + ".id", rootAlias + ".id"));
         subquery.setProjection(Projections.id());
+        subquery.add(Restrictions.eqProperty(subqueryAlias + ".id", rootAlias + ".id"));
         return Subqueries.exists(subquery);
     }
 

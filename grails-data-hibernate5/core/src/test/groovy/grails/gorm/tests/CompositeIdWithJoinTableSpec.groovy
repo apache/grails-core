@@ -21,6 +21,9 @@ package grails.gorm.tests
 
 import static grails.gorm.hibernate.mapping.MappingBuilder.define
 
+import jakarta.persistence.criteria.JoinType
+
+import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import grails.gorm.transactions.Rollback
 import org.grails.orm.hibernate.HibernateDatastore
@@ -36,6 +39,25 @@ class CompositeIdWithJoinTableSpec extends Specification {
 
     @AutoCleanup @Shared HibernateDatastore datastore = new HibernateDatastore(CompositeIdParent, CompositeIdChild)
     @Shared PlatformTransactionManager transactionManager = datastore.transactionManager
+
+    @Rollback
+    void 'correlated collection membership compares both key columns with inner alias #alias'() {
+        given:
+        new CompositeIdParent(name: 'A', last: 'One').addToChildren(new CompositeIdChild()).save(failOnError: true)
+        new CompositeIdParent(name: 'A', last: 'Two').save(failOnError: true)
+        new CompositeIdParent(name: 'B', last: 'Three').save(failOnError: true, flush: true)
+        def inner = new DetachedCriteria(CompositeIdParent, alias)
+                .eqProperty('name', 'p.name').eqProperty('last', 'p.last')
+                .join('children', JoinType.INNER).property('name')
+        def parents = new DetachedCriteria(CompositeIdParent, 'p').notExists(inner)
+
+        expect:
+        parents.list()*.last.sort() == ['Three', 'Two']
+        parents.findAllByNameLike('%')*.last.sort() == ['Three', 'Two']
+
+        where:
+        alias << [null, 'u']
+    }
 
     @Rollback
     void "test composite id with join table"() {

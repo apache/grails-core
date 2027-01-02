@@ -269,6 +269,11 @@ public class HibernateCriteriaBuilder extends AbstractHibernateCriteriaBuilder {
         Class targetClass = persistentEntity.getJavaClass();
         org.hibernate.criterion.DetachedCriteria detachedCriteria;
 
+        // A correlated root needs its own SQL identity even when the application calls it `this`.
+        boolean generatedRoot = query != null && queryableCriteria.getAlias() == null && query.referencesOuterRoot(queryableCriteria);
+        if (generatedRoot) {
+            alias = query.subqueryRootAlias(queryableCriteria);
+        }
         if (alias != null) {
             detachedCriteria = org.hibernate.criterion.DetachedCriteria.forClass(targetClass, alias);
         }
@@ -276,6 +281,7 @@ public class HibernateCriteriaBuilder extends AbstractHibernateCriteriaBuilder {
             detachedCriteria = org.hibernate.criterion.DetachedCriteria.forClass(targetClass);
         }
         HibernateQuery subquery = new HibernateQuery(detachedCriteria, persistentEntity);
+        subquery.setGeneratedRootAlias(generatedRoot);
         populateHibernateDetachedCriteria(subquery, detachedCriteria, queryableCriteria);
         return subquery.getHibernateDetachedCriteria();
     }
@@ -319,7 +325,7 @@ public class HibernateCriteriaBuilder extends AbstractHibernateCriteriaBuilder {
         List<org.grails.datastore.mapping.query.Query.Projection> projections = queryableCriteria.getProjections();
         ProjectionList projectionList = Projections.projectionList();
         for (org.grails.datastore.mapping.query.Query.Projection projection : projections) {
-            Projection hibernateProjection = new HibernateProjectionAdapter(projection).toHibernateProjection();
+            Projection hibernateProjection = new HibernateProjectionAdapter(query.localProjection(projection)).toHibernateProjection();
             if (hibernateProjection != null) {
                 projectionList.add(hibernateProjection);
             }

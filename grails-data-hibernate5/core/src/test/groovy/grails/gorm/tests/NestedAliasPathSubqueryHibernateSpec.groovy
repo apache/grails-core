@@ -21,7 +21,6 @@ package grails.gorm.tests
 import grails.gorm.DetachedCriteria
 import org.apache.grails.data.hibernate5.core.GrailsDataHibernate5TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
-import org.hibernate.HibernateException
 import spock.lang.Issue
 
 /**
@@ -430,26 +429,42 @@ class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataH
         teams*.name.sort() == ['United First Team', 'United Reserves']
     }
 
-    void "a dynamic finder on a where query gives the rows it gave before: #row"() {
+    void "a dynamic finder on a where query uses its declared root alias: #row"() {
         expect:
         finder()*.name.sort() == expected
 
         where:
-        row | expected | finder
-        'a comparison with the id in an exists of a criteria'       | ['United First Team']  | { -> Team.where { def t = Team; exists(new DetachedCriteria(Team, 'u').eqProperty('this.id', 'u.id').eq('name', 'United First Team').property('id')) }.findAllByNameLike('%') }
-        'the same on a criteria with an alias'                      | ['United First Team']  | { -> new DetachedCriteria(Team, 't').exists(new DetachedCriteria(Team, 'u').eqProperty('this.id', 'u.id').eq('name', 'United First Team').property('id')).findAllByNameLike('%') }
-        'a criterion on this next to an exists'                     | ['Arsenal First Team'] | { -> Team.where { def t = Team; eq('this.name', 'Arsenal First Team'); exists(Club.where { name == 'Arsenal' }.property('id')) }.findAllByNameLike('%') }
-        'an exists with the path of the enclosing alias on the left' | ['United Reserves']   | { -> Team.where { def t = Team; exists(Club.where { t.club.id == id && name == 'Manchester United' }.property('id')) }.findAllByName('United Reserves') }
+        row                                                          | expected                                                       | finder
+        'a comparison with the id in an exists of a criteria'        | ['United First Team']                                          | { -> Team.where { def t = Team; exists(new DetachedCriteria(Team, 'u').eqProperty('t.id', 'u.id').eq('name', 'United First Team').property('id')) }.findAllByNameLike('%') }
+        'the same on a criteria with an alias'                       | ['United First Team']                                          | { -> new DetachedCriteria(Team, 't').exists(new DetachedCriteria(Team, 'u').eqProperty('t.id', 'u.id').eq('name', 'United First Team').property('id')).findAllByNameLike('%') }
+        'an unqualified id belongs to the inner query'               | ['Arsenal First Team', 'United First Team', 'United Reserves'] | { -> new DetachedCriteria(Team, 't').exists(new DetachedCriteria(Team, 'u').eqProperty('id', 'u.id').eq('name', 'United First Team').property('id')).findAllByNameLike('%') }
+        'a criterion on the root alias next to an exists'            | ['Arsenal First Team']                                         | { -> Team.where { def t = Team; eq('t.name', 'Arsenal First Team'); exists(Club.where { name == 'Arsenal' }.property('id')) }.findAllByNameLike('%') }
+        'an exists with the path of the enclosing alias on the left' | ['United Reserves']                                            | { -> Team.where { def t = Team; exists(Club.where { t.club.id == id && name == 'Manchester United' }.property('id')) }.findAllByName('United Reserves') }
     }
 
-    void "a dynamic finder on a query that compares with the path of the enclosing alias is not supported: use list"() {
+    void "a dynamic finder on a query that compares with the path of the enclosing alias returns the matching teams"() {
         when:
-        Team.where {
+        def teams = Team.where {
             def t = Team
             exists(Club.where { id == t.club.id && name == 'Manchester United' }.property('id'))
         }.findAllByNameLike('%')
 
         then:
-        thrown(HibernateException)
+        teams*.name.sort() == ['United First Team', 'United Reserves']
+    }
+
+    void 'notExists correlates the team id with an inner alias of #innerAlias'() {
+        given:
+        def inner = new DetachedCriteria(Team, innerAlias).eqProperty(localId, 't.id')
+                .eq(localName, 'United First Team').property(localId)
+
+        expect:
+        new DetachedCriteria(Team, 't').notExists(inner).findAllByNameLike('%')*.name.sort() == ['Arsenal First Team', 'United Reserves']
+
+        where:
+        innerAlias | localId   | localName
+        null       | 'id'      | 'name'
+        null       | 'this.id' | 'this.name'
+        'u'        | 'u.id'    | 'u.name'
     }
 }

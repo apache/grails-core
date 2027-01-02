@@ -68,6 +68,100 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckM
         manager.session.clear()
     }
 
+    void 'correlated inList honors inner join on #path with inner alias #alias'() {
+        given:
+        final localId = alias ? "${alias}.id" : 'this.id'
+        final inner = new DetachedCriteria(Team, alias).eqProperty(localId, 'subq0.id').join(path, JoinType.INNER).property(localId)
+
+        expect:
+        new DetachedCriteria(Team, 'subq0').inList('id', inner).findAllByNameLike('%')*.name.sort() == expected
+
+        where:
+        path        | alias | expected
+        'players'   | null  | TEAMS_WITH_PLAYERS
+        'players'   | 'u'   | TEAMS_WITH_PLAYERS
+        'club'      | null  | TEAMS_WITH_A_CLUB
+        'this.club' | null  | TEAMS_WITH_A_CLUB
+    }
+
+    void 'correlated notExists checks for another team with players using inner alias #alias'() {
+        given:
+        final other = new DetachedCriteria(Team, alias).eqProperty('club', 't.club').neProperty('id', 't.id')
+                .join('players', JoinType.INNER).property('id')
+
+        expect: 'only Playerless First Team has another team with players in the same club'
+        new DetachedCriteria(Team, 't').notExists(other).findAllByNameLike('%')*.name.sort() == TEAMS_WITH_PLAYERS
+
+        where:
+        alias << [null, 'otherTeam']
+    }
+
+    void 'named subquery honors inner join on #path in #operation'() {
+        given:
+        def inner = new DetachedCriteria(Team, 'u').eqProperty('u.id', 't.id').join(path, JoinType.INNER).property('u.id')
+        def outer = new DetachedCriteria(Team, 't')
+
+        expect:
+        (operation == 'inList' ? outer.inList('id', inner) : outer."$operation"(inner)).list()*.name.sort() == expected
+
+        where:
+        operation   | path        | expected
+        'inList'    | 'club'      | TEAMS_WITH_A_CLUB
+        'inList'    | 'u.club'    | TEAMS_WITH_A_CLUB
+        'inList'    | 'this.club' | TEAMS_WITH_A_CLUB
+        'exists'    | 'this.club' | TEAMS_WITH_A_CLUB
+        'notExists' | 'this.club' | ['Unattached First Team']
+    }
+
+    void 'dynamic finders honor an inner join qualified by the detached criteria root alias'() {
+        given:
+        final teams = new DetachedCriteria(Team, 't').join('t.club', JoinType.INNER)
+
+        expect:
+        teams.findAllByNameLike('%')*.name.sort() == TEAMS_WITH_A_CLUB
+        teams.findByName('Unattached First Team') == null
+        teams.countByNameLike('%') == TEAMS_WITH_A_CLUB.size()
+    }
+
+    void 'a finder fetches complete collections through the root alias with #page'() {
+        given:
+        for (String teamName in ['A', 'B']) {
+            final team = new Team(name: teamName).save(failOnError: true)
+            savePlayer(teamName + '1', team)
+            savePlayer(teamName + '2', team)
+        }
+        manager.session.clear()
+
+        when:
+        final teams = new DetachedCriteria(Team, 't').join('t.players')
+        final team = teams.findAllByNameInList(['A', 'B'], page + [sort: 'name']).first()
+
+        then:
+        team.name == expected
+        page || Hibernate.isInitialized(team.players)
+        team.players*.name.sort() == [expected + '1', expected + '2']
+
+        where:
+        page        | expected
+        [:]         | 'A'
+        [max: 1]    | 'A'
+        [offset: 1] | 'B'
+    }
+
+    void 'sorting through the root alias honors the association join policy for lists and counts'() {
+        given:
+        final teams = new DetachedCriteria(Team, 't')
+        final left = new DetachedCriteria(Team, 't').join('t.club', JoinType.LEFT)
+        final expected = leftJoinSort ? ALL_TEAMS : TEAMS_WITH_A_CLUB
+        final arguments = [sort: 't.club.name']
+
+        expect:
+        teams.findAllByNameLike('%', arguments)*.name.sort() == expected
+        teams.countByNameLike('%', arguments) == expected.size()
+        left.findAllByNameLike('%', arguments)*.name.sort() == ALL_TEAMS
+        left.countByNameLike('%', arguments) == ALL_TEAMS.size()
+    }
+
     void 'a requested bulk join does not shadow the queried entity alias for #operation'() {
         given:
         final category = new AssociationJoinTypeTag(name: 'Category').save(failOnError: true)
@@ -88,6 +182,65 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckM
         operation | mutate                                             | expected
         'update'  | { criteria -> criteria.updateAll(name: 'Updated') } | ['Updated', 'Without category']
         'delete'  | { criteria -> criteria.deleteAll() }                | ['Without category']
+    }
+
+    void 'paged #caller retains its fetched players after detachment'() {
+        given:
+        final squad = new Team(name: 'A').save(failOnError: true)
+        savePlayer('A1', squad)
+        savePlayer('A2', squad)
+        manager.session.clear()
+
+        when:
+        final team = query().first()
+        manager.session.clear()
+
+        then:
+        team.players*.name.sort() == ['A1', 'A2']
+
+        where:
+        caller             | query
+        'unaliased finder' | { -> new DetachedCriteria(Team).join('this.players').findAllByName('A', [max: 10]) }
+        'aliased list'     | { -> new DetachedCriteria(Team, 't').join('t.players').eq('name', 'A').list(max: 10) }
+    }
+
+    void 'generated club alias skips the root and the explicit players alias'() {
+        given:
+        final teams = new DetachedCriteria(Team, 'club_alias0').build {
+            players('club_alias1') {}
+            club { eq('name', 'Arsenal') }
+        }
+
+        expect:
+        teams.findAllByNameLike('%')*.name == ['Arsenal First Team']
+    }
+
+    void 'a root named club and a distinct root resolve club.id differently'() {
+        given:
+        final id = Club.findByName('Arsenal').id
+
+        expect:
+        new DetachedCriteria(Team, 'club').eq('club.id', id).findAllByNameLike('%')*.id == [id]
+        new DetachedCriteria(Team, 't').eq('club.id', id).findAllByNameLike('%')*.name.sort() == ['Arsenal First Team', 'Playerless First Team']
+    }
+
+    void 'a finder projects a direct property through its declared alias'() {
+        expect:
+        new DetachedCriteria(Team, 't').property('t.name').findAllByNameLike('%').sort() == ALL_TEAMS
+
+        when:
+        new DetachedCriteria(Team, 't').property('this.name').findAllByNameLike('%')
+
+        then:
+        thrown(org.hibernate.QueryException)
+    }
+
+    void 'a finder criterion does not traverse an association through its root alias'() {
+        when:
+        new DetachedCriteria(Team, 't').eq('t.club.name', 'Arsenal').findAllByNameLike('%')
+
+        then:
+        thrown(org.hibernate.QueryException)
     }
 
     protected static void savePlayer(String name, Team team) {

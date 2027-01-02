@@ -554,6 +554,13 @@ public class HibernateSession extends AbstractHibernateSession {
         return new HibernateQuery(criteria, this, persistentEntity);
     }
 
+    @Override
+    public Query createFinderQuery(Class type, String alias) {
+        HibernateQuery query = (HibernateQuery) createQuery(type, alias);
+        query.enableFinderFetchPagination();
+        return query;
+    }
+
     protected GrailsHibernateTemplate getHibernateTemplate() {
         return (GrailsHibernateTemplate) getNativeInterface();
     }
