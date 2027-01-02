@@ -470,3 +470,24 @@ With the setting, the Hibernate plugin maps the domain classes on a thread of it
 ===== Required Actions
 
 None. An application that turns the setting on makes sure that the `mapping` and `constraints` blocks of its domain classes, and the closures of `grails.gorm.default.mapping` and `grails.gorm.default.constraints`, do not look up beans of the application context: with the setting they run before the application context has created its beans.
+
+[[upgradingCustomMetaClassLookup]]
+==== 23. Groovy No Longer Looks for Custom Metaclasses While an Application Runs
+
+Each time Groovy creates the metaclass of a class, it first looks for a custom metaclass that replaces the standard one: a class named `groovy.runtime.metaclass.<class name>MetaClass`, such as `groovy.runtime.metaclass.com.example.BookMetaClass` for `com.example.Book`. Almost no application has one, so almost every lookup finds nothing, and a lookup that finds nothing searches every jar and directory of the class path before it gives up. An application creates the metaclasses of thousands of classes as it starts, and in a large application these lookups took a noticeable part of the startup time.
+
+An application now turns the lookup off once it has read its configuration files, and turns it back on when it stops, unless its class path has a `groovy.runtime.metaclass` package. An application with custom metaclasses in its own sources, or in a jar with directory entries, as Gradle and Maven build them, keeps them without a change. The unit tests of an application, which start no application, are not affected.
+
+===== Required Actions
+
+None for most applications. An application whose custom metaclasses are in a jar stored without directory entries, which the check cannot see, keeps the lookup on with the `grails.groovy.customMetaClassLookup` setting:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    groovy:
+        customMetaClassLookup: true
+----
+
+Setting it to `false` turns the lookup off even when the class path has a `groovy.runtime.metaclass` package, for an application that has one without using it.

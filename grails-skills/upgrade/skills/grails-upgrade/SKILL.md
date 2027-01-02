@@ -197,6 +197,13 @@ Grails 9 registers the stand-ins of a unit test's context (`messageSource` and t
 - Search unit tests for beans registered under one of these names, in a `beans` block, a configuration class, a class the test imports, `doWithSpring` or `beanRegistrar()`, that relied on the trait's bean replacing them. Remove the test's bean, or register it under another name, to get the trait's.
 - A test that set `spring.main.allow-bean-definition-overriding: true` only for these traits can remove the setting.
 
+## Custom Metaclasses
+
+Each time Groovy creates a metaclass, it first looks for a custom one named `groovy.runtime.metaclass.<class name>MetaClass`; each lookup that finds nothing searches the whole class path, and an application creates thousands of metaclasses as it starts. Grails 10 turns the lookup off while an application runs, unless the class path has a `groovy.runtime.metaclass` package.
+
+- Search the application, its plugins and its jars for classes in a `groovy.runtime.metaclass` package. Those in the application's sources, or in a jar with directory entries, as Gradle and Maven build them, keep working.
+- One in a jar stored without directory entries is not seen: set `grails.groovy.customMetaClassLookup: true` to keep the lookup on.
+
 ## MongoDB Subqueries Carried Forward from Grails 9
 
 Grails 10 includes the MongoDB subquery correction carried by Grails 9.0.0. An application that has already applied those upgrade notes needs no further change for it.
@@ -222,6 +229,7 @@ Grails 10 includes the Spring Security Core X.509 entry-point change carried by 
 - [ ] No `beans` block of the configuration sets a property of `autoTimestampEventListener`; it names `hibernateAutoTimestampEventListener` or the factory bean instead.
 - [ ] No unit test relies on a testing trait replacing a bean the test registers under the name of one of the trait's beans.
 - [ ] The application and its tests start with circular references disallowed, or the application sets `spring.main.allow-circular-references: true` for a cycle it cannot remove yet.
+- [ ] A custom metaclass in a jar stored without directory entries has `grails.groovy.customMetaClassLookup: true` to keep it.
 - [ ] The test suite passes on the target Grails 10 version.
 - [ ] The upgrade guide of the target version has been read section by section.
 
