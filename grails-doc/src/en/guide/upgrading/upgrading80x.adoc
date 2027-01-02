@@ -5763,6 +5763,33 @@ As of Grails 8.0.3, Hibernate 7 keeps the named mode, as Hibernate 5 does, so `v
 
 No compatibility setting is needed: this restores the Hibernate 5 result for an option that is documented and that Hibernate 7 ignored. To keep the result of Grails 8.0.0 to 8.0.2 with Hibernate 7, leave the named mode out of the default mapping and the association, or set it to `default`.
 
+==== `withNewSession` with Hibernate 7 throws Spring's data access exceptions
+
+As of Grails 8.0.3, an exception of Hibernate or JDBC that leaves a `withNewSession` closure is translated to Spring's `DataAccessException` hierarchy, as with Hibernate 5 and as GORM's other methods do. In Grails 8.0.0 to 8.0.2 it was thrown as it was. The cause of the new exception is the original one, except for a failed JDBC call that Hibernate wraps, such as a `SQLGrammarException`: there the cause is the exception of the JDBC driver, and the Hibernate exception is not in the chain.
+
+[cols="3,2,2", options="header"]
+|===
+| Inside `withNewSession { }` | Grails 8.0.0 to 8.0.2 | Grails 8.0.3
+
+| A lazy proxy of a closed session is read
+| `LazyInitializationException`
+| `HibernateSystemException`
+
+| `session.flush()` of an invalid entity
+| `EntityActionVetoException`
+| `HibernateSystemException`
+
+| An `SQLException` with SQL state `23505`
+| `SQLException`
+| `DuplicateKeyException`
+
+| An `SQLException` without a SQL state
+| `SQLException`
+| `UncategorizedSQLException`
+|===
+
+Exceptions of the application, and those of GORM's own methods such as a failing `save(flush: true)`, are the same as before. Search for `catch` blocks for Hibernate exceptions and `SQLException` around `withNewSession`, and catch `DataAccessException` instead. No setting keeps the earlier result.
+
 ==== With Hibernate 7, a tenant schema that cannot map an association fails with a message that names it
 
 With `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate cannot build because an association of a `MultiTenant` entity refers to an entity that the schema does not map now fails with a `MappingException` that names the schema, repeats the message of Hibernate and lists the ways out. Before, a `RuntimeException` wrapped the `MappingException` of Hibernate, which named the table and the class only. No application that started stops starting and none that failed starts.

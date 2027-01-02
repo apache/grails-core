@@ -2133,6 +2133,12 @@ When `grails.transaction.chainedTransactionManager.enabled` is `true`, Grails 8.
 - Prototype and other non-singleton beans, prototype-scoped `FactoryBean` definitions, `FactoryBean` classes that override `isSingleton()` (including `AbstractFactoryBean` subclasses), `SmartFactoryBean` classes that override `isPrototype()`, factory-method definitions, and non-final supplier-backed definitions remain excluded unless already instantiated as singletons. Datasources configured with `transactional: false` or `readOnly: true` remain excluded as before.
 - Exclude any transaction manager bean that must stay independent of the chain by setting `grails.transaction.chainedTransactionManager.blacklistPattern` (for example, `blacklistPattern: 'transactionManager_custom'`), or restrict participation with `grails.transaction.chainedTransactionManager.whitelistPattern`.
 
+## GORM for Hibernate 7: `withNewSession` throws Spring's data access exceptions
+
+- An exception of Hibernate or JDBC that leaves a `withNewSession` closure is now translated to Spring's `DataAccessException` hierarchy, as with Hibernate 5. The cause is the original exception, except for a failed JDBC call that Hibernate wraps, such as a `SQLGrammarException`: there it is the driver's exception, and the Hibernate exception is not in the chain. For example a `LazyInitializationException` arrives as `HibernateSystemException`, and an `SQLException` with SQL state `23505` as `DuplicateKeyException`.
+- Search for `catch (HibernateException`, `catch (LazyInitializationException`, `catch (EntityActionVetoException` and `catch (SQLException` around `withNewSession`, and catch `DataAccessException` instead.
+- Exceptions of the application and of GORM's own methods are unchanged. No setting keeps the earlier result.
+
 # After the Upgrade
 
 ## Verification Checklist
