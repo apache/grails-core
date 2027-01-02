@@ -30,6 +30,7 @@ Activate this skill when:
 - Setting `grails.web.rendering.json.spring`, `grails.converters.json.legacy`, `grails.databinding.json.jackson`, `grails.exceptionresolver.springHandlers` or `grails.controllers.responseBody` explicitly ahead of the upgrade.
 - Deciding whether an application declares `grails-xml` itself.
 - Fixing an application that fails to start, or a bean that cannot be created, because its beans depend on one another in a cycle, now that circular references are disallowed by default.
+- Checking data binding now that it leaves out a property constrained `bindable: false` in more cases, and reads what may be bound only from what a class declares.
 
 ## Which Parts Apply
 
@@ -145,6 +146,29 @@ GORM for Hibernate 5 and 7, GORM for MongoDB and GORM for Neo4j register their b
 - `resources.groovy` and the application's `doWithSpring` still replace GORM's beans, and still need bean definition overriding.
 - A configuration class condition on one of these beans, by name or by type, such as `@ConditionalOnBean(name = 'sessionFactory')`, no longer sees them; test `@ConditionalOnGrailsPlugin('hibernate')` (or `'mongodb'`, `'neo4j'`) instead. A plugin's `beanRegistrar()` no longer sees them either; test `manager.hasGrailsPlugin('hibernate')` there. A `BeanDefinitionRegistryPostProcessor` that looks for them implements `Ordered`, not `PriorityOrdered`. The conditions of every other auto-configuration still see them.
 - A unit test that includes a GORM plugin with `getIncludePlugins()` gets its beans from that auto-configuration: a unit test now reads the auto-configurations after the included plugins' beans, in the order Spring Boot reads them in an application.
+- A plugin whose `doWithSpring` defined one of these beans so that the GORM plugin, loading after it, would replace it, now has its own bean used; define it under a name of its own instead.
+
+## Plugin Beans Registered From `beanRegistrar()`
+
+The Spring Security core, LDAP, CAS, ACL and REST plugins, the REST plugin's GORM, Redis, Memcached and Grails cache token storage plugins, and the GSP plugin register their beans from `beanRegistrar()` rather than `doWithSpring`, with the same names, classes and settings, each only under a name that has no bean yet. The beans of every plugin's `doWithSpring` are registered first, so a bean another plugin defines there under one of their names, such as `tokenStorageService`, `tokenGenerator`, `jwtService` or `groovyPagesTemplateEngine`, is the one the application gets, whatever order the plugins load in; on Grails 9 the bean of the plugin that loaded last won. `passwordEncoder` is defined by the Spring Security core plugin only. The beans of `grails-app/conf/spring/resources.groovy` and of the application's `doWithSpring` still replace them.
+
+- Search the application's plugins for a `doWithSpring` that defines a bean under one of these names so that the plugin, loading after it, would replace it. Its bean is now the one the application gets; define it under a name of its own instead. A plugin that replaces one of these beans on purpose no longer has to load after the plugin that defines it.
+- A plugin whose `doWithSpring` reads the authentication providers or filters these plugins register with `SpringSecurityUtils`, such as `SpringSecurityUtils.providerNames`, no longer finds them there: read them from its own `beanRegistrar()`, and load after the plugin that registers them.
+- `SpringSecurityAclGrailsPlugin.idToPasswordEncoder` and `SpringSecurityRestGrailsPlugin.idToPasswordEncoder` are deprecated; use `SpringSecurityCoreGrailsPlugin.idToPasswordEncoder`.
+
+## Spring Security UI Beans and Strategies
+
+The Spring Security UI plugin declares its strategy beans, such as `uiUserStrategy`, `uiErrorsStrategy`, `uiPropertiesStrategy` and `uiMailStrategy`, and its `springSecurityUiInterceptor` bean in the auto-configuration `grails.plugin.springsecurity.ui.SpringSecurityUiAutoConfiguration`, each only when the context has no bean of its name. Its default error and property handling moved from `SpringSecurityUiService` to `DefaultErrorsStrategy` and `DefaultPropertiesStrategy`, the classes of the `uiErrorsStrategy` and `uiPropertiesStrategy` beans, which no longer call the service.
+
+- Search the `Application` class and other configuration classes for an `@Bean` method, or a `beans` block bean, under one of these names. It is now the bean the application gets; on Grails 9 the plugin's replaced it. Remove it where the application relied on the plugin's. A condition on one of these names in a configuration class of the application, such as `@ConditionalOnBean(name = 'uiErrorsStrategy')`, no longer sees them. `spring.autoconfigure.exclude` can name `SpringSecurityUiAutoConfiguration` to leave out all of them.
+- Search for a subclass of `SpringSecurityUiService` that overrides `handleException`, `handleValidationErrors`, `getProperty`, `setProperties`, `rollbackAndDiscard` or `beanErrors`. The plugin no longer calls these methods of the service to handle errors and properties: move the overrides to a subclass of `DefaultErrorsStrategy` or `DefaultPropertiesStrategy` and register it as the `uiErrorsStrategy` or `uiPropertiesStrategy` bean. A call to `super` in a moved method still gets the default handling; a strategy that needs other beans, such as `springSecurityService`, is given them in its bean definition.
+- Code that reads the `springSecurityUiService` property of the plugin's `uiErrorsStrategy` or `uiPropertiesStrategy` bean gets `null`; use the `springSecurityUiService` bean. The property is deprecated.
+
+## Spring Security Event Publishers
+
+- `securityEventListenerBeanClass` now sets the class of the `securityEventListener` bean; Grails 9 read `authenticationEventPublisherBeanClass` for it. Search the configuration for both settings: an application that set `authenticationEventPublisherBeanClass` no longer gets that class as its `securityEventListener`, and one that set `securityEventListenerBeanClass` now gets it.
+- With the Spring Security REST plugin and `useSecurityEventListener`, an authentication attempt with an unknown user name now publishes an `AuthenticationFailureBadCredentialsEvent`, as it does without the REST plugin. Check the listeners of that event, such as failed-login counters.
+- The REST plugin's `authenticationEventPublisher` takes its class from `authenticationEventPublisherBeanClass` when that class implements `grails.plugin.springsecurity.rest.authentication.RestAuthenticationEventPublisher`; any other class is ignored with a warning, and the bean stays a `DefaultRestAuthenticationEventPublisher`.
 
 ## Auto-Timestamp Listener Factories and Bean Names
 
@@ -204,6 +228,18 @@ Grails 9 registers the stand-ins of a unit test's context (`messageSource` and t
 
 - Search unit tests for beans registered under one of these names, in a `beans` block, a configuration class, a class the test imports, `doWithSpring` or `beanRegistrar()`, that relied on the trait's bean replacing them. Remove the test's bean, or register it under another name, to get the trait's.
 - A test that set `spring.main.allow-bean-definition-overriding: true` only for these traits can remove the setting.
+- A unit test reads the auto-configurations of the framework and of its included plugins after the plugins' beans, ordered by `@AutoConfigureOrder`, `@AutoConfigureBefore` and `@AutoConfigureAfter` as in an application, so one conditional on an included plugin with `@ConditionalOnGrailsPlugin` is now read. A test that relied on such an auto-configuration not being read, or on the order the class path listed them in, registers the beans it needs itself.
+
+## Application Context Assembled by Hand
+
+In an application context that neither `GrailsApp` nor `SpringApplication` starts with the `Application` class among its sources, such as one assembled by hand from the `Application` class or one that `SpringApplication` starts from a configuration class that imports it, the plugin lifecycle now runs while Spring reads the `Application` class: after the application's own configuration classes and before the auto-configurations, as under `GrailsApp`. Such a context now gets the core plugin's beans and the beans of auto-configurations conditional on a loaded plugin, such as GORM's. An application that `GrailsApp` starts, or that `SpringApplication` starts with the `Application` class among its sources, is unaffected.
+
+- Such a context registers the plugin discovery as a bean named `grailsPluginDiscovery`, as before.
+- Remove a declaration of one of the core plugin's beans, such as `classLoader`, `grailsConfigProperties` or `grailsResourceLocator`, that the application added because its context lacked it.
+- A context assembled beneath a parent context that already holds a Grails application now refuses to start as a second one: leave the `Application` class out of it and reach the Grails beans through the parent.
+- A condition on a configuration class of the application itself, such as `@ConditionalOnGrailsPlugin` on the class, does not see the plugins; put it on the `@Bean` method.
+- A plugin whose `doWithSpring` reads the Spring Security configuration now fails with an `IllegalArgumentException` unless it loads after the core plugin: declare `loadAfter = ['springSecurityCore']`.
+- To run the lifecycle before any configuration class is read, as `GrailsApp` does, name the `Application` class as a source of the `SpringApplication`, or apply `GrailsPluginLifecycleInitializer` to the context before refreshing it.
 
 ## Custom Metaclasses
 
@@ -217,6 +253,30 @@ Each time Groovy creates a metaclass, it first looks for a custom one named `gro
 `DefaultArtefactInfo` no longer copies the maps of an artefact type each time an artefact is registered, so registering the artefacts takes time in proportion to their number. The maps `getGrailsClassesByName()` and `getClassesByName()` return cannot be changed, as `ArtefactInfo` describes them, also right after an artefact is added and before `updateComplete()` is called.
 
 - Search the application and its plugins for code that changes one of these maps. Register an artefact with `GrailsApplication.addArtefact` instead.
+
+## Data Binding and `bindable` Constraints
+
+Data binding leaves out a property that a class constrains `bindable: false`, also when a bind names it in an include list, in cases where Grails 9 bound it:
+
+- A class whose `constraints` block uses a shared constraint that is not available, because `grails.gorm.default.constraints` does not define it or because the block is evaluated without the shared constraints, as in a controller unit test that does not mock the domain classes. What cannot be applied is logged as a warning once for the class; correct the shared constraint the warning names, as validating the class fails until it is defined. A class whose `constraints` block fails to run now binds none of its properties, and the bind reports the failure in its binding errors.
+- A class that handed binding its constraints through `propertyMissing`, `methodMissing` or `get(String)`, or whose constraints came from the map being bound or from a dynamic attribute of a GORM for MongoDB or GORM for Neo4j entity. Binding reads only what the class declares: declare them in a `constraints` block, a static `constraints` map or through `grails.validation.Validateable`. A property an instance holds its constraints in, such as `Map constraintsMap`, is no longer bound.
+- A class whose hierarchy declares `constraints` both as a block and as a map. It now validates with the constraints of its blocks, and binding leaves out what either form constrains `bindable: false`. To bind such a property, constrain it `bindable: true` in the class's own `constraints`.
+- A derived property, mapped with a `formula`, constrained `bindable: false`.
+
+Search for binds, such as `bindData` with an include list, that relied on setting one of these properties. With reloading on, binding reads a domain class's constraints from its validator, as validation does, so restart the application after changing a `constraints` block with a tool that swaps the code of a loaded class.
+
+## GORM in a Spring Boot Application Without Grails
+
+This applies only to an application that uses GORM for MongoDB or GORM for Neo4j without Grails, through `grails-data-mongodb-spring-boot` or `grails-data-neo4j-spring-boot`.
+
+- Spring Boot now finds the auto-configuration of `grails-data-neo4j-spring-boot`, so the application gets a `Neo4jDatastore` for the server its `grails.neo4j` configuration names, `bolt://localhost:7687` by default, and the beans of its data services. An application that imports `Neo4jAutoConfiguration` itself can remove the import. One that builds its datastore without declaring it as a `Neo4jDatastore` bean, or does not use GORM for Neo4j, removes the module.
+- The connections declared under `grails.mongodb.connections` or `grails.neo4j.connections` are now created, from the names of the properties, as in a Grails application. Grails 9 created only the default connection and read and wrote an entity mapped to another connection in the default connection's database, without an error. Search the domain classes for `connection` or `connections` in their `mapping` block: what they saved before the upgrade is in the default connection's database, so move it to the database of its connection where it is needed. To keep storing such an entity in the default connection, remove the `connection` from its mapping, or the connection from the configuration. An environment variable does not declare a connection, and a datastore created from a `Map` of settings has the connections of the map.
+
+## Startup Progress Report
+
+With `grails-startup-progress`, the report shows the work of other threads than the one that starts the application, and records nothing once the application has started. The time of a bean in `slowestBeans` no longer counts the startup tasks run while the bean was created, such as the database migration plugin's update on start or GORM for Hibernate's `Mapping the domain classes` and session factory tasks, which are listed in `tasks` with times of their own.
+
+- A script that reads the time of a bean from `slowestBeans` adds the tasks run while it was created, from `tasks`, to get the time it reported before.
 
 ## MongoDB Subqueries Carried Forward from Grails 9
 
@@ -244,6 +304,10 @@ Grails 10 includes the Spring Security Core X.509 entry-point change carried by 
 - [ ] No unit test relies on a testing trait replacing a bean the test registers under the name of one of the trait's beans.
 - [ ] The application and its tests start with circular references disallowed, or the application sets `spring.main.allow-circular-references: true` for a cycle it cannot remove yet.
 - [ ] A custom metaclass in a jar stored without directory entries has `grails.groovy.customMetaClassLookup: true` to keep it.
+- [ ] No plugin's `doWithSpring` defines a bean under the name of a GORM, Spring Security or GSP plugin bean expecting that plugin to replace it, or reads the Spring Security providers or filters.
+- [ ] A subclass of `SpringSecurityUiService` that changed the error or property handling has its overrides in a `uiErrorsStrategy` or `uiPropertiesStrategy` bean instead.
+- [ ] No bind relies on setting a property constrained `bindable: false`, and no class hands binding its constraints through `propertyMissing`, `methodMissing` or `get(String)`.
+- [ ] An application that assembles its context by hand, or uses GORM in Spring Boot without Grails, has been checked against those sections.
 - [ ] The test suite passes on the target Grails 10 version.
 - [ ] The upgrade guide of the target version has been read section by section.
 
