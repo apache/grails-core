@@ -33,6 +33,10 @@ import jakarta.persistence.criteria.Subquery;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 import org.hibernate.query.criteria.JpaSubQuery;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import org.springframework.util.ClassUtils;
 
 import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.model.PersistentProperty;
@@ -45,6 +49,8 @@ import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersi
  * Converts the comparison of a property with a value, a list or a subquery.
  */
 class PropertyCriterionHandler implements InternalCriterionHandler<Query.PropertyCriterion> {
+
+    private static final Logger LOG = LoggerFactory.getLogger(PropertyCriterionHandler.class);
 
     @Override
     @SuppressWarnings("unchecked")
@@ -250,7 +256,80 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
         return comparedAsStatement ? notEqual : criteriaBuilder.or(notEqual, criteriaBuilder.isNull(propertyPath));
     }
 
-    private static Predicate handleRLike(CriterionContext context, Expression<String> propertyPath, Query.RLike c) {
+    /**
+     * Creates the subquery that the result of a function is compared with, which selects the compared property when it
+     * has no projection. The criteria is not changed.
+     */
+    @SuppressWarnings("unchecked")
+    static Subquery<?> buildValueSubquery(CriterionContext context, Expression<?> left, QueryableCriteria<?> criteria,
+            String propertyName) {
+        Query.ProjectionList projections = new Query.ProjectionList();
+        for (Query.Projection projection : criteria.getProjections()) {
+            projections.add(projection);
+        }
+        if (projections.isEmpty()) {
+            String name = propertyName.contains(grails.orm.HibernateCriteriaBuilder.ALIAS_SEPARATOR) ?
+                    propertyName.split(grails.orm.HibernateCriteriaBuilder.ALIAS_SEPARATOR)[1] : propertyName;
+            if (criteria.getPersistentEntity().getPropertyByName(name) != null) {
+                projections.add(Projections.property(name));
+            }
+        }
+
+        Subquery<?> subquery = context.getCriteriaQuery().subquery(selectedType(left, criteria, projections));
+        var creator = context.subqueryCreator(projections, criteria);
+        creator.setParentContext(context.getQueryContext());
+        creator.populateSubquery((JpaSubQuery) subquery);
+        return subquery;
+    }
+
+    /**
+     * The type of the compared expression, except where the subquery selects a number and the expression is a number or
+     * text, as a count does.
+     */
+    private static Class<?> selectedType(Expression<?> compared, QueryableCriteria<?> criteria,
+            Query.ProjectionList projections) {
+        Class<?> expected = compared.getJavaType();
+        Class<?> selected = projectedType(expected, criteria, projections);
+        if (selected == expected) {
+            return expected;
+        }
+        if (isNumber(selected) && (isNumber(expected) || expected == String.class)) {
+            return selected;
+        }
+        LOG.warn("A function of type [{}] is compared with a subquery of [{}] that selects a [{}], so the database converts " +
+                "one of them. Select a value of the type that is compared", expected.getSimpleName(),
+                criteria.getPersistentEntity().getName(), selected.getSimpleName());
+        return expected;
+    }
+
+    private static boolean isNumber(Class<?> type) {
+        return Number.class.isAssignableFrom(ClassUtils.resolvePrimitiveIfNecessary(type));
+    }
+
+    private static Class<?> projectedType(Class<?> expected, QueryableCriteria<?> criteria, Query.ProjectionList projections) {
+        if (projections.isEmpty()) {
+            return expected;
+        }
+        Query.Projection first = projections.getProjectionList().get(0);
+        if (first instanceof Query.CountProjection || first instanceof Query.CountDistinctProjection) {
+            return Long.class;
+        }
+        if (first instanceof Query.AvgProjection) {
+            return Double.class;
+        }
+        if (first instanceof Query.IdProjection && criteria.getPersistentEntity().getIdentity() != null) {
+            return criteria.getPersistentEntity().getIdentity().getType();
+        }
+        if (first instanceof Query.PropertyProjection propertyProjection) {
+            PersistentProperty<?> property = criteria.getPersistentEntity().getPropertyByName(propertyProjection.getPropertyName());
+            if (property != null) {
+                return property.getType();
+            }
+        }
+        return expected;
+    }
+
+    static Predicate handleRLike(CriterionContext context, Expression<String> propertyPath, Query.RLike c) {
         HibernateCriteriaBuilder criteriaBuilder = context.getCriteriaBuilder();
         String pattern = c.getValue().toString().replaceAll("^/|/$", "");
         return criteriaBuilder.equal(

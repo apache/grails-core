@@ -2133,6 +2133,14 @@ When `grails.transaction.chainedTransactionManager.enabled` is `true`, Grails 8.
 - Prototype and other non-singleton beans, prototype-scoped `FactoryBean` definitions, `FactoryBean` classes that override `isSingleton()` (including `AbstractFactoryBean` subclasses), `SmartFactoryBean` classes that override `isPrototype()`, factory-method definitions, and non-final supplier-backed definitions remain excluded unless already instantiated as singletons. Datasources configured with `transactional: false` or `readOnly: true` remain excluded as before.
 - Exclude any transaction manager bean that must stay independent of the chain by setting `grails.transaction.chainedTransactionManager.blacklistPattern` (for example, `blacklistPattern: 'transactionManager_custom'`), or restrict participation with `grails.transaction.chainedTransactionManager.whitelistPattern`.
 
+## Where-query functions on Hibernate 7
+
+From 8.0.3 Hibernate 7 reads where queries that call a function on a property (`upper(name) == 'A'`, `year(created) > 2000`); up to 8.0.2 they threw `Unsupported property name criterion`. The functions are `lower`, `upper`, `trim`, `length`, `second`, `hour`, `minute`, `day`, `month` and `year`.
+
+- A `like`, `ilike` or `rlike` on a numeric function is rejected: compare with a number.
+- From 8.0.3 `updateAll` and `deleteAll` run a function on Hibernate 7; a function over `rlike`, a `null` comparison that a query rejects and a condition on a property of an association are still rejected there, as is `!=` with `null`. In a write, `!=` with a value does not match `null` as it does in a query, so a negated subquery can reach more rows than the query returns. Hibernate 5 rejects every function in `updateAll` and `deleteAll`, as before.
+- A text property compared with a subquery by `==`, `!=`, `>`, `>=`, `<` or `<=` in `updateAll` or `deleteAll` is still compared with the text of the criteria object and not with the results of the subquery, whether or not the subquery holds a function, so the write can reach every row that has a value, or none. Read the value first and compare with it.
+
 # After the Upgrade
 
 ## Verification Checklist

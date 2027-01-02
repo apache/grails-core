@@ -5852,3 +5852,24 @@ grails:
       enabled: true
       blacklistPattern: 'transactionManager_custom'
 ----
+
+==== Functions in Where Queries on Hibernate 7
+
+Up to 8.0.2, a where query that calls a function on a property, such as `upper(name) == 'A'` or `year(created) > 2000`, failed on Hibernate 7 with `Unsupported property name criterion`. From 8.0.3 Hibernate 7 reads these queries. The functions are `lower`, `upper`, `trim`, `length`, `second`, `hour`, `minute`, `day`, `month` and `year`.
+
+* A function that is not equal to a value, as in `upper(name) != 'A'`, leaves out the rows whose `name` is `null`, as SQL does.
+* A function compared with `null`, as in `lower(name) == value` with a `null` value, is read as `is null` or `is not null`.
+* A criterion built by hand that names any other function throws an `InvalidDataAccessResourceUsageException`.
+* A `like`, `ilike` or `rlike` on the result of `length`, `second`, `hour`, `minute`, `day`, `month` or `year`, such as `year(created) ==~ '201%'`, throws a message that says the function returns a number. Compare the result with a number, or match a pattern on a text property.
+* Hibernate 5 is unchanged, and differs here. A `like` on a numeric function does not throw: `year(created) ==~ '202%'` matches the year as text. A function compared with a `null` value, as in `lower(name) == value`, matches no row. A criterion built by hand can also name another function that the database dialect knows.
+
+==== Functions in updateAll and deleteAll on Hibernate 7
+
+Up to 8.0.2 `updateAll` and `deleteAll` of a where query with a function threw `Queries of type FunctionCallingCriterion are not supported`. From 8.0.3 Hibernate 7 runs them. Hibernate 5 still rejects them.
+
+* A function over an `rlike` is rejected in `updateAll` and `deleteAll`, which have no regular expression operator.
+* A comparison with `null` that a query rejects, as `eq('name', null)` beside a function or in its subquery, is rejected in `updateAll` and `deleteAll` too when the criteria call a function. Without a function they bind the `null`, as before. The same holds for `ne('name', null)`, which a query reads as `is not null`.
+* A `!=` with a value does not match `null` in `updateAll` and `deleteAll`, as it does in a query, so a negated subquery that holds one can reach rows that the query does not return. That is so with and without a function.
+* A condition on a property of an association, as `upper(pet.name) == 'REX'`, is rejected in `updateAll` and `deleteAll`, as without a function.
+* `updateAll` and `deleteAll` select the identifiers first when a subquery inside a function requests an inner or right join, so that the join applies.
+* A text property compared with a subquery by `==`, `!=`, `>`, `>=`, `<` or `<=` in `updateAll` or `deleteAll` is still compared with the text of the criteria object and not with the results of the subquery, whether or not the subquery holds a function, so the write can reach every row that has a value, or none. Read the value first and compare with it.

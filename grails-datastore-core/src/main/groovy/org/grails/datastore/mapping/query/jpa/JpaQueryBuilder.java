@@ -18,6 +18,8 @@
  */
 package org.grails.datastore.mapping.query.jpa;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -26,6 +28,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+
+import groovy.transform.Internal;
 
 import org.springframework.core.convert.ConversionService;
 import org.springframework.core.convert.support.GenericConversionService;
@@ -41,6 +45,8 @@ import org.grails.datastore.mapping.query.AssociationQuery;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.AssociationCriteria;
 import org.grails.datastore.mapping.query.api.QueryableCriteria;
+import org.grails.datastore.mapping.query.criteria.FunctionCallingCriterion;
+import org.grails.datastore.mapping.query.criteria.FunctionComparison;
 
 /**
  * Builds JPA 1.0 String-based queries from the Query model
@@ -50,7 +56,15 @@ import org.grails.datastore.mapping.query.api.QueryableCriteria;
  */
 @SuppressWarnings({"rawtypes", "unchecked"})
 public class JpaQueryBuilder {
+    private boolean functionsSupported;
+    /**
+     * What membership in an empty list is. An empty IN list is not valid SQL on most databases, so it is written as this
+     * condition, which matches nothing; a negation of it, written as NOT (...), matches everything.
+     */
+    private static final String NO_ROWS = "1 = 0";
     private static final String DISTINCT_CLAUSE = "DISTINCT ";
+    // set while a builder that runs functions builds, as the criterion handlers are shared by every builder
+    private static final ThreadLocal<Boolean> FUNCTIONS = new ThreadLocal<>();
     private static final String SELECT_CLAUSE = "SELECT ";
     private static final String AS_CLAUSE = " AS ";
     private static final String FROM_CLAUSE = " FROM ";
@@ -116,6 +130,15 @@ public class JpaQueryBuilder {
 
     public void setHibernateCompatible(boolean hibernateCompatible) {
         this.hibernateCompatible = hibernateCompatible;
+    }
+
+    /**
+     * Lets the statements of this builder call the functions of a where query. Without it a function is rejected, as a
+     * datastore that has not been made to run them must.
+     */
+    @Internal
+    public void setFunctionsSupported(boolean functionsSupported) {
+        this.functionsSupported = functionsSupported;
     }
 
     public void setConversionService(ConversionService conversionService) {
@@ -605,6 +628,75 @@ public class JpaQueryBuilder {
             }
         });
 
+        queryHandlers.put(FunctionCallingCriterion.class, new QueryHandler() {
+            public int handle(PersistentEntity entity, Query.Criterion criterion, StringBuilder q, StringBuilder whereClause, String logicalName, int position, List parameters, ConversionService conversionService, boolean allowJoins, boolean hibernateCompatible) {
+                if (FUNCTIONS.get() == null) {
+                    throw unsupported(criterion);
+                }
+                FunctionCallingCriterion functionCriterion = (FunctionCallingCriterion) criterion;
+                validateProperty(entity, functionCriterion.getProperty(), FunctionCallingCriterion.class);
+                FunctionComparison comparison = FunctionComparison.of(functionCriterion, conversionService);
+                String function = comparison.getFunctionName() + OPEN_BRACKET + logicalName + DOT + comparison.getProperty() + CLOSE_BRACKET;
+                switch (comparison.getKind()) {
+                    case ILIKE:
+                        whereClause.append("lower(").append(function).append(") like lower(").append(PARAMETER_PREFIX).append(++position).append(CLOSE_BRACKET);
+                        parameters.add(comparison.getOperand());
+                        return position;
+                    case RLIKE:
+                        // a regular expression is not LIKE, and a bulk statement has no regular expression operator
+                        throw new InvalidDataAccessResourceUsageException("Unsupported criterion in a function call: RLike");
+                    case IS_NULL:
+                        whereClause.append(function).append(" IS NULL");
+                        return position;
+                    case IS_NOT_NULL:
+                        whereClause.append(function).append(" IS NOT NULL");
+                        return position;
+                    case IN_SUBQUERY:
+                        whereClause.append(function).append(" IN (");
+                        buildSubQuery(q, whereClause, position, parameters, conversionService, allowJoins, hibernateCompatible, (QueryableCriteria) comparison.getSubquery(), comparison.getProperty());
+                        whereClause.append(CLOSE_BRACKET);
+                        return parameters.size();
+                    case IN_VALUES:
+                        if (comparison.getValues().isEmpty()) {
+                            whereClause.append(NO_ROWS);
+                            return position;
+                        }
+                        whereClause.append(function).append(" IN (");
+                        for (Iterator i = comparison.getValues().iterator(); i.hasNext();) {
+                            Object val = i.next();
+                            position = appendOperand(whereClause, parameters, position, val);
+                            if (i.hasNext()) {
+                                whereClause.append(COMMA);
+                            }
+                        }
+                        whereClause.append(CLOSE_BRACKET);
+                        return position;
+                    case COMPARE_SUBQUERY:
+                        whereClause.append(function).append(operatorText(comparison.getOperator())).append(OPEN_BRACKET);
+                        buildSubQuery(q, whereClause, position, parameters, conversionService, allowJoins, hibernateCompatible, (QueryableCriteria) comparison.getSubquery(), comparison.getProperty());
+                        whereClause.append(CLOSE_BRACKET);
+                        return parameters.size();
+                    default:
+                        whereClause.append(function).append(operatorText(comparison.getOperator()));
+                        return appendOperand(whereClause, parameters, position, comparison.getOperand());
+                }
+            }
+
+            /**
+             * A parameter takes the type of the function, an int, which would not hold a fraction, so a fraction is
+             * written as a literal of its own type.
+             */
+            private int appendOperand(StringBuilder whereClause, List parameters, int position, Object value) {
+                if (FunctionComparison.needsLiteral(value)) {
+                    whereClause.append(numberLiteral((Number) value));
+                    return position;
+                }
+                whereClause.append(PARAMETER_PREFIX).append(++position);
+                parameters.add(value);
+                return position;
+            }
+        });
+
         queryHandlers.put(Query.In.class, new QueryHandler() {
             public int handle(PersistentEntity entity, Query.Criterion criterion, StringBuilder q, StringBuilder whereClause, String logicalName, int position, List parameters, ConversionService conversionService, boolean allowJoins, boolean hibernateCompatible) {
                 Query.In inQuery = (Query.In) criterion;
@@ -795,11 +887,26 @@ public class JpaQueryBuilder {
     }
 
     protected static void buildSubQuery(StringBuilder q, StringBuilder whereClause, int position, List parameters, ConversionService conversionService, boolean allowJoins, boolean hibernateCompatible, QueryableCriteria subquery) {
+        buildSubQuery(q, whereClause, position, parameters, conversionService, allowJoins, hibernateCompatible, subquery, null);
+    }
+
+    /**
+     * Builds a subquery. A subquery without a projection selects its entity, unless the property it is compared with is
+     * given: it then selects that property, as the read of the same query does.
+     *
+     * @param comparedProperty the property the subquery is compared with, or {@code null} to select the entity
+     */
+    private static void buildSubQuery(StringBuilder q, StringBuilder whereClause, int position, List parameters, ConversionService conversionService, boolean allowJoins, boolean hibernateCompatible, QueryableCriteria subquery, String comparedProperty) {
         PersistentEntity associatedEntity = subquery.getPersistentEntity();
         String associatedEntityName = associatedEntity.getName();
         String associatedEntityLogicalName = associatedEntity.getDecapitalizedName() + position;
         whereClause.append("SELECT ");
-        buildSelect(whereClause, subquery.getProjections(), associatedEntityLogicalName, associatedEntity);
+        if (comparedProperty == null) {
+            buildSelect(whereClause, subquery.getProjections(), associatedEntityLogicalName, associatedEntity);
+        }
+        else {
+            buildComparedSelect(whereClause, subquery.getProjections(), associatedEntityLogicalName, associatedEntity, comparedProperty);
+        }
         whereClause.append(" FROM ")
                 .append(associatedEntityName)
                 .append(' ')
@@ -811,6 +918,26 @@ public class JpaQueryBuilder {
             whereClause.append(WHERE_CLAUSE);
             buildWhereClauseForCriterion(associatedEntity, new Query.Conjunction(), q, whereClause, associatedEntityLogicalName,
                     criteria, position, parameters, conversionService, allowJoins, hibernateCompatible);
+        }
+    }
+
+    /**
+     * The selection of a subquery that a function is compared with. It is distinct when the subquery asks for that, as
+     * the read of the same query is.
+     */
+    private static void buildComparedSelect(StringBuilder q, List<Query.Projection> projections, String logicalName,
+            PersistentEntity entity, String comparedProperty) {
+        List<Query.Projection> selected = new ArrayList<>(projections);
+        boolean distinct = selected.removeIf(projection -> projection instanceof Query.DistinctProjection);
+        distinct |= selected.stream().anyMatch(projection -> projection instanceof Query.DistinctPropertyProjection);
+        if (distinct) {
+            q.append(DISTINCT_CLAUSE);
+        }
+        if (selected.isEmpty()) {
+            q.append(logicalName).append(DOT).append(comparedProperty);
+        }
+        else {
+            buildSelect(q, selected, logicalName, entity);
         }
     }
 
@@ -890,6 +1017,18 @@ public class JpaQueryBuilder {
         return prop;
     }
 
+    private static String operatorText(FunctionComparison.Operator operator) {
+        return switch (operator) {
+            case EQ -> " = ";
+            case NE -> " != ";
+            case GT -> " > ";
+            case GE -> " >= ";
+            case LT -> " < ";
+            case LE -> " <= ";
+            case LIKE -> " LIKE ";
+        };
+    }
+
     private static interface QueryHandler {
         public int handle(PersistentEntity entity, Query.Criterion criterion, StringBuilder q, StringBuilder whereClause, String logicalName, int position, List parameters, ConversionService conversionService, boolean allowJoins, boolean hibernateCompatible);
     }
@@ -899,7 +1038,25 @@ public class JpaQueryBuilder {
         return buildWhereClause(entity, criteria, q, whereClause, logicalName, allowJoins, parameters);
     }
 
+    private static InvalidDataAccessResourceUsageException unsupported(Query.Criterion criterion) {
+        return new InvalidDataAccessResourceUsageException("Queries of type " + criterion.getClass().getSimpleName() +
+                " are not supported by this implementation");
+    }
+
     private List buildWhereClause(PersistentEntity entity, Query.Junction criteria, StringBuilder q, StringBuilder whereClause, String logicalName, boolean allowJoins, List parameters) {
+        if (!functionsSupported) {
+            return appendWhereClause(entity, criteria, q, whereClause, logicalName, allowJoins, parameters);
+        }
+        FUNCTIONS.set(Boolean.TRUE);
+        try {
+            return appendWhereClause(entity, criteria, q, whereClause, logicalName, allowJoins, parameters);
+        }
+        finally {
+            FUNCTIONS.remove();
+        }
+    }
+
+    private List appendWhereClause(PersistentEntity entity, Query.Junction criteria, StringBuilder q, StringBuilder whereClause, String logicalName, boolean allowJoins, List parameters) {
         if (!criteria.isEmpty()) {
             int position = parameters.size();
             final List<Query.Criterion> criterionList = criteria.getCriteria();
@@ -955,7 +1112,7 @@ public class JpaQueryBuilder {
                 handleAssociationCriteria(q, whereClause, logicalName, position, parameters, conversionService, allowJoins, association, new Query.Conjunction(), associationCriteriaList, hibernateCompatible);
             }
             else {
-                throw new InvalidDataAccessResourceUsageException("Queries of type " + criterion.getClass().getSimpleName() + " are not supported by this implementation");
+                throw unsupported(criterion);
             }
 
             if (iterator.hasNext()) {
@@ -964,5 +1121,29 @@ public class JpaQueryBuilder {
         }
 
         return position;
+    }
+
+    /**
+     * A number written into the query as a big decimal literal, which keeps the number as it is.
+     */
+    private static String numberLiteral(Number number) {
+        BigDecimal decimal;
+        if (number instanceof BigDecimal) {
+            decimal = (BigDecimal) number;
+        }
+        else if (number instanceof BigInteger) {
+            decimal = new BigDecimal((BigInteger) number);
+        }
+        else if (number instanceof Double || number instanceof Float) {
+            double value = number.doubleValue();
+            if (Double.isNaN(value) || Double.isInfinite(value)) {
+                throw new InvalidDataAccessResourceUsageException("A function cannot be compared with [" + number + "]");
+            }
+            decimal = number instanceof Float ? new BigDecimal(number.toString()) : BigDecimal.valueOf(value);
+        }
+        else {
+            decimal = BigDecimal.valueOf(number.longValue());
+        }
+        return decimal.toPlainString() + "bd";
     }
 }

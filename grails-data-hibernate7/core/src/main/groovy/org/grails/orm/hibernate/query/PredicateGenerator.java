@@ -44,6 +44,7 @@ import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.types.Association;
 import org.grails.datastore.mapping.query.Query;
+import org.grails.datastore.mapping.query.criteria.FunctionCallingCriterion;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
 
 /**
@@ -127,6 +128,7 @@ public class PredicateGenerator {
         register(ElementsInAll.class, new ElementsInAllCriterionHandler());
         register(Query.PropertyComparisonCriterion.class, new PropertyComparisonCriterionHandler());
         register(Query.PropertyNameCriterion.class, new PropertyNameCriterionHandler());
+        register(FunctionCallingCriterion.class, new FunctionCallingCriterionHandler());
         register(Query.Exists.class, new ExistsCriterionHandler());
         register(Query.NotExists.class, (context, notExists) -> context.getCriteriaBuilder().not(
                 new ExistsCriterionHandler().handle(context, new Query.Exists(notExists.getSubquery()))));
