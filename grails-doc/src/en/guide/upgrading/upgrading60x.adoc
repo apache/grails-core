@@ -1683,7 +1683,9 @@ With a `version` and `id generator: 'assigned'`, an instance that the session ho
 
 Before 7.0.19, an application using `DISCRIMINATOR` multi-tenancy could start and save instances even if a tenant identifier mapped to multiple columns (for example, through a custom Hibernate `UserType`). Tenant-scoped queries for those instances failed with an SQL error, but reads and updates inside `Tenants.withoutId` worked.
 
-In 7.0.19, the datastore rejects the mapping at startup with a `MappingException` that names the domain class and property. No setting restores the previous behavior. Before upgrading, migrate the tenant identifier and its data to a single column with the default column name for the property (for example, `firm_id` for `firmId`).
+In 7.0.19, the datastore rejects a multi-column tenant identifier at startup with a `MappingException` that names the domain class and property. No setting restores the previous behavior. Before upgrading, migrate the tenant identifier and its data to a single column.
+
+The tenant filter now uses the column Hibernate maps to the tenant identifier. If you already use a single column with a custom name, keep it. For example, with `tenantId name: 'firmId'` and `firmId column: 'org_ref'`, queries use `org_ref` instead of the default `firm_id`. This also applies when a wildcard mapping supplies the column.
 
 ==== In-memory datastore: a block on an association that is mapped under another key
 

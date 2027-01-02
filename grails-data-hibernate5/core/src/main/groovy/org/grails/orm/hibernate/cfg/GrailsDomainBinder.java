@@ -484,8 +484,13 @@ public class GrailsDomainBinder implements MetadataContributor {
 
         final boolean isManyToMany = property instanceof ManyToMany;
         if (referenced != null && referenced.isMultiTenant()) {
-            String filterCondition = getMultiTenantFilterCondition(sessionFactoryBeanName, referenced);
-            if (filterCondition != null) {
+            TenantId tenantId = referenced.getTenantId();
+            if (tenantId != null) {
+                PersistentClass target = (PersistentClass) persistentClasses.get(referenced.getName());
+                if (target == null) {
+                    throw new MappingException("Association references unmapped class: " + referenced.getName());
+                }
+                String filterCondition = getMultiTenantFilterCondition(getProperty(target, tenantId.getName()));
                 if (isManyToMany || isUnidirectionalOneToMany(property)) {
                     collection.addManyToManyFilter(GormProperties.TENANT_IDENTITY, filterCondition, true, Collections.emptyMap(), Collections.emptyMap());
                 } else {
@@ -560,40 +565,10 @@ public class GrailsDomainBinder implements MetadataContributor {
         }
     }
 
-    private String getMultiTenantFilterCondition(String sessionFactoryBeanName, PersistentEntity referenced) {
-        TenantId tenantId = referenced.getTenantId();
-        if (tenantId != null) {
-            // A property a subclass inherits is bound once, by the topmost class that has it, so the column is the
-            // one that class maps, whatever column the subclass's own mapping names for it
-            PersistentProperty bound = tenantId;
-            for (PersistentEntity parent = referenced.getParentEntity(); parent != null; parent = parent.getParentEntity()) {
-                PersistentProperty declared = parent.getPropertyByName(tenantId.getName());
-                if (declared != null) {
-                    bound = declared;
-                }
-            }
-            // The column the mapping gives the tenant id, its own or the one a '*' entry gives every property, or else
-            // the default one, named as the binder's Column names it, so that a quoted name, such as [firm_id], is
-            // quoted for the dialect instead of sent as written. A tenant id mapped to several columns has no one column
-            // to compare, so it keeps the default one instead of failing
-            PropertyConfig config = getPropertyConfig(bound);
-            String columnName;
-            if (config != null && config.getColumns().size() > 1) {
-                columnName = getDefaultColumnName(bound, sessionFactoryBeanName);
-            }
-            else {
-                // An enum without a user type is bound by bindEnumType, which reads only the property's own entry, so a
-                // '*' column does not reach it; any other property takes the column config the binder resolves
-                boolean boundAsEnum = bound.getType().isEnum() && getUserType(bound) == null;
-                ColumnConfig column = !boundAsEnum && config != null && !config.getColumns().isEmpty() ?
-                        config.getColumns().get(0) : null;
-                columnName = getColumnNameForPropertyAndPath(bound, EMPTY_PATH, column, sessionFactoryBeanName);
-            }
-            return ":tenantId = " + new Column(columnName).getQuotedName();
-        }
-        else {
-            return null;
-        }
+    private String getMultiTenantFilterCondition(Property tenantProperty) {
+        // A composite identifier can bind an enum differently from an ordinary property with the same mapping.
+        Column column = (Column) tenantProperty.getColumnIterator().next();
+        return ":tenantId = " + column.getQuotedName();
     }
 
     @SuppressWarnings("unchecked")
@@ -1592,7 +1567,7 @@ public class GrailsDomainBinder implements MetadataContributor {
                     throw new MappingException("Discriminator tenant identifier [" + entity.getName() + "." + tenantId.getName() +
                             "] must map to a single column, but maps to " + tenantProperty.getColumnSpan());
                 }
-                String filterCondition = getMultiTenantFilterCondition(sessionFactoryBeanName, entity);
+                String filterCondition = getMultiTenantFilterCondition(tenantProperty);
 
                 persistentClass.addFilter(
                         GormProperties.TENANT_IDENTITY,
