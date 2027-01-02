@@ -1685,6 +1685,16 @@ Before 7.0.19, an application using `DISCRIMINATOR` multi-tenancy could start an
 
 In 7.0.19, the datastore rejects the mapping at startup with a `MappingException` that names the domain class and property. No setting restores the previous behavior. Before upgrading, migrate the tenant identifier and its data to a single column with the default column name for the property (for example, `firm_id` for `firmId`).
 
+==== MongoDB: ordering and offset for single-result queries
+
+With GORM for MongoDB, `findBy` now selects the first matching document in the requested order. If the query supplies no sort, it uses the domain class's mapped default sort, if any. Previously both sorts were ignored, so even a call without an offset can return a different document. For example, if basil, mint and thyme match, `Plant.findByGoesInPatch(true, [sort: 'name', order: 'desc'])` returns thyme; changing `desc` to `asc` returns basil.
+
+The same change applies to criteria and `where` queries. `Plant.createCriteria().get { order('name', 'desc') }` selects the first match by descending name. `Plant.where { }.sort('name').offset(2).find()` selects the third match by ascending name. Even `Plant.where { }.find()` can return a different document if `Plant` has a mapped default sort.
+
+A single-result query such as `Plant.where { goesInPatch == true }.offset(1).find()` now skips the requested number of matches instead of ignoring the offset. It returns `null` if none remain. Remove the offset if the first match was intended. If the identity of the match matters, specify an order that distinguishes the matches rather than relying on the previous unsorted result.
+
+With either MongoDB mapping engine, `findOrSaveBy` and `findOrCreateBy` also apply the sort and offset when looking for an existing document. If exactly one plant is named `mint`, `Plant.findOrSaveByName('mint', [offset: 1])` previously returned that plant but now skips it and saves a second plant named `mint`. In the same situation, `Plant.findOrCreateByName('mint', [offset: 1])` returns a new plant without saving it. Remove the offset to reuse the existing plant. If several plants match, the requested or mapped default sort can change which one either finder returns.
+
 ==== In-memory datastore: a block on an association that is mapped under another key
 
 With the in-memory datastore of GORM, the one that unit tests use, an association block in a criteria query, such as `Owner.createCriteria().list { holder { eq('name', 'h1') } }`, read the association under its property name, so it found no owner when the mapping stored the association under another key, as in `static mapping = { holder key: 'stored_holder' }` (issue https://github.com/apache/grails-core/issues/17112[#17112]). As of Grails 7.0.19 it reads the association under the key of its mapping, as any other property is read.
