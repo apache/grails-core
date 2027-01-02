@@ -130,6 +130,8 @@ grails.groovy.metaClassWarmup is on, but no thread creates the metaclasses of th
 
 Two kinds of work are still done in the background by an application that runs on what ahead-of-time processing generated: the creation of the beans marked for background initialization, and the build of the session factories with `grails.gorm.hibernate.asyncBootstrap`.
 
+A native image starts from what ahead-of-time processing generated too. In one, `grails.groovy.metaClassWarmup`, `grails.classScan.parallel` and `grails.spring.eventListeners.preCheck` back off, each with its line, which there ends with `the application runs in a native image`, and the image starts as it does without them.
+
 [[backgroundInit]]
 === Creating Beans in the Background
 

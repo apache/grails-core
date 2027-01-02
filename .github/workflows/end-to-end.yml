@@ -174,7 +174,8 @@ jobs:
           check-for-updates: 'false'
       - name: "🧪 Build and run the native-i18n image"
         # The native half of native-i18n: compile the application to a binary with no recorded
-        # metadata and resolve every message bundle from it. GraalVM 25.2 or later, because GraalVM 21 and
+        # metadata, resolve every message bundle from it, and start it again with the faster startup
+        # settings on, each of which must back off in an image. GraalVM 25.2 or later, because GraalVM 21 and
         # the first GraalVM 25 releases cannot compile Groovy 4 or later (oracle/graal#10200); see
         # end-to-end/README.md.
         if: ${{ !cancelled() && steps.publish-grails.outcome == 'success' }}
@@ -187,7 +188,7 @@ jobs:
             echo "setup-graalvm did not set GRAALVM_HOME; refusing to build the image on another JDK" >&2
             exit 1
           fi
-          ./gradlew :native-i18n:i18nCheckOnNative -PnativeTests --stacktrace
+          ./gradlew :native-i18n:i18nCheckOnNative :native-i18n:startupSettingsCheckOnNative -PnativeTests --stacktrace
       - name: "📤 Upload test reports"
         if: failure()
         uses: actions/upload-artifact@v7.0.2

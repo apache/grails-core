@@ -93,8 +93,14 @@ class GroovyPagesGrailsPlugin extends Plugin {
      * the definitions an ahead-of-time image generated, and the injection generated with them, in
      * place, and they give way to a definition a plugin's {@code doWithSpring} already registered
      * under the same name.
+     *
+     * <p>Compiled statically, as the registrars of the other plugins are, so that the suppliers call the
+     * constructors of the post-processors directly. Called dynamically, a constructor is invoked reflectively,
+     * which a native image allows only for what was registered for it, and a bean a registrar creates with a
+     * supplier is registered to be wired, not to be created.</p>
      */
     @Override
+    @CompileStatic
     BeanRegistrar beanRegistrar() {
         { BeanRegistry registry, Environment environment ->
             registry.registerBean('tagLibBeanDefinitionsPostProcessor', TagLibBeanDefinitionsPostProcessor) {

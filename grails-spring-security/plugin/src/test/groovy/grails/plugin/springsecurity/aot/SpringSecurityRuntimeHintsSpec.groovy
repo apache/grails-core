@@ -27,6 +27,7 @@ import org.springframework.core.io.support.SpringFactoriesLoader
 import org.springframework.security.core.authority.SimpleGrantedAuthority
 import spock.lang.Specification
 
+import grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor
 import grails.plugin.springsecurity.userdetails.GrailsUser
 
 class SpringSecurityRuntimeHintsSpec extends Specification {
@@ -43,6 +44,22 @@ class SpringSecurityRuntimeHintsSpec extends Specification {
             RuntimeHintsPredicates.reflection()
                     .onType(TypeReference.of('DefaultSecurityConfig'))
                     .withMemberCategory(MemberCategory.INVOKE_PUBLIC_CONSTRUCTORS)
+                    .test(hints)
+    }
+
+    void 'the post-processor the registrars fill with their bean definitions can be created and filled in an image'() {
+        given:
+            RuntimeHints hints = new RuntimeHints()
+
+        when:
+            new SpringSecurityRuntimeHints().registerHints(hints, getClass().classLoader)
+
+        then: 'the registrars are not compiled statically, so they create it and call it reflectively'
+            RuntimeHintsPredicates.reflection()
+                    .onConstructorInvocation(SpringSecurityBeanDefinitionsPostProcessor.getConstructor(String, int))
+                    .test(hints)
+            RuntimeHintsPredicates.reflection()
+                    .onMethodInvocation(SpringSecurityBeanDefinitionsPostProcessor, 'bean')
                     .test(hints)
     }
 

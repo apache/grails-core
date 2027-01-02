@@ -27,6 +27,7 @@ import org.springframework.aot.hint.TypeHint
 import org.springframework.security.core.authority.SimpleGrantedAuthority
 import org.springframework.security.core.userdetails.User
 
+import grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor
 import grails.plugin.springsecurity.userdetails.GrailsUser
 
 /**
@@ -42,6 +43,10 @@ import grails.plugin.springsecurity.userdetails.GrailsUser
  * by {@code traceNativeMetadata} when a login form is listed in {@code forms}. These are registered whether or not
  * {@code cacheUsers} is set, as the configuration is not known here.</p>
  *
+ * <p>The registrars of the plugin and of its extension plugins are not compiled statically, so they create the
+ * post-processor that carries their bean definitions through Groovy's constructor lookup and fill it through its
+ * public methods.</p>
+ *
  * @since 9.0
  */
 @CompileStatic
@@ -53,6 +58,8 @@ class SpringSecurityRuntimeHints implements RuntimeHintsRegistrar {
                 MemberCategory.INVOKE_PUBLIC_CONSTRUCTORS)
         hints.reflection().registerTypeIfPresent(classLoader, 'org.ehcache.jsr107.Eh107IdentityCopier',
                 MemberCategory.INVOKE_PUBLIC_CONSTRUCTORS)
+        hints.reflection().registerType(SpringSecurityBeanDefinitionsPostProcessor,
+                MemberCategory.INVOKE_PUBLIC_CONSTRUCTORS, MemberCategory.INVOKE_PUBLIC_METHODS)
         [User, GrailsUser, SimpleGrantedAuthority, String, Long, Number].each { Class<?> type ->
             hints.reflection().registerJavaSerialization(type)
         }
