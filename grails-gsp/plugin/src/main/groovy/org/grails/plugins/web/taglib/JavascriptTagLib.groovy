@@ -18,8 +18,7 @@
  */
 package org.grails.plugins.web.taglib
 
-import jakarta.annotation.PostConstruct
-
+import org.springframework.beans.factory.InitializingBean
 import org.springframework.context.ApplicationContext
 import org.springframework.context.ApplicationContextAware
 
@@ -33,7 +32,7 @@ import grails.plugins.GrailsPluginManager
  * @author Graeme Rocher
  */
 @TagLib
-class JavascriptTagLib implements ApplicationContextAware, TagLibrary {
+class JavascriptTagLib implements ApplicationContextAware, InitializingBean, TagLibrary {
 
     ApplicationContext applicationContext
 
@@ -44,8 +43,13 @@ class JavascriptTagLib implements ApplicationContextAware, TagLibrary {
     static encodeAsForTags = [escapeJavascript: 'JavaScript',
                               javascript: [expressionCodec: 'JavaScript', scriptletCodec: 'JavaScript', replaceOnly: true]]
 
-    @PostConstruct
-    private void initHasResourceProcessor() {
+    /**
+     * Reads whether a resource processor is there. Not a {@code @PostConstruct} method: {@link TagLibrary}
+     * already gives this class one, and Spring calls two such methods of one class, and records them in
+     * the code it generates ahead of time, in the order reflection lists them, which is not the same
+     * from one run to the next.
+     */
+    void afterPropertiesSet() {
         hasResourceProcessor = applicationContext.containsBean('grailsResourceProcessor')
     }
 

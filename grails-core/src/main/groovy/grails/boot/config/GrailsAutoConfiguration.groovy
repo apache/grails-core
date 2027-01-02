@@ -84,7 +84,7 @@ class GrailsAutoConfiguration implements GrailsApplicationClass, ApplicationCont
             return ApplicationArtefactScanner.scanApplicationClasses(getClass(), packageNames())
         }
 
-        Collection<Class> classes = new HashSet()
+        Collection<Class> classes = new LinkedHashSet()
         classes.addAll(new ClassPathScanner().scan(new PathMatchingResourcePatternResolver(applicationContext), packageNames()))
         classes.addAll(ApplicationArtefactScanner.loadTransformedClasses(getClass().classLoader))
         return classes
