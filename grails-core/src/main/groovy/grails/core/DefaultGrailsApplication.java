@@ -98,10 +98,26 @@ public class DefaultGrailsApplication extends AbstractGrailsApplication implemen
     protected static final Pattern ISCLASS_PATTERN = Pattern.compile("(is)(\\w+)(Class)");
     protected static final Pattern GETCLASS_PATTERN = Pattern.compile("(get)(\\w+)Class");
 
+    /**
+     * The classes of {@link #loadedClasses} as an array, as {@link #getAllClasses()} returns it. A class added to
+     * {@link #loadedClasses} is added to it when it is next read, so a subclass reads it through
+     * {@link #getAllClasses()}.
+     */
     protected Class<?>[] allClasses = new Class[0];
     protected static Log log = LogFactory.getLog(DefaultGrailsApplication.class);
 
     protected Set<Class<?>> loadedClasses = new LinkedHashSet<>();
+
+    /**
+     * Whether a class has been added to {@link #loadedClasses} since {@link #allClasses} was last made from it, so
+     * that it is made again when it is next read rather than each time a class is added: adding the classes of an
+     * application one after the other copied the classes added before each one.
+     */
+    private volatile boolean allClassesOutdated;
+
+    /** Guards {@link #loadedClasses} and {@link #allClassesOutdated} while a class is added or the array made. */
+    private final Object allClassesLock = new Object();
+
     protected ArtefactHandler[] artefactHandlers;
     protected Map<String, ArtefactHandler> artefactHandlersByName = new HashMap<>();
     protected List<Class<?>> allArtefactClasses = new ArrayList<>();
@@ -269,8 +285,11 @@ public class DefaultGrailsApplication extends AbstractGrailsApplication implemen
     }
 
     protected Class<?>[] populateAllClasses() {
-        allClasses = loadedClasses.toArray(new Class[loadedClasses.size()]);
-        return allClasses;
+        synchronized (allClassesLock) {
+            allClasses = loadedClasses.toArray(new Class[loadedClasses.size()]);
+            allClassesOutdated = false;
+            return allClasses;
+        }
     }
 
     /**
@@ -286,7 +305,10 @@ public class DefaultGrailsApplication extends AbstractGrailsApplication implemen
         artefactInfo.clear();
         allArtefactClasses.clear();
         allArtefactClassesArray = null;
-        allClasses = classes;
+        synchronized (allClassesLock) {
+            allClasses = classes;
+            allClassesOutdated = false;
+        }
 
         // first load the domain classes
         log.debug("Going to inspect artefact classes.");
@@ -336,8 +358,10 @@ public class DefaultGrailsApplication extends AbstractGrailsApplication implemen
     }
 
     protected void addToLoaded(Class<?> clazz) {
-        loadedClasses.add(clazz);
-        populateAllClasses();
+        synchronized (allClassesLock) {
+            loadedClasses.add(clazz);
+            allClassesOutdated = true;
+        }
     }
 
     public Config getConfig() {
@@ -378,6 +402,14 @@ public class DefaultGrailsApplication extends AbstractGrailsApplication implemen
      * @return All classes loaded by the GrailsApplication
      */
     public Class<?>[] getAllClasses() {
+        if (allClassesOutdated) {
+            synchronized (allClassesLock) {
+                if (allClassesOutdated) {
+                    populateAllClasses();
+                    allClassesOutdated = false;
+                }
+            }
+        }
         return allClasses;
     }
 
@@ -392,7 +424,7 @@ public class DefaultGrailsApplication extends AbstractGrailsApplication implemen
             return null;
         }
 
-        for (Class<?> c : allClasses) {
+        for (Class<?> c : getAllClasses()) {
             if (c.getName().equals(className)) {
                 return c;
             }
