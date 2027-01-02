@@ -57,6 +57,7 @@ references:
   - purl: pkg:maven/org.apache.grails/grails-testing-support-core
   - purl: pkg:maven/org.apache.grails/grails-testing-support-datamapping
   - purl: pkg:maven/org.apache.grails/grails-testing-support-mongodb
+  - purl: pkg:maven/org.apache.grails/grails-testing-support-redis
   - purl: pkg:maven/org.apache.grails/grails-testing-support-views-gson
   - purl: pkg:maven/org.apache.grails/grails-testing-support-web
   - purl: pkg:maven/org.apache.grails/grails-url-mappings

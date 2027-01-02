@@ -230,6 +230,11 @@ Items are rendered as text or JSON, or through a `StreamItemRenderer` bean for a
 Such an action streams instead of rendering its view as it did before; set `grails.async.streaming.enabled` to `false` to keep the previous behaviour. A publisher that emits at most one item, such as a Reactor `Mono`, is not streamed but resolved, its value being the action's result as a returned `Promise`'s value is. See xref:upgrading#upgrading81x[the upgrade guide].
 See xref:async#asyncStreaming[Streaming Responses].
 
+==== Redis Testing Support
+
+The new `grails-testing-support-redis` library starts a Redis container for the integration tests of an application that uses the Redis plugin, and points the default connection of the plugin at it.
+See xref:redis#redisTesting[Testing with Redis].
+
 ==== RxJava Data Services on RxJava 3
 
 `grails-datamapping-rx` is built on RxJava 3 instead of the unmaintained RxJava 1, so a GORM data service
