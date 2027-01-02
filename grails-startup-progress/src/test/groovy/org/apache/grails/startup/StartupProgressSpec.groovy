@@ -884,6 +884,35 @@ class StartupProgressSpec extends Specification {
         recorder.bufferedTimeline.events*.startupStep*.name.contains(StartupTask.TASK_STEP)
     }
 
+    void 'shows a task that knows how many items it does only once it has begun as under way, then how far it has got'() {
+        given: 'a startup hook that reports a task before it knows how many items it does'
+        Gates.reportLateTotal = true
+        Gates.lateTotal = new CountDownLatch(1)
+
+        when: 'the application starts with the report, and a browser signs in'
+        startSignedIn('grails.startup.progress.enabled': true, 'grails.startup.progress.endpoint.enabled': true)
+        Map polled = awaitJson { Map json -> json.tasks?.any { it.description == 'Reading the price lists' } }
+        Map reading = polled.tasks.find { it.description == 'Reading the price lists' }
+
+        then: 'the signed-in page is told the task is under way, with no number of items yet'
+        reading.running == true
+        reading.total == -1
+        reading.completed == 0
+        !reading.containsKey('item')
+
+        when: 'the task finds out how many items it does, does them, and the application starts'
+        Gates.lateTotal.countDown()
+        runner.join(30_000)
+        Map report = request('/__grails/startup', 'application/json').json()
+        Map done = report.tasks.find { it.description == 'Reading the price lists' }
+
+        then: 'the report has the task with the number of items it was given once it had begun, all of them done'
+        runFailure == null
+        done.total == 2
+        done.completed == 2
+        done.running == false
+    }
+
     void 'does not serve the report unless it is turned on'() {
         given: 'the default is decided by development mode, which this build is not running in'
         assert !GrailsEnvironment.isDevelopmentMode()
@@ -1469,6 +1498,8 @@ class StartupProgressSpec extends Specification {
         static volatile CountDownLatch backgroundBean
         static volatile boolean waitingBeans
         static volatile boolean taskInBean
+        static volatile boolean reportLateTotal
+        static volatile CountDownLatch lateTotal
 
         static void reset(int applicationPort) {
             port = applicationPort
@@ -1487,6 +1518,8 @@ class StartupProgressSpec extends Specification {
             backgroundBean = new CountDownLatch(0)
             waitingBeans = false
             taskInBean = false
+            reportLateTotal = false
+            lateTotal = new CountDownLatch(0)
         }
 
         /** Builds a search index on a thread of its own, as a startup task, and waits for it. */
@@ -1507,6 +1540,7 @@ class StartupProgressSpec extends Specification {
             taskItem.countDown()
             referenceData.countDown()
             backgroundBean.countDown()
+            lateTotal.countDown()
         }
 
         static void await(CountDownLatch latch) {
@@ -1529,6 +1563,17 @@ class StartupProgressSpec extends Specification {
                         if (item == 'currencies') {
                             Gates.await(Gates.taskItem)
                         }
+                        task.endItem()
+                    }
+                }
+            }
+            if (Gates.reportLateTotal) {
+                // as a task that finds out how many items it does only once it has begun
+                try (StartupTask task = StartupTask.start(event.applicationContext, 'Reading the price lists', -1)) {
+                    Gates.await(Gates.lateTotal)
+                    task.setTotal(2)
+                    for (String item in ['retail', 'staff']) {
+                        task.startItem(item)
                         task.endItem()
                     }
                 }

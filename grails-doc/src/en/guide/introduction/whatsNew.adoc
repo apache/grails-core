@@ -868,7 +868,9 @@ the waiting thread was creating when it began to wait, which traces a wait from 
 such as a scheduler that needs the session factory, to that bean. Without `grails.gorm.hibernate.asyncBootstrap`, the
 mapping of the domain classes and the build of each session factory are reported too, as tasks of the thread that
 starts the application, and the time of a bean in the slowest beans leaves out the tasks run while it was created, so
-the time of the datastore is broken down whether or not the setting is on. See
+the time of the datastore is broken down whether or not the setting is on. The task of the database migration plugin
+spans its whole update on start, with the reading of the change logs as a task within it, and a task that knows how
+many items it will do only once it has begun gives the number with `StartupTask.setTotal`. See
 <<startupProgressParallel,Work Running in Parallel>>.
 
 ==== Finding Query-Heavy Pages with query-tail

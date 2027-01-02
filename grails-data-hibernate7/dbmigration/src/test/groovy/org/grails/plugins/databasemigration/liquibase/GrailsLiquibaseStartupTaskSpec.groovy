@@ -19,6 +19,7 @@
 package org.grails.plugins.databasemigration.liquibase
 
 import java.sql.Connection
+import java.time.Instant
 import javax.sql.DataSource
 
 import liquibase.Liquibase
@@ -31,6 +32,7 @@ import org.h2.jdbcx.JdbcDataSource
 import spock.lang.Specification
 
 import org.springframework.boot.context.metrics.buffering.BufferingApplicationStartup
+import org.springframework.boot.context.metrics.buffering.StartupTimeline.TimelineEvent
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.core.metrics.StartupStep
 
@@ -38,7 +40,8 @@ import grails.boot.StartupTask
 
 /**
  * A database update reports its progress as a {@link StartupTask} when the application's start is recorded,
- * as it is when the startup progress page is shown, and runs exactly as before when it is not.
+ * as it is when the startup progress page is shown, from the moment it begins until it ends, with the reading of the
+ * change logs as a task within it, and runs exactly as before when it is not.
  */
 class GrailsLiquibaseStartupTaskSpec extends Specification {
 
@@ -81,6 +84,28 @@ class GrailsLiquibaseStartupTaskSpec extends Specification {
         !tables(dataSource).contains('SHELF')
     }
 
+    void 'the task of an update spans the whole update, with the reading of the change logs as a task within it, before the first change set'() {
+        given: 'a database that says when the update takes its connection'
+        FirstConnectionDataSource dataSource = new FirstConnectionDataSource(target: newDatabase())
+
+        when:
+        update(dataSource, 'dataSource')
+        TimelineEvent update = event(taskStep())
+        TimelineEvent reading = event(readingStep())
+        List<TimelineEvent> changeSets = recorder.bufferedTimeline.events.findAll { it.startupStep.name == StartupTask.ITEM_STEP }
+
+        then: 'the task of the update began before the update took its connection, and ended after its last change set'
+        !update.startTime.isAfter(dataSource.firstConnection)
+        !update.endTime.isBefore(changeSets.last().endTime)
+
+        and: 'reading the change logs is a task of its own within it, with no count of its own, ended before the first change set'
+        reading.startupStep.parentId == update.startupStep.id
+        tags(reading.startupStep) == [(StartupTask.DESCRIPTION_TAG): 'Reading the change logs', (StartupTask.THREAD_TAG): Thread.currentThread().name]
+        items(reading.startupStep).empty
+        !reading.startTime.isBefore(update.startTime)
+        !reading.endTime.isAfter(changeSets.first().startTime)
+    }
+
     void 'an update with nothing left to run reports a task with no items'() {
         given: 'a database already up to date'
         DataSource dataSource = newDatabase()
@@ -102,6 +127,33 @@ class GrailsLiquibaseStartupTaskSpec extends Specification {
 
         then:
         tags(taskStep())[StartupTask.DESCRIPTION_TAG] == 'Running database migrations on dataSource_reports'
+        tags(readingStep())[StartupTask.DESCRIPTION_TAG] == 'Reading the change logs of dataSource_reports'
+    }
+
+    void 'an update that is not to run reports no task'() {
+        when:
+        update(newDatabase(), 'dataSource', context, 'startup-task-changelog.xml', false)
+
+        then:
+        recorder.bufferedTimeline.events*.startupStep.every { it.name != StartupTask.TASK_STEP }
+    }
+
+    void 'an update whose change log cannot be read fails, and its task and the reading of the change logs say why'() {
+        when:
+        update(newDatabase(), 'dataSource', context, 'no-such-changelog.xml')
+
+        then: 'the update fails'
+        thrown(UnexpectedLiquibaseException)
+
+        and: 'reading the change logs failed, and the update failed with what stopped it, without saying how many change sets it would run'
+        Map<String, String> reading = tags(readingStep())
+        reading[StartupTask.EXCEPTION_TAG]
+        reading[StartupTask.MESSAGE_TAG].contains('no-such-changelog.xml')
+        Map<String, String> update = tags(taskStep())
+        update[StartupTask.EXCEPTION_TAG] == UnexpectedLiquibaseException.name
+        update[StartupTask.MESSAGE_TAG].contains('no-such-changelog.xml')
+        !update.containsKey(StartupTask.TOTAL_TAG)
+        items(taskStep()).empty
     }
 
     void 'an update nothing records reports nothing, and updates the database as before'() {
@@ -183,9 +235,14 @@ class GrailsLiquibaseStartupTaskSpec extends Specification {
         tags(task)[StartupTask.TOTAL_TAG] == '3'
         items(task) == ['create-book', 'index-the-shelf']
 
-        and: 'the failed change set was reported as done when it failed, while the task was still running'
+        and: 'it records what the update failed with'
+        tags(task)[StartupTask.EXCEPTION_TAG] == UnexpectedLiquibaseException.name
+        tags(task)[StartupTask.MESSAGE_TAG]
+
+        and: 'the failed change set was reported as done when it failed, while the task was still running, after the change logs were read'
         callbacks.stepsEndedAtFailure.count { it == StartupTask.ITEM_STEP } == 2
-        !callbacks.stepsEndedAtFailure.contains(StartupTask.TASK_STEP)
+        callbacks.stepsEndedAtFailure.contains('Reading the change logs')
+        !callbacks.stepsEndedAtFailure.contains('Running database migrations')
 
         and: 'the database was updated up to the change set that failed'
         tables(dataSource).contains('BOOK')
@@ -196,12 +253,13 @@ class GrailsLiquibaseStartupTaskSpec extends Specification {
     }
 
     private void update(DataSource dataSource, String dataSourceName, GenericApplicationContext applicationContext = context,
-                        String changeLog = 'startup-task-changelog.xml') {
+                        String changeLog = 'startup-task-changelog.xml', boolean shouldRun = true) {
         GrailsLiquibase liquibase = new GrailsLiquibase(applicationContext)
         liquibase.dataSource = dataSource
         liquibase.changeLog = changeLog
         liquibase.contexts = 'production'
         liquibase.dataSourceName = dataSourceName
+        liquibase.shouldRun = shouldRun
         liquibase.afterPropertiesSet()
     }
 
@@ -219,8 +277,21 @@ class GrailsLiquibaseStartupTaskSpec extends Specification {
         applicationContext
     }
 
+    /** The step of the task of the update, whose reading of the change logs is a task within it. */
     private StartupStep taskStep() {
-        recorder.bufferedTimeline.events*.startupStep.find { it.name == StartupTask.TASK_STEP }
+        recorder.bufferedTimeline.events*.startupStep.find {
+            it.name == StartupTask.TASK_STEP && tags(it)[StartupTask.DESCRIPTION_TAG].startsWith('Running database migrations')
+        }
+    }
+
+    private StartupStep readingStep() {
+        recorder.bufferedTimeline.events*.startupStep.find {
+            it.name == StartupTask.TASK_STEP && tags(it)[StartupTask.DESCRIPTION_TAG].startsWith('Reading the change logs')
+        }
+    }
+
+    private TimelineEvent event(StartupStep step) {
+        recorder.bufferedTimeline.events.find { it.startupStep.is(step) }
     }
 
     private List<String> items(StartupStep task) {
@@ -266,7 +337,7 @@ class GrailsLiquibaseStartupTaskSpec extends Specification {
         /** How many listeners the update had before the callbacks set their own. */
         int listenersAlreadySet
 
-        /** The names of the steps that had ended when a change set failed. */
+        /** The names of the steps that had ended when a change set failed, and for a task, its description. */
         List<String> stepsEndedAtFailure = []
 
         void onStartMigration(Database database, Liquibase liquibase, String changeLog) {
@@ -279,9 +350,28 @@ class GrailsLiquibaseStartupTaskSpec extends Specification {
 
                 @Override
                 void runFailed(ChangeSet changeSet, DatabaseChangeLog databaseChangeLog, Database failed, Exception exception) {
-                    stepsEndedAtFailure = recorder.bufferedTimeline.events*.startupStep*.name
+                    stepsEndedAtFailure = recorder.bufferedTimeline.events*.startupStep.collect { StartupStep step ->
+                        step.name == StartupTask.TASK_STEP ? GrailsLiquibaseStartupTaskSpec.tags(step)[StartupTask.DESCRIPTION_TAG] : step.name
+                    }
                 }
             }
+        }
+    }
+
+    /** A database that says when a connection was first taken from it. */
+    static class FirstConnectionDataSource implements DataSource {
+
+        @Delegate
+        DataSource target
+
+        volatile Instant firstConnection
+
+        @Override
+        Connection getConnection() {
+            if (firstConnection == null) {
+                firstConnection = Instant.now()
+            }
+            target.connection
         }
     }
 

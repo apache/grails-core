@@ -28,6 +28,7 @@ import liquibase.Liquibase
 import liquibase.database.Database
 import liquibase.exception.DatabaseException
 import liquibase.exception.LiquibaseException
+import liquibase.integration.commandline.LiquibaseCommandLineConfiguration
 import liquibase.integration.spring.SpringLiquibase
 import liquibase.resource.ResourceAccessor
 
@@ -38,10 +39,20 @@ import grails.boot.StartupTask
 
 import static org.grails.plugins.databasemigration.PluginConstants.DATA_SOURCE_NAME_KEY
 
+/**
+ * Updates the database of a data source as {@link SpringLiquibase} does, with the migration callbacks of the
+ * application. When anything records the application's start, as the startup progress page and the {@code startup}
+ * endpoint of Spring Boot Actuator do, the update reports its progress as a {@link StartupTask} from the moment it
+ * begins until it ends: reading the change logs and working out which change sets are left to run, as a task of its
+ * own within the update's, then each change set it runs as an item, and the exception the update failed with.
+ */
 @CompileStatic
 class GrailsLiquibase extends SpringLiquibase {
 
     private ApplicationContext applicationContext
+
+    /** The task the update in progress reports itself as, while one is in progress and the start is recorded. */
+    private StartupTask task
 
     String dataSourceName
 
@@ -85,68 +96,97 @@ class GrailsLiquibase extends SpringLiquibase {
         database
     }
 
+    /**
+     * Updates the database, reported as a {@link StartupTask} that spans the whole update, from taking a connection to
+     * releasing Liquibase's lock, when the application's start is recorded and the update is to run. A failure of the
+     * update is recorded with the task before it is thrown.
+     */
     @Override
-    protected void performUpdate(Liquibase liquibase) throws LiquibaseException {
-        // begun before the migration callbacks run; a change listener a callback sets of its own is added to the one
-        // that reports each change set, so the callback works as it did before the update was reported
-        StartupTask task = startTask(liquibase)
+    void afterPropertiesSet() throws LiquibaseException {
+        task = startTask()
         try {
-            if (!applicationContext.containsBean('migrationCallbacks')) {
-                super.performUpdate(liquibase)
-                return
-            }
-
-            def database = liquibase.database
-            def migrationCallbacks = applicationContext.getBean('migrationCallbacks')
-
-            if (migrationCallbacks.metaClass.respondsTo(migrationCallbacks, 'beforeStartMigration')) {
-                migrationCallbacks.invokeMethod('beforeStartMigration', [database] as Object[])
-            }
-            if (migrationCallbacks.metaClass.respondsTo(migrationCallbacks, 'onStartMigration')) {
-                migrationCallbacks.invokeMethod('onStartMigration', [database, liquibase, changeLog] as Object[])
-            }
-
-            super.performUpdate(liquibase)
-
-            if (migrationCallbacks.metaClass.respondsTo(migrationCallbacks, 'afterMigrations')) {
-                migrationCallbacks.invokeMethod('afterMigrations', [database] as Object[])
-            }
+            super.afterPropertiesSet()
+        }
+        catch (Throwable failure) {
+            task?.failed(failure)
+            throw failure
         }
         finally {
             task?.close()
+            task = null
+        }
+    }
+
+    @Override
+    protected void performUpdate(Liquibase liquibase) throws LiquibaseException {
+        if (task != null) {
+            // what the update will run is known once the change logs are read; the listener that reports each change
+            // set is set before the migration callbacks run, and a change listener a callback sets of its own is added
+            // to it, so the callback works as it did before the update was reported
+            task.setTotal(readChangeLogs(liquibase))
+            liquibase.changeExecListener = new StartupTaskChangeExecListener(task)
+        }
+        if (!applicationContext.containsBean('migrationCallbacks')) {
+            super.performUpdate(liquibase)
+            return
+        }
+
+        def database = liquibase.database
+        def migrationCallbacks = applicationContext.getBean('migrationCallbacks')
+
+        if (migrationCallbacks.metaClass.respondsTo(migrationCallbacks, 'beforeStartMigration')) {
+            migrationCallbacks.invokeMethod('beforeStartMigration', [database] as Object[])
+        }
+        if (migrationCallbacks.metaClass.respondsTo(migrationCallbacks, 'onStartMigration')) {
+            migrationCallbacks.invokeMethod('onStartMigration', [database, liquibase, changeLog] as Object[])
+        }
+
+        super.performUpdate(liquibase)
+
+        if (migrationCallbacks.metaClass.respondsTo(migrationCallbacks, 'afterMigrations')) {
+            migrationCallbacks.invokeMethod('afterMigrations', [database] as Object[])
         }
     }
 
     /**
-     * Begins a {@link StartupTask} for the update when anything records the application's start, such as the
-     * startup progress page, which then shows how many change sets are left and the one being run. Returns
-     * {@code null} when nothing records the start, since knowing how many change sets there are takes one more
-     * read of the change log and the database.
+     * Begins the {@link StartupTask} of the update when the update is to run and anything records the application's
+     * start, such as the startup progress page. Returns {@code null} otherwise: nothing is done to report an update
+     * nothing records, since reading the change logs before the update to tell how many change sets it will run
+     * takes one more read of the database.
      */
-    private StartupTask startTask(Liquibase liquibase) {
-        if (!StartupTask.isRecorded(applicationContext)) {
+    private StartupTask startTask() {
+        if (!shouldRun || !LiquibaseCommandLineConfiguration.SHOULD_RUN.currentValue || !StartupTask.isRecorded(applicationContext)) {
             return null
         }
-        StartupTask task = StartupTask.start(applicationContext, migrationDescription(), pendingChangeSets(liquibase))
-        liquibase.changeExecListener = new StartupTaskChangeExecListener(task)
-        task
+        StartupTask.start(applicationContext, migrationDescription(), -1)
     }
 
     /**
-     * How many change sets the update will run, or {@code -1} when that cannot be told. Liquibase's own tables are
-     * left alone, so they are only ever created by the update, which holds Liquibase's lock while it does so.
+     * Reads the change logs and works out which of their change sets the update will run, reported as a task of its
+     * own within the update's, and returns how many there are, or {@code -1} when that cannot be told, in which case
+     * the task of the reading says why, and the update fails for the same reason. Liquibase keeps the change logs it
+     * has read for the update. Liquibase's own tables are left alone, so they are only ever created by the update,
+     * which holds Liquibase's lock while it does so.
      */
-    private int pendingChangeSets(Liquibase liquibase) {
+    private int readChangeLogs(Liquibase liquibase) {
+        StartupTask reading = StartupTask.start(applicationContext, readingDescription(), -1)
         try {
             return liquibase.listUnrunChangeSets(new Contexts(contexts), new LabelExpression(labelFilter), false).size()
         }
-        catch (LiquibaseException | RuntimeException ignored) {
-            // the count only serves the progress page, and the update reports whatever stopped it
+        catch (LiquibaseException | RuntimeException failure) {
+            reading.failed(failure)
             return -1
+        }
+        finally {
+            reading.close()
         }
     }
 
     private String migrationDescription() {
         !dataSourceName || dataSourceName == 'dataSource' ? 'Running database migrations' : "Running database migrations on ${dataSourceName}".toString()
+    }
+
+    private String readingDescription() {
+        !dataSourceName || dataSourceName == 'dataSource' ? 'Reading the change logs' : "Reading the change logs of ${dataSourceName}".toString()
     }
 }
