@@ -446,7 +446,9 @@ render() {
     while (( $# )); do
         case $1 in
             --baseline) baseline=$2; shift 2 ;;
-            --workflow) checked title '^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,99}$' "$2"; shift 2 ;;
+            # The name of the workflow is the heading of its section, and a pull request can change it: without a dot, a
+            # colon or an @, GitHub makes no link of it.
+            --workflow) checked title '^[A-Za-z0-9][A-Za-z0-9 _()-]{0,99}$' "$2"; shift 2 ;;
             --commit) checked commit '^[0-9a-f]{7,40}$' "$2"; shift 2 ;;
             --run-url) checked runUrl '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/[0-9]+$' "$2"; shift 2 ;;
             --branch) checked branch '^[A-Za-z0-9][A-Za-z0-9_./-]{0,99}$' "$2"; shift 2 ;;

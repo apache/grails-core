@@ -455,6 +455,13 @@ check "a row near its limit that the cut left out names its job in a code span" 
 check "a job name in the block of the rows closest to their limit is a code span" has "$work/cut.md" '|  | test | `www.evil.example` | `:a:test` |'
 check "no job name is written outside a code span or a summary" \
     bash -c "! cat '$md' '$work/cut.md' | grep -v '^<details><summary>' | sed 's/\`[^\`]*\`//g' | grep -q 'evil'"
+# The name of a workflow run is the name in its workflow file, which a pull request can change too; it is a heading.
+"$report" render --workflow "$www_job" "$work/cur.json" > "$md" 2> "$work/warnings.txt"
+check "a workflow name GitHub would make a link of is not the heading" bash -c "! grep -q '^#.*evil' '$md'"
+check "the section keeps its own heading instead" test "$(head -n 1 "$md")" == "### Test and compiler memory"
+check "and a warning says the name was ignored" has "$work/warnings.txt" "Ignored the value of title"
+"$report" render --workflow "CI - Groovy Joint Validation Build" "$work/cur.json" > "$md"
+check "the names of the workflows are headings" test "$(head -n 1 "$md")" == "### CI - Groovy Joint Validation Build"
 
 echo "== Finding the baseline and writing the comment"
 export FAKE="$work/fake" GITHUB_REPOSITORY=x/y GH_TOKEN=token
