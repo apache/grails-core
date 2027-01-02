@@ -168,4 +168,9 @@ class ${name}Book {
         callsIn(queries, 'second').contains('eq')
         !callsIn(queries, 'second').contains('eqProperty')
     }
+''')
+
+        expect: 'the second aggregate compares with the value of its map'
+        callsIn(queries, 'run').count('eqProperty') == 0
+    }
 }

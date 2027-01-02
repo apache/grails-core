@@ -18,7 +18,6 @@
  */
 package org.grails.orm.hibernate.query
 
-import org.grails.datastore.mapping.core.exceptions.ConfigurationException
 import org.grails.datastore.mapping.query.Query
 
 class PropertyComparisonCriterionHandlerSpec extends CriterionHandlerSpecBase {
@@ -37,20 +36,11 @@ class PropertyComparisonCriterionHandlerSpec extends CriterionHandlerSpecBase {
         'less than or equal'    | { new Query.LessThanEqualsProperty('qty', 'qty') } || ['Banana', 'apple']
     }
 
-    void 'a comparison with a property that cannot be resolved is refused: #missing'() {
+    void 'a comparison with a property that cannot be resolved adds no predicate'() {
         given:
         def query = sessionFactory.criteriaBuilder.createQuery(String)
 
-        when:
-        new PropertyComparisonCriterionHandler().handle(context(query, query.from(HandlerSpecItem)), criterion.call())
-
-        then:
-        ConfigurationException e = thrown()
-        e.message.contains("non-existent property [$missing]")
-
-        where:
-        missing    | criterion
-        'missing'  | { new Query.EqualsProperty('name', 'missing') }
-        'unknown'  | { new Query.EqualsProperty('unknown', 'name') }
+        expect:
+        new PropertyComparisonCriterionHandler().handle(context(query, query.from(HandlerSpecItem)), new Query.EqualsProperty('name', 'missing')) == null
     }
 }

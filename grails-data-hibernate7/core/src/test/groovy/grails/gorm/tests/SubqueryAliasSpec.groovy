@@ -21,15 +21,12 @@ package grails.gorm.tests
 import grails.gorm.tests.entities.Club
 import grails.gorm.tests.entities.Team
 import grails.gorm.transactions.Rollback
-import org.grails.datastore.mapping.core.exceptions.ConfigurationException
 import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
 import org.grails.orm.hibernate.HibernateDatastore
-import org.springframework.dao.InvalidDataAccessResourceUsageException
 import org.springframework.transaction.PlatformTransactionManager
 import spock.lang.AutoCleanup
 import spock.lang.Shared
 import spock.lang.Specification
-import spock.lang.Unroll
 
 /**
  * Created by graemerocher on 01/03/2017.
@@ -210,9 +207,10 @@ class SubqueryAliasSpec extends Specification {
         when:
         Team.where {
             exists(Club.where {
-                eqProperty('id', 'x.club')
+                id == t.club
             }.property('name'))
-        }.list()
+
+        }.find()
 
         then:
         thrown(ConfigurationException)

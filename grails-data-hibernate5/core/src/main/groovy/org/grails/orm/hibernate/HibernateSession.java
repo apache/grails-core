@@ -67,7 +67,6 @@ import org.grails.datastore.mapping.model.types.ToOne;
 import org.grails.datastore.mapping.proxy.ProxyHandler;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.QueryableCriteria;
-import org.grails.datastore.mapping.query.criteria.FunctionCallingCriterion;
 import org.grails.datastore.mapping.query.event.PostQueryEvent;
 import org.grails.datastore.mapping.query.event.PreQueryEvent;
 import org.grails.datastore.mapping.query.jpa.JpaQueryBuilder;
@@ -273,10 +272,6 @@ public class HibernateSession extends AbstractHibernateSession {
             else if (criterion instanceof Query.PropertyCriterion && ((Query.PropertyCriterion) criterion).getValue() instanceof QueryableCriteria) {
                 subquery = (QueryableCriteria) ((Query.PropertyCriterion) criterion).getValue();
             }
-            else if (criterion instanceof FunctionCallingCriterion &&
-                    ((FunctionCallingCriterion) criterion).getPropertyCriterion().getValue() instanceof QueryableCriteria) {
-                subquery = (QueryableCriteria) ((FunctionCallingCriterion) criterion).getPropertyCriterion().getValue();
-            }
             if (subquery != null) {
                 if (subquery instanceof AbstractDetachedCriteria) {
                     for (JoinType type : ((AbstractDetachedCriteria<?>) subquery).getJoinTypes().values()) {
@@ -294,63 +289,10 @@ public class HibernateSession extends AbstractHibernateSession {
     }
 
     /**
-     * Whether the criteria compare the result of a function, outside a subquery.
-     *
-     * @throws InvalidDataAccessResourceUsageException when a subquery compares the result of a function, or a
-     *     function is compared with a subquery
-     */
-    private static boolean comparesFunction(List<Query.Criterion> criteria) {
-        boolean found = false;
-        for (Query.Criterion criterion : criteria) {
-            if (criterion instanceof FunctionCallingCriterion) {
-                Query.PropertyCriterion wrapped = ((FunctionCallingCriterion) criterion).getPropertyCriterion();
-                boolean comparesSubquery = wrapped instanceof Query.In ? ((Query.In) wrapped).getSubquery() != null :
-                        wrapped.getValue() instanceof QueryableCriteria;
-                if (comparesSubquery) {
-                    throw new InvalidDataAccessResourceUsageException("A function compared with a subquery is not supported by " +
-                            "updateAll and deleteAll on Hibernate 5");
-                }
-                // the others may hold a subquery with a function as well
-                found = true;
-                continue;
-            }
-            if (criterion instanceof Query.Junction) {
-                found |= comparesFunction(((Query.Junction) criterion).getCriteria());
-            }
-            QueryableCriteria subquery = null;
-            if (criterion instanceof Query.In) {
-                subquery = ((Query.In) criterion).getSubquery();
-            }
-            else if (criterion instanceof Query.NotIn) {
-                subquery = ((Query.NotIn) criterion).getSubquery();
-            }
-            else if (criterion instanceof Query.Exists) {
-                subquery = ((Query.Exists) criterion).getSubquery();
-            }
-            else if (criterion instanceof Query.NotExists) {
-                subquery = ((Query.NotExists) criterion).getSubquery();
-            }
-            else if (criterion instanceof Query.PropertyCriterion && ((Query.PropertyCriterion) criterion).getValue() instanceof QueryableCriteria) {
-                subquery = (QueryableCriteria) ((Query.PropertyCriterion) criterion).getValue();
-            }
-            if (subquery != null && comparesFunction(subquery.getCriteria())) {
-                // a query leaves a function out of a subquery, or fails on it, so the instances that it returns are
-                // not the ones that the criteria name, which for an update or a delete can be all of them
-                throw new InvalidDataAccessResourceUsageException("A function in a subquery is not supported by " +
-                        "updateAll and deleteAll on Hibernate 5");
-            }
-        }
-        return found;
-    }
-
-    /**
      * Whether an update or a delete selects the identifiers of the instances first, and then changes
      * the instances by their identifiers, see {@link #modifyByIdentifiers(Session, QueryableCriteria, Map)},
      * instead of restricting the update or the delete itself. That is the case:
      * <ul>
-     *     <li>when the criteria compare the result of a function: a query binds its operands differently from
-     *     an update or a delete, and cannot run every comparison, so the statement changes exactly the
-     *     instances that a query returns, and is refused where a query is refused;</li>
      *     <li>when a subquery requests a join type, which the subquery of an update or a delete
      *     cannot apply;</li>
      *     <li>for a delete, when a requested join is applied through a collection of the queried class
@@ -361,9 +303,7 @@ public class HibernateSession extends AbstractHibernateSession {
      * </ul>
      */
     private boolean modifiesByIdentifiers(QueryableCriteria criteria, List<RequestedJoinRestriction> restrictions, boolean delete) {
-        // first, as it refuses the function that a query would leave out of a subquery
-        boolean comparesFunction = comparesFunction(criteria.getCriteria());
-        if (comparesFunction || hasRequestedSubqueryJoin(criteria.getCriteria())) {
+        if (hasRequestedSubqueryJoin(criteria.getCriteria())) {
             return true;
         }
         for (RequestedJoinRestriction restriction : restrictions) {

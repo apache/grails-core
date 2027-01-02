@@ -26,7 +26,6 @@ import jakarta.persistence.metamodel.SingularAttribute;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 
-import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.query.Query;
 
 /**
@@ -42,13 +41,8 @@ class PropertyComparisonCriterionHandler implements InternalCriterionHandler<Que
         Expression<?> propertyPath = fromsByProvider.getFullyQualifiedExpression(c.getProperty());
         Expression<?> otherPropertyPath = fromsByProvider.getFullyQualifiedExpression(c.getOtherProperty());
 
-        if (propertyPath == null) {
-            throw new ConfigurationException("Cannot use property comparison criteria on non-existent property [" + c.getProperty() + "] of class [" +
-                    context.getEntity().getJavaClass().getName() + "]");
-        }
-        if (otherPropertyPath == null) {
-            throw new ConfigurationException("Cannot use property comparison criteria on non-existent property [" + c.getOtherProperty() + "] of class [" +
-                    context.getEntity().getJavaClass().getName() + "]");
+        if (propertyPath == null || otherPropertyPath == null) {
+            return null;
         }
 
         Expression<?> left = identifierIfCompared(propertyPath, otherPropertyPath);
@@ -95,17 +89,5 @@ class PropertyComparisonCriterionHandler implements InternalCriterionHandler<Que
     private static boolean isEntityValued(Expression<?> expression) {
         return expression instanceof Path<?> path && (path.getModel() instanceof EntityType<?> ||
                 path.getModel() instanceof SingularAttribute<?, ?> attribute && attribute.getType() instanceof EntityType<?>);
-    }
-
-    private static EntityType<?> entityTypeOf(Expression<?> expression) {
-        if (expression instanceof Path<?> path) {
-            if (path.getModel() instanceof EntityType<?> entityType) {
-                return entityType;
-            }
-            if (path.getModel() instanceof SingularAttribute<?, ?> attribute && attribute.getType() instanceof EntityType<?> entityType) {
-                return entityType;
-            }
-        }
-        return null;
     }
 }

@@ -1572,20 +1572,6 @@ protected void onPersistenceEvent(AbstractPersistenceEvent event) {
 
 Apply this part when the application is on Grails 7 or on Grails 8.0.0.
 
-## GORM: A Restriction in a Deferred Subquery Is No Longer Dropped
-
-- A `where` or `buildLazy` criteria used as a subquery (`inList`, `exists`, `notExists`, `gtAll`, `notIn`) used to be translated without running its deferred closure, so the restrictions the closure adds were left out. From Grails 8.0.1 the closure runs before translation, on Hibernate 5 and Hibernate 7, so the subquery returns only the rows its criteria describe. A query that returned too many rows because of this now returns fewer.
-- A deferred criteria that two threads used for the first time at once could run its closure twice. It now runs once, under a lock.
-- The time at which the closure runs is unchanged: on the first `add`, dynamic finder or query. A criteria derived before that (`max`, `offset`, `withConnection`, `clone`) carries the closure and runs it on its own first use, and a value the closure reads is read when it first runs.
-
-## GORM for Hibernate 7: a subquery compared with an association of the enclosing root alias
-
-As of 8.0.1, a subquery in a `where` query that compares a property with an association of the enclosing query's root alias restricts the enclosing query's rows, as it does on Grails 7. Up to 8.0.2 the comparison `id == t.club`, inside `Team.where { def t = Team ... }`, was dropped, so the enclosing query returned rows it should not have. The form that names the identifier, `exists(Club.where { id == t.club.id }.property('name'))`, threw on 8.0.0 and now runs and restricts.
-
-- The old result of `id == t.club` contradicted the query, so there is no setting to keep it.
-- Search the `where` queries that declare an alias for the queried class, `def t = Team`, and use it inside `exists(...)` or another subquery. An application that relied on the extra rows adds them back with an explicit `or` in the enclosing query.
-- A name that a `where` query declares as an alias, `def t = Team`, is known to that query and to its subqueries only. A variable of the same name in another method or in a sibling query is a variable, so `t.author.name` there is the value of a map, not a path through an alias.
-
 ## GORM for Hibernate 7: Custom User Types
 
 - Custom `UserType` implementations must be rewritten for the Hibernate 7 contract (generic in the Java type, `getSqlType()`, position-based `nullSafeGet()` / `nullSafeSet()`). A type that spans several columns implements `CompositeUserType`; the columns of its `type` mapping are assigned to the embeddable's attributes in the alphabetical order of the attribute names, which is also the index `getPropertyValue()` and `instantiate()` use, where Hibernate 5 followed `getPropertyNames()`. Check the column-to-attribute assignment of every multi-column type when porting it.
@@ -2147,14 +2133,26 @@ When `grails.transaction.chainedTransactionManager.enabled` is `true`, Grails 8.
 - Prototype and other non-singleton beans, prototype-scoped `FactoryBean` definitions, `FactoryBean` classes that override `isSingleton()` (including `AbstractFactoryBean` subclasses), `SmartFactoryBean` classes that override `isPrototype()`, factory-method definitions, and non-final supplier-backed definitions remain excluded unless already instantiated as singletons. Datasources configured with `transactional: false` or `readOnly: true` remain excluded as before.
 - Exclude any transaction manager bean that must stay independent of the chain by setting `grails.transaction.chainedTransactionManager.blacklistPattern` (for example, `blacklistPattern: 'transactionManager_custom'`), or restrict participation with `grails.transaction.chainedTransactionManager.whitelistPattern`.
 
-## Where-query functions on Hibernate 7 and in bulk writes, and unresolved property comparisons
+## Where-query functions on Hibernate 7
 
-From 8.0.3 Hibernate 7 reads where queries that call a function on a property (`upper(name) == 'A'`, `year(created) > 2000`), and `updateAll`/`deleteAll` run them on Hibernate 5 and 7; up to 8.0.2 they threw (`Unsupported property name criterion`, `Queries of type FunctionCallingCriterion are not supported`). The functions are `lower`, `upper`, `trim`, `length`, `second`, `hour`, `minute`, `day`, `month` and `year`.
+From 8.0.3 Hibernate 7 reads where queries that call a function on a property (`upper(name) == 'A'`, `year(created) > 2000`); up to 8.0.2 they threw `Unsupported property name criterion`. The functions are `lower`, `upper`, `trim`, `length`, `second`, `hour`, `minute`, `day`, `month` and `year`.
 
-- A function over `rlike` is rejected in `updateAll` and `deleteAll`.
-- On Hibernate 5, `updateAll` and `deleteAll` with a function change the rows that `list()` returns. Only `==`, `!=`, `>`, `>=`, `<`, `<=` and `like` with a value can be listed there; `=~` (`ilike`), `rlike`, `in` and a subquery are refused, as they are for `list()`, and write nothing. A function anywhere inside a subquery is refused too: a query leaves out one that the subquery compares directly, so do not trust `list()` for that shape on Hibernate 5. A function compared with a `null` value matches no row on Hibernate 5 and is read as `is null`/`is not null` on Hibernate 7.
-- A `like`, `ilike` or `rlike` on a numeric function is rejected on Hibernate 7 and in bulk writes: compare with a number.
-- A comparison of two properties (`eqProperty`, `neProperty`, `gtProperty`, `name == nickname`) that names a property the query cannot resolve, a misspelling or a path through an association the entity does not have, was dropped from the query, in a subquery and at the top level, so it restricted nothing. It now throws a `ConfigurationException` that names the property and the class (`Cannot use property comparison criteria on non-existent property [nickname] of class [com.example.Item]`): correct the name or the path, or remove the criterion.
+- A `like`, `ilike` or `rlike` on a numeric function is rejected: compare with a number.
+- `updateAll` and `deleteAll` with a function throw, as before, except where the function is inside a subquery that a text property is compared with (`==`, `!=`, `>`, `>=`, `<`, `<=`): they compare with the text of the criteria object and can write every row that has a value, or none. Read the value first and compare with it.
+
+## GORM: A Restriction in a Deferred Subquery Is No Longer Dropped
+
+- A deferred criteria (`buildLazy`, or `whereLazy` on Hibernate 7) used as a subquery (`inList`, `exists`, `notExists`, `gtAll`, `notIn`) used to be translated without running its deferred closure, so the restrictions the closure adds were left out. Up to 8.0.2 that happened; from 8.0.3 the closure runs before translation, on Hibernate 5 and Hibernate 7, so the subquery returns only the rows its criteria describe. A query that returned too many rows because of this now returns fewer.
+- A deferred criteria that two threads used for the first time at once could run its closure twice. It now runs once, under a lock.
+- The time at which the closure runs is unchanged: on the first `add`, dynamic finder or query. A criteria derived before that (`max`, `offset`, `withConnection`, `clone`) carries the closure and runs it on its own first use, and a value the closure reads is read when it first runs.
+
+## GORM for Hibernate 7: a subquery compared with an association of the enclosing root alias
+
+From 8.0.3, a subquery in a `where` query that compares a property with an association of the enclosing query's root alias restricts the enclosing query's rows, as it does on Grails 7. Up to 8.0.2 the comparison `id == t.club`, inside `Team.where { def t = Team ... }`, was dropped, so the enclosing query returned rows it should not have. The form that names the identifier, `exists(Club.where { id == t.club.id }.property('name'))`, threw on 8.0.0 and now runs and restricts.
+
+- The old result of `id == t.club` contradicted the query, so there is no setting to keep it.
+- Search the `where` queries that declare an alias for the queried class, `def t = Team`, and use it inside `exists(...)` or another subquery. An application that relied on the extra rows adds them back with an explicit `or` in the enclosing query.
+- A name that a `where` query declares as an alias is known to that query and to its subqueries only. A variable of the same name in another method or in a sibling query or aggregate is a variable, so `t.author.name` there is the value of a map, not a path through an alias.
 
 # After the Upgrade
 
