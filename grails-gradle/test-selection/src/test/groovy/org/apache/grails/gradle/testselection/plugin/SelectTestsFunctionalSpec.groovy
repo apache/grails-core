@@ -242,6 +242,33 @@ class SelectTestsFunctionalSpec extends TestSelectionFunctionalSpec {
         result.output.contains('Advisory task recommended: **:nightlyTest**')
     }
 
+    void 'the GitHub Actions outputs and summary are written unless they are turned off: #how'() {
+        given:
+        File outputs = file('gh/output')
+        File summary = file('gh/summary.md')
+        change('src/main/groovy/com/example/Service.groovy')
+        if (dsl != null) {
+            file('build.gradle') << "\ntestSelection {\n    githubActions = ${dsl}\n}\n"
+        }
+
+        when:
+        runner(*(['selectTests', SELECT_WITH_INDEX] + arguments))
+                .withEnvironment(System.getenv() + [GITHUB_OUTPUT: outputs.absolutePath, GITHUB_STEP_SUMMARY: summary.absolutePath])
+                .build()
+
+        then:
+        outputs.exists() == written
+        summary.exists() == written
+
+        where:
+        how                                        | arguments                              | dsl     || written
+        'on by default'                            | []                                     | null    || true
+        'off with the property'                    | ['-Pgrails.test.githubActions=false']  | null    || false
+        'on with the property'                     | ['-Pgrails.test.githubActions=true']   | null    || true
+        'off in the build script'                  | []                                     | 'false' || false
+        'off in the build script, over a property' | ['-Pgrails.test.githubActions=true']   | 'false' || false
+    }
+
     void 'with unit selection off the unit tests are left out of the selection and run whole'() {
         given:
         change('src/main/groovy/com/example/Service.groovy')

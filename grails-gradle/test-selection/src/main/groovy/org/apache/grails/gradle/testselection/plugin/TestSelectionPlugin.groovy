@@ -107,6 +107,8 @@ class TestSelectionPlugin implements Plugin<Project> {
     static final String UNITS_PROPERTY = 'grails.test.selection.units'
     /** Runs every test and records what the selection would have missed. Present (and not {@code false}) to enable. */
     static final String SHADOW_PROPERTY = 'grails.test.selection.shadow'
+    /** {@code false} writes nothing to the GitHub Actions job summary and step outputs. */
+    static final String GITHUB_ACTIONS_PROPERTY = 'grails.test.githubActions'
 
     static final String SELECT_TESTS_TASK = 'selectTests'
     static final String TEST_INDEX_TASK = 'testIndex'
@@ -213,7 +215,7 @@ class TestSelectionPlugin implements Plugin<Project> {
         extension.unmappedFiles.convention(UnmappedFiles.FULL_RUN)
         extension.selectionFile.convention(propertyFile(project, extension, SELECTION_PROPERTY, SELECTION_FILE, false))
         extension.shadow.convention(project.providers.gradleProperty(SHADOW_PROPERTY).map { String value -> value.trim() != 'false' }.orElse(false))
-        extension.githubActions.convention(true)
+        extension.githubActions.convention(project.providers.gradleProperty(GITHUB_ACTIONS_PROPERTY).map { String value -> value.trim() != 'false' }.orElse(true))
     }
 
     /** The recorder, resolved on its own and added to the classpath of every test task of an indexing run. */

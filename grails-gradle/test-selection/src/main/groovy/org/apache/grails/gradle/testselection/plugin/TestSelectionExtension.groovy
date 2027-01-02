@@ -240,7 +240,7 @@ abstract class TestSelectionExtension {
 
     /**
      * Whether results go to the GitHub Actions job summary and step outputs when the job provides them. Convention:
-     * {@code true}.
+     * {@code true}, or {@code false} with {@code -Pgrails.test.githubActions=false}.
      */
     abstract Property<Boolean> getGithubActions()
 

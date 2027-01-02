@@ -283,6 +283,7 @@ build; absolute paths work too.
 | `-Pgrails.test.selection=<file>` | The selection the test tasks apply. With no value, or with `true`: `build/test-selection.json` of each project's own aggregator, which is what a build with several groups needs. Without it, or with `false`: none. |
 | `-Pgrails.test.selection.units=false` | Unit test tasks are left out of the selection and run whole. |
 | `-Pgrails.test.selection.shadow` | Shadow mode: with `-Pgrails.test.selection`, every test runs and the selection is only recorded. Present, and not `false`, to enable. |
+| `-Pgrails.test.githubActions=false` | Nothing is written to the GitHub Actions job summary and step outputs, for a tool that runs `selectTests` or `testSelectionShadowReport` more than once in a job. |
 
 The testSelection extension
 ---------------------------
@@ -330,7 +331,7 @@ testSelection {
 | `nonRunnablePrefixes` | `['Abstract', 'Base']` | aggregator | Simple-name prefixes of a test base class. |
 | `sourceExtensions` | `['groovy', 'java']` | aggregator | Extensions of the source files the rules match to the classes compiled from them. |
 | `unmappedFiles` | `FULL_RUN` | aggregator | `FULL_RUN`: a file no rule maps selects everything. `REPORT`: the selection stays selective and lists the file for a later step. |
-| `githubActions` | `true` | aggregator | Write the job summary and step outputs when running in GitHub Actions. |
+| `githubActions` | `true`, or `-Pgrails.test.githubActions=false` | aggregator | Write the job summary and step outputs when running in GitHub Actions. |
 | `aggregator` | the nearest project at or above this one that applies an aggregate plugin, else the root project | each | The path of the aggregator of the project's group; see [One group or several](#one-group-or-several). A project whose aggregator applies no aggregate plugin is in no group. |
 | `includes` | `[]`: derived, see below | each | JaCoCo include patterns of an indexing run: the classes whose execution the index records. `['*']` is every class. |
 | `recorder` | `org.apache.grails.testing:grails-testing-support-test-index:<plugin version>` | each | The recorder put on the test runtime classpath of an indexing run; any dependency notation. |
@@ -785,8 +786,9 @@ subprojects {
 }
 ```
 
-**GitHub Actions** needs no hook. When the job provides them (`githubActions`, on by default), `selectTests` appends
-its Markdown summary to the job summary (`GITHUB_STEP_SUMMARY`) and writes the step outputs (`GITHUB_OUTPUT`):
+**GitHub Actions** needs no hook. When the job provides them (`githubActions`, on by default; off with
+`-Pgrails.test.githubActions=false`, for a tool that selects many times in one job), `selectTests` appends its Markdown
+summary to the job summary (`GITHUB_STEP_SUMMARY`) and writes the step outputs (`GITHUB_OUTPUT`):
 
 | Output | Value |
 |---|---|
