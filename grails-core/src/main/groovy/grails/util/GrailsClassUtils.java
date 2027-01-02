@@ -527,22 +527,54 @@ public class GrailsClassUtils {
      */
     @SuppressWarnings("rawtypes")
     public static boolean isStaticProperty(Class clazz, String propertyName) {
-        Method getter = BeanUtils.findDeclaredMethod(clazz, getGetterName(propertyName), (Class[]) null);
+        Method getter = findDeclaredGetter(clazz, getGetterName(propertyName));
         if (getter != null) {
             return isPublicStatic(getter);
         }
 
-        try {
-            Field f = clazz.getDeclaredField(propertyName);
-            if (f != null) {
-                return isPublicStatic(f);
-            }
-        }
-        catch (NoSuchFieldException ignored) {
-            // ignored
+        Field f = findDeclaredField(clazz, propertyName);
+        if (f != null) {
+            return isPublicStatic(f);
         }
 
         return false;
+    }
+
+    /**
+     * The method without parameters the class, or else its closest superclass, declares with the name, as
+     * {@link BeanUtils#findDeclaredMethod(Class, String, Class[])} finds it, without the
+     * {@link NoSuchMethodException} it throws and catches for each class that does not declare one. Of the methods
+     * a class declares with the name, the one with the most specific return type is found, as
+     * {@link Class#getDeclaredMethod(String, Class[])} finds it.
+     */
+    private static Method findDeclaredGetter(Class<?> clazz, String name) {
+        for (Class<?> type = clazz; type != null; type = type.getSuperclass()) {
+            Method found = null;
+            for (Method method : ReflectionUtils.getDeclaredMethods(type)) {
+                if (method.getDeclaringClass() == type && method.getParameterCount() == 0 && name.equals(method.getName()) &&
+                        (found == null || found.getReturnType().isAssignableFrom(method.getReturnType()))) {
+                    found = method;
+                }
+            }
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The field the class itself declares with the name, as {@link Class#getDeclaredField(String)} finds it, or
+     * {@code null} where that throws a {@link NoSuchFieldException}.
+     */
+    private static Field findDeclaredField(Class<?> clazz, String name) {
+        Field[] found = new Field[1];
+        ReflectionUtils.doWithLocalFields(clazz, field -> {
+            if (found[0] == null && name.equals(field.getName())) {
+                found[0] = field;
+            }
+        });
+        return found[0];
     }
 
     /**
@@ -600,7 +632,7 @@ public class GrailsClassUtils {
      * @return The value if there is one, or null if unset OR there is no such property
      */
     public static Object getStaticPropertyValue(Class<?> clazz, String name) {
-        Method getter = BeanUtils.findDeclaredMethod(clazz, getGetterName(name), (Class[]) null);
+        Method getter = findDeclaredGetter(clazz, getGetterName(name));
         try {
             if (getter != null) {
                 ReflectionUtils.makeAccessible(getter);
@@ -675,14 +707,8 @@ public class GrailsClassUtils {
      * @return true if a public field with the name exists
      */
     public static boolean isPublicField(Object obj, String name) {
-        Class<?> clazz = obj.getClass();
-        try {
-            Field f = clazz.getDeclaredField(name);
-            return Modifier.isPublic(f.getModifiers());
-        }
-        catch (NoSuchFieldException e) {
-            return false;
-        }
+        Field f = findDeclaredField(obj.getClass(), name);
+        return f != null && Modifier.isPublic(f.getModifiers());
     }
 
     /**

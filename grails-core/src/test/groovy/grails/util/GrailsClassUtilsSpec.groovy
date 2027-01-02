@@ -18,8 +18,12 @@
  */
 package grails.util
 
-import grails.artefact.Enhanced
+import groovy.transform.CompileStatic
 import spock.lang.Specification
+import spock.lang.Unroll
+
+import grails.artefact.Enhanced
+import org.apache.grails.core.testing.support.ConstructedThrowables
 
 class GrailsClassUtilsSpec extends Specification {
 
@@ -178,6 +182,106 @@ class GrailsClassUtilsSpec extends Specification {
         GrailsClassUtils.hasBeenEnhancedForFeature(EnhancedBean, 'controllers')
         !GrailsClassUtils.hasBeenEnhancedForFeature(EnhancedBean, 'services')
         !GrailsClassUtils.hasBeenEnhancedForFeature(TestBean, 'controllers')
+    }
+
+    @Unroll
+    void "#name is a static property of the class: #expected"() {
+        expect:
+        GrailsClassUtils.isStaticProperty(StaticPropertiesBean, name) == expected
+
+        where:
+        name                 | expected
+        'title'              | true
+        'inheritedTitle'     | true
+        'publicStaticField'  | true
+        'instanceProperty'   | false
+        'hiddenTitle'        | false
+        'protectedField'     | false
+        'publicField'        | false
+        'missing'            | false
+    }
+
+    void 'static property values are read from static getters, inherited or not, and from static fields'() {
+        expect:
+        GrailsClassUtils.getStaticPropertyValue(StaticPropertiesBean, 'title') == 'title'
+        GrailsClassUtils.getStaticPropertyValue(StaticPropertiesBean, 'inheritedTitle') == 'inherited'
+        GrailsClassUtils.getStaticPropertyValue(StaticPropertiesBean, 'publicStaticField') == 'static field'
+        GrailsClassUtils.getStaticPropertyValue(StaticPropertiesBean, 'missing') == null
+    }
+
+    void 'a covariant getter the class declares is found over its bridge method'() {
+        expect: 'the bridge method with the wider return type is not static either, so the answer is the same'
+        !GrailsClassUtils.isStaticProperty(CovariantBean, 'value')
+        GrailsClassUtils.getStaticPropertyValue(CovariantBean, 'value') == null
+    }
+
+    void 'public fields are the fields the class itself declares public'() {
+        given:
+        StaticPropertiesBean bean = new StaticPropertiesBean()
+
+        expect:
+        GrailsClassUtils.isPublicField(bean, 'publicField')
+        GrailsClassUtils.isPublicField(bean, 'publicStaticField')
+        !GrailsClassUtils.isPublicField(bean, 'protectedField')
+        !GrailsClassUtils.isPublicField(bean, 'inheritedPublicField')
+        !GrailsClassUtils.isPublicField(bean, 'missing')
+        GrailsClassUtils.getPropertyOrStaticPropertyOrFieldValue(bean, 'publicField') == 'public field'
+        GrailsClassUtils.getPropertyOrStaticPropertyOrFieldValue(bean, 'inheritedTitle') == 'inherited'
+    }
+
+    void 'looking for a static property or public field that is not there throws nothing'() {
+        when:
+        ConstructedThrowables constructed = lookUpMissingStaticProperties()
+
+        then:
+        constructed.count(NoSuchMethodException) == 0
+        constructed.count(NoSuchFieldException) == 0
+    }
+
+    @CompileStatic
+    private static ConstructedThrowables lookUpMissingStaticProperties() {
+        StaticPropertiesBean bean = new StaticPropertiesBean()
+        ConstructedThrowables.during {
+            GrailsClassUtils.isStaticProperty(StaticPropertiesBean, 'missing')
+            GrailsClassUtils.isPublicField(bean, 'missing')
+            GrailsClassUtils.getStaticPropertyValue(StaticPropertiesBean, 'missing')
+        }
+    }
+
+    static class StaticPropertiesParent {
+        public String inheritedPublicField = 'inherited field'
+
+        static String getInheritedTitle() {
+            'inherited'
+        }
+    }
+
+    static class StaticPropertiesBean extends StaticPropertiesParent {
+        public static String publicStaticField = 'static field'
+        protected static String protectedField = 'protected'
+        public String publicField = 'public field'
+        String instanceProperty = 'instance'
+
+        static String getTitle() {
+            'title'
+        }
+
+        private static String getHiddenTitle() {
+            'hidden'
+        }
+    }
+
+    static class CovariantParent {
+        Object getValue() {
+            'parent'
+        }
+    }
+
+    static class CovariantBean extends CovariantParent {
+        @Override
+        String getValue() {
+            'child'
+        }
     }
 
     static class TestBean {
