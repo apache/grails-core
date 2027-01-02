@@ -18,20 +18,30 @@
  */
 package org.grails.scaffolding.registry.input
 
+import org.grails.scaffolding.ClosureCapture
 import org.grails.scaffolding.ClosureCaptureSpecification
 import org.grails.scaffolding.model.property.DomainProperty
 import spock.lang.Shared
-import spock.lang.Specification
 import spock.lang.Subject
 
 @Subject(CurrencyInputRenderer)
-class CurrencyInputRendererSpec extends Specification {
+class CurrencyInputRendererSpec extends ClosureCaptureSpecification {
 
     @Shared
     CurrencyInputRenderer renderer
 
+    Locale originalDefaultLocale
+    Map<Locale.Category, Locale> originalCategoryLocales
+
     void setup() {
         renderer = new CurrencyInputRenderer()
+        originalDefaultLocale = Locale.default
+        originalCategoryLocales = Locale.Category.values().collectEntries { [(it): Locale.getDefault(it)] }
+    }
+
+    void cleanup() {
+        Locale.default = originalDefaultLocale
+        originalCategoryLocales.each { category, locale -> Locale.setDefault(category, locale) }
     }
 
     void "test supports"() {
@@ -54,5 +64,50 @@ class CurrencyInputRendererSpec extends Specification {
         expect:
         renderer.getOptionKey(currency) == "USD"
         renderer.getOptionValue(currency) == "USD"
+    }
+
+    void "test default option uses the currency for the default locale"() {
+        given:
+        Locale.default = Locale.US
+
+        expect:
+        renderer.defaultOption == Currency.getInstance("USD")
+    }
+
+    void "test default option uses the Unicode currency override for the default locale"() {
+        given:
+        Locale.default = Locale.forLanguageTag("en-u-cu-usd")
+
+        expect:
+        renderer.defaultOption == Currency.getInstance("USD")
+    }
+
+    void "test default option is null when the default locale currency cannot be resolved"() {
+        given:
+        Locale.default = new Locale.Builder().setRegion("ZZ").build()
+
+        expect:
+        renderer.defaultOption == null
+    }
+
+    void "render selects only the available default currency for #languageTag"() {
+        given:
+        Locale.default = Locale.forLanguageTag(languageTag)
+
+        when:
+        ClosureCapture closureCapture = getClosureCapture(renderer.renderInput([:], Mock(DomainProperty)))
+
+        then:
+        closureCapture.calls[0].name == "select"
+        def options = closureCapture.calls[0].findAll { it.name == "option" }
+        options.any { it.args[1].value == "USD" }
+        options.findAll { it.args[1].containsKey("selected") }.collect { it.args[1].value } == selected
+
+        where:
+        languageTag   | selected
+        "en"          | []
+        "en-AQ"       | []
+        "ja-JP"       | []
+        "en-u-cu-usd" | ["USD"]
     }
 }

@@ -1649,6 +1649,10 @@ When the application runs in an embedded server, the Spring Security plugin now 
 [[grails-7-0-19]]
 === Grails 7.0.19
 
+==== Currency fields when the default locale has no currency
+
+If the JVM default locale has no associated currency (for example, `en` without a country), scaffolding now renders a currency field without marking any option as selected. Previously, rendering the field could throw an `IllegalArgumentException`. Scaffolding still preselects the locale's currency when it is among the options (for example, USD for `en-US`).
+
 ==== A sort direction that is not asc or desc is refused
 
 A sort direction is `asc` or `desc`, in any case. With GORM for Hibernate 5, any other direction, such as `list(sort: 'title', order: 'sideways')` or `list(sort: [title: 'sideways'])`, sorted ascending without an error, and some forms failed with a `ClassCastException` for a value that is not a string. These calls now throw an `IllegalArgumentException` that names the property and the direction. The same applies to the other datastores for `list`, `findWhere`, `findAllWhere`, finders, `where` queries, detached criteria and criteria builders.
