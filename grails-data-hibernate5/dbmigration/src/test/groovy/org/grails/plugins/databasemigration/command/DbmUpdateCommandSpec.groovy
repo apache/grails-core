@@ -49,12 +49,17 @@ class DbmUpdateCommandSpec extends ApplicationContextDatabaseMigrationCommandSpe
             command.changeLogFile << CHANGE_LOG_CONTENT
 
         when:
-            command.handle(runCommandContext('dbm-update', '--contexts='))
+            command.handle(runCommandContext(prefix, 'dbm-update', *suffix))
 
         then:
-            def error = thrown(DatabaseMigrationException)
+            def error = thrown(errorType)
             error.message.contains('--contexts')
             !sql.rows("SELECT table_name FROM information_schema.tables WHERE table_schema = 'PUBLIC'")
+
+        where:
+            prefix          | suffix          | errorType
+            ['--contexts='] | []              | IllegalArgumentException
+            []              | ['--contexts='] | DatabaseMigrationException
     }
 
     def "run-command preserves argument boundaries and option order"() {
@@ -73,7 +78,7 @@ class DbmUpdateCommandSpec extends ApplicationContextDatabaseMigrationCommandSpe
             command.changeLogFile << CHANGE_LOG_CONTENT
 
         when:
-            command.handle(getExecutionContext('--contexts=test'))
+            command.handle(runCommandContext('dbm-update', '--contexts=test'))
 
         then:
             def tables = sql.rows('SELECT table_name FROM information_schema.tables WHERE table_class = \'org.h2.mvstore.db.MVTable\'').collect { it.table_name.toLowerCase() }

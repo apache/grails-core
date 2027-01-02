@@ -140,6 +140,26 @@ databaseChangeLog = \\{
             file.text.contains('createTable')
     }
 
+    def "delegated diff only includes the child when add is enabled"() {
+        given:
+            def root = command.changeLogFile
+            def original = 'databaseChangeLog = {\n}\n'.bytes
+            root.bytes = original
+            def child = new File(changeLogLocation, 'diff.groovy')
+
+        when:
+            command.handle(runCommandContext('dbm-diff', 'other', child.name, flag))
+
+        then:
+            child.text.contains('createTable')
+            included ? root.text.contains(child.name) : root.bytes == original
+
+        where:
+            flag          | included
+            '--add=false' | false
+            '--add'       | true
+    }
+
     def "an error occurs if the otherEnv parameter is not specified"() {
         when:
             command.handle(getExecutionContext())

@@ -5,7 +5,21 @@ description("Executes Grails commands") {
 try {
 
     def raw = commandLine.rawArguments.toList()
-    def delegated = raw.drop(raw.indexOf(commandLine.commandName) + 1).findAll {
+    // Match the shell parser's trimming and optional surrounding double quotes
+    // when locating options, but keep the original delegated tokens for Gradle.
+    def normalized = raw.collect { it.trim().replaceFirst(/^"(.*)"$/, '$1') }
+    int wrapper = normalized.indexOf(commandLine.commandName)
+    def shellOptions = ['verbose', 'stacktrace', 'offline', 'plain-output', 'non-interactive',
+                       'debug-fork', 'reloading', 'refresh-dependencies', 'version', 'v', 'help', 'h']
+    for (String option : normalized.take(wrapper)) {
+        if (option.startsWith('-') && !(option.startsWith('-D') && option.contains('='))) {
+            String name = option.replaceFirst(/^--?/, '').split('=', 2)[0].trim()
+            if (!(name in shellOptions)) {
+                throw new IllegalArgumentException("Place --${name} after the delegated command name")
+            }
+        }
+    }
+    def delegated = raw.drop(wrapper + 1).findAll {
         !(it.startsWith('-D') && it.contains('='))
     }
     // runCommand tokenizes -Pargs again. Quote each token, switching to double

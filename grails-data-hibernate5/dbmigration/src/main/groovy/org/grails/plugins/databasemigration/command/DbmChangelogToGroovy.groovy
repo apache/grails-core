@@ -49,7 +49,7 @@ class DbmChangelogToGroovy implements ScriptDatabaseMigrationCommand {
                 throw new DatabaseMigrationException("Destination ChangeLogFile ${destChangeLogFile} must be a Groovy file")
             }
             if (destChangeLogFile.exists()) {
-                if (hasOption('force')) {
+                if (MigrationCommandOptions.enabled(this, 'force')) {
                     destChangeLogFile.delete()
                 } else {
                     throw new DatabaseMigrationException("ChangeLogFile ${destChangeLogFile} already exists!")
@@ -62,7 +62,7 @@ class DbmChangelogToGroovy implements ScriptDatabaseMigrationCommand {
             serializer.write(databaseChangeLog.changeSets, out)
         }
 
-        if (destChangeLogFile && hasOption('add')) {
+        if (destChangeLogFile && MigrationCommandOptions.enabled(this, 'add')) {
             appendToChangeLog(changeLogFile, destChangeLogFile)
         }
     }

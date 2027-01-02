@@ -39,7 +39,7 @@ grails run-command dbm-update --contexts=test
 ./gradlew runCommand -Pargs="helloWorld"
 ----
 
-The `hello-world` example expects `grails-app/commands/HelloWorldCommand.groovy` to exist in the application or in a plugin your application depends on. The `dbm-update` example requires the Database Migration plugin and passes the `contexts` option to that command.
+The `hello-world` example expects `grails-app/commands/HelloWorldCommand.groovy` to exist in the application or in a plugin your application depends on. The `dbm-update` example requires the Database Migration plugin and passes the `contexts` option to that command. Put delegated command options after the command name, not before `run-command`. For migration and scaffolding commands, `--force=false` preserves existing files; for migration commands, `--add=false` leaves the root changelog unchanged.
 
 
 ===== Description

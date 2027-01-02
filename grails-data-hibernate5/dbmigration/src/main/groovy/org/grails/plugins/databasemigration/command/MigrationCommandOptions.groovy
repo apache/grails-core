@@ -39,6 +39,10 @@ final class MigrationCommandOptions {
         command.dataSource = requireNonEmptyOption(command, 'dataSource') ?: DEFAULT_DATASOURCE_NAME
     }
 
+    static boolean enabled(DatabaseMigrationCommand command, String name) {
+        Boolean.parseBoolean(command.optionValue(name))
+    }
+
     private static String requireNonEmptyOption(DatabaseMigrationCommand command, String name) {
         String value = command.optionValue(name)
         if (value == '') {

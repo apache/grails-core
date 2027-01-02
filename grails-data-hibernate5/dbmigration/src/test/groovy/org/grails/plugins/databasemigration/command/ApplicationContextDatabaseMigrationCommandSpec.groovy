@@ -86,8 +86,12 @@ abstract class ApplicationContextDatabaseMigrationCommandSpec extends DatabaseMi
     }
 
     protected ExecutionContext runCommandContext(String... args) {
+        runCommandContext([], *args)
+    }
+
+    protected ExecutionContext runCommandContext(List<String> prefix, String... args) {
         def parser = new CommandLineParser()
-        def cli = parser.parse((['test', 'run-command'] + args.toList() + '-Dgrails.example=a=b') as String[])
+        def cli = parser.parse((['test', '--verbose=true', '-Dgrails.example=a=b'] + prefix + 'run-command' + args.toList()) as String[])
         List<String> forwarded
         def binding = new Binding([
             commandLine: cli,

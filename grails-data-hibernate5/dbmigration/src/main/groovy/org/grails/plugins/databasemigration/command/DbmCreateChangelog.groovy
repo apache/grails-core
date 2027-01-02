@@ -37,7 +37,7 @@ class DbmCreateChangelog implements ScriptDatabaseMigrationCommand {
 
         def outputChangeLogFile = resolveChangeLogFile(filename)
         if (outputChangeLogFile.exists()) {
-            if (hasOption('force')) {
+            if (MigrationCommandOptions.enabled(this, 'force')) {
                 outputChangeLogFile.delete()
             } else {
                 throw new DatabaseMigrationException("ChangeLogFile ${outputChangeLogFile} already exists!")
@@ -53,7 +53,7 @@ class DbmCreateChangelog implements ScriptDatabaseMigrationCommand {
             serializer.write([], out)
         }
 
-        if (hasOption('add')) {
+        if (MigrationCommandOptions.enabled(this, 'add')) {
             appendToChangeLog(changeLogFile, outputChangeLogFile)
         }
     }

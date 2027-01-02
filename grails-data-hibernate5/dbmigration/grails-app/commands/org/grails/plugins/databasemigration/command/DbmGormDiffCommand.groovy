@@ -36,7 +36,7 @@ class DbmGormDiffCommand implements ApplicationCommand, ApplicationContextDataba
         def outputChangeLogFile = resolveChangeLogFile(filename)
         if (outputChangeLogFile) {
             if (outputChangeLogFile.exists()) {
-                if (hasOption('force')) {
+                if (MigrationCommandOptions.enabled(this, 'force')) {
                     outputChangeLogFile.delete()
                 } else {
                     throw new DatabaseMigrationException("ChangeLogFile ${outputChangeLogFile} already exists!")
@@ -53,7 +53,7 @@ class DbmGormDiffCommand implements ApplicationCommand, ApplicationContextDataba
             }
         }
 
-        if (outputChangeLogFile && hasOption('add')) {
+        if (outputChangeLogFile && MigrationCommandOptions.enabled(this, 'add')) {
             appendToChangeLog(changeLogFile, outputChangeLogFile)
         }
     }

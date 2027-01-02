@@ -44,6 +44,15 @@ dependencies {
     api project(':grails-rest-transforms')
 
     compileOnly 'jline:jline'
+
+    testImplementation 'org.spockframework:spock-core'
+    // Use the managed Jansi rather than the older native library bundled in JLine 2.
+    testRuntimeOnly 'org.fusesource.jansi:jansi'
+    testRuntimeOnly 'jline:jline'
+}
+
+tasks.named('processTestResources', ProcessResources) {
+    from(rootProject.file('grails-profiles/base/commands/run-command.groovy'))
 }
 
 apply {
