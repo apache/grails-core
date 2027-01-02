@@ -25,7 +25,8 @@ import grails.config.Config
 import grails.core.GrailsApplication
 
 /**
- * Takes {@code startup.demo.bootstrapDelay} to seed the catalog, which the progress page covers because it
+ * Waits for the price cache, which warms on a thread of its own while the application starts, then takes
+ * {@code startup.demo.bootstrapDelay} to seed the catalog, which the progress page covers because it
  * keeps a browser waiting until BootStrap has finished, and fails when {@code startup.demo.fail} is
  * {@code bootstrap}. It reports the seeding as a {@link StartupTask}, one item to each product, which a
  * signed-in progress page shows as it runs.
@@ -34,8 +35,10 @@ class BootStrap {
 
     GrailsApplication grailsApplication
     CatalogService catalogService
+    PriceCache priceCache
 
     def init = {
+        priceCache.awaitWarm()
         Config config = grailsApplication.config
         List<String> products = ['Tea', 'Coffee', 'Cocoa']
         long delayEach = config.getProperty('startup.demo.bootstrapDelay', Duration, Duration.ZERO).toMillis().intdiv(products.size())

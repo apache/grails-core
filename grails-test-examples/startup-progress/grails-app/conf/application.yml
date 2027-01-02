@@ -15,12 +15,26 @@
 
 grails:
     profile: web
+    gorm:
+        hibernate:
+            # map the domain classes, and build the session factory, on threads of their own while the
+            # application goes on starting, which the startup progress page shows running in parallel
+            asyncBootstrap: true
 info:
     app:
         name: startup-progress
+dataSource:
+    pooled: true
+    driverClassName: org.h2.Driver
+    username: sa
+    password: ''
+    dbCreate: create-drop
+    url: jdbc:h2:mem:startupProgress;LOCK_TIMEOUT=10000;DB_CLOSE_ON_EXIT=FALSE
 
 # The beans below and BootStrap take as long as they are told to here, so the startup progress page has
-# something to show. Any of these can be overridden on the command line, for example
+# something to show. The price cache is warmed on a thread of its own while the application goes on starting,
+# and BootStrap waits for it before it seeds the catalog, and the reportCache bean is initialised in the
+# background by Spring. Any of these can be overridden on the command line, for example
 #   ./gradlew :grails-test-examples-startup-progress:bootRun --args='--startup.demo.fail=bootstrap'
 # and a browser opens on the progress page with
 #   ./gradlew :grails-test-examples-startup-progress:bootRun -Pgrails.startup.progress.openBrowser
@@ -30,6 +44,7 @@ startup:
             searchIndex: 0s
             reportCache: 0s
             pricingRules: 0s
+            priceCache: 0s
         bootstrapDelay: 0s
         # 'bean' fails creating the searchIndex bean, 'bootstrap' fails in BootStrap
         fail: none
@@ -40,6 +55,7 @@ environments:
             demo:
                 delay:
                     searchIndex: 6s
-                    reportCache: 4s
+                    reportCache: 9s
                     pricingRules: 2s
+                    priceCache: 11s
                 bootstrapDelay: 5s
