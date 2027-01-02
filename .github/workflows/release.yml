@@ -757,10 +757,11 @@ jobs:
           The automated stages are in https://github.com/apache/grails-github-actions/blob/asf/post-release/entrypoint.sh
           EOF
           echo "::warning title=Post-release did not finish::Finish merging ${TAG} back into ${TARGET_BRANCH} by hand; the workflow summary lists what is left."
-      - name: "🌎 MANUAL - Create Blog Post"
+      - name: "🌎 MANUAL - Create Blog Post (optional)"
         run: |
-          echo "::group::Blog Post Creation - MANUAL"
-          echo "Publish a blog post on https://grails.apache.org/blog/ about the new release [${VERSION}] using"
+          echo "::group::Blog Post Creation - MANUAL (optional)"
+          echo "Most releases have no blog post. If this one should have one, publish it on"
+          echo "https://grails.apache.org/blog/ about the new release [${VERSION}] using"
           echo "the repo: https://github.com/apache/grails-static-website"
           echo "::endgroup::"
       - name: "🌎 MANUAL - Merge Close Release PR"
@@ -784,6 +785,18 @@ jobs:
           echo "https://github.com/apache/grails-static-website/actions/workflows/release.yml"
           echo "Republish Grails Website by running the Publish workflow:"
           echo "https://github.com/apache/grails-static-website/actions/workflows/publish.yml"
+          echo "::endgroup::"
+      - name: "📝 MANUAL - Update the release notes"
+        run: |
+          echo "::group::Update the release notes - MANUAL"
+          echo "Rewrite the generated notes of https://github.com/${REPO_SLUG}/releases/tag/${TAG} for the users of the release,"
+          echo "before you send the announcement, which links to them."
+          echo "You can give the prompt below to an AI coding agent. Review the notes it writes before they are published."
+          echo ""
+          echo "Prompt:"
+          echo "*************************************************"
+          cat .github/vote_templates/release_notes_prompt.txt | envsubst
+          echo "*************************************************"
           echo "::endgroup::"
       - name: '📧 Announcement Email'
         run: |
