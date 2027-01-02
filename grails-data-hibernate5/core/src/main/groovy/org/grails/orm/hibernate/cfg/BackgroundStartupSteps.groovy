@@ -28,12 +28,13 @@ import org.springframework.core.metrics.ApplicationStartup
 import org.springframework.core.metrics.StartupStep
 
 /**
- * Reports the work that is handed to another thread while an application starts, the mapping of the domain
- * classes and the build of each session factory, as a task run on that thread, and a wait for it as a wait of the
+ * Reports the work of GORM for Hibernate while an application starts, the mapping of the domain classes and the
+ * build of each session factory, as a task of the thread that does it, whether that is a thread the work is handed
+ * to or the thread that starts the application, and a wait for work handed to another thread as a wait of the
  * thread that waits. Both are steps of the application context's {@link ApplicationStartup}, named and tagged as
- * Grails records a startup task and a wait for one, so the startup progress page and report show the work running
- * next to the start, and any other recorder of the start records it. They cost nothing when nothing records the
- * start.
+ * Grails records a startup task and a wait for one, so the startup progress page and report show the work, next to
+ * the start or as part of it, and any other recorder of the start records it. They cost nothing when nothing records
+ * the start: the work is then done as it is without them.
  */
 @CompileStatic
 @PackageScope
@@ -66,10 +67,19 @@ final class BackgroundStartupSteps {
                 ApplicationStartup.DEFAULT
     }
 
+    /** Whether anything records the start the given application startup records. */
+    static boolean isRecorded(ApplicationStartup startup) {
+        startup != ApplicationStartup.DEFAULT
+    }
+
     /**
-     * Does the work on the calling thread as a task with the given description, recording what it throws.
+     * Does the work on the calling thread as a task with the given description, recording what it throws, or only
+     * does it when nothing records the start.
      */
     static <T> T task(ApplicationStartup startup, String description, Callable<T> work) throws Exception {
+        if (!isRecorded(startup)) {
+            return work.call()
+        }
         StartupStep step = startup.start(TASK_STEP)
                 .tag(DESCRIPTION_TAG, description)
                 .tag(THREAD_TAG, Thread.currentThread().name)

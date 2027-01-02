@@ -41,7 +41,8 @@ import spock.lang.Specification
  * start of the application context as a startup task of the thread that does it, and the thread that waits for it as
  * waiting for that task, as {@link StartupTask} and {@link grails.boot.StartupWait} record them, so the startup
  * progress page and report, and the {@code startup} endpoint of Spring Boot Actuator, show it. Without the setting
- * nothing is recorded as work of another thread.
+ * the same work is recorded as startup tasks of the thread that starts the context, which does it while it creates the
+ * datastore.
  */
 class HibernateAsyncBootstrapStartupSpec extends Specification {
 
@@ -98,14 +99,27 @@ class HibernateAsyncBootstrapStartupSpec extends Specification {
         AsyncMappedAuthor.withTransaction { AsyncMappedAuthor.count() } == 0
     }
 
-    void 'without the setting nothing is recorded as work of another thread'() {
+    void 'without the setting the mapping and the build of the session factory are tasks of the thread starting the context, while it creates the datastore'() {
         when:
         context = start(AsyncStartupApplication, 'withoutSetting', [:])
 
-        then: 'the context was recorded, but with no task and no wait'
-        !startup.events('spring.beans.instantiate').empty
-        startup.events(StartupTask.TASK_STEP).empty
+        then: 'the mapping, then the build of the session factory, are tasks of the thread starting the context'
+        TimelineEvent mapping = only(StartupTask.TASK_STEP, MAPPING)
+        TimelineEvent build = only(StartupTask.TASK_STEP, SESSION_FACTORY)
+        tags(mapping)[StartupTask.THREAD_TAG] == Thread.currentThread().name
+        tags(build)[StartupTask.THREAD_TAG] == Thread.currentThread().name
+        !build.startTime.isBefore(mapping.endTime)
+
+        and: 'both ran while the datastore was created'
+        TimelineEvent datastore = startup.events('spring.beans.instantiate').find { TimelineEvent event ->
+            event.startupStep.tags.find { StartupStep.Tag tag -> tag.key == 'beanName' }?.value == 'hibernateDatastore'
+        }
+        [mapping, build].every { TimelineEvent task -> !task.startTime.isBefore(datastore.startTime) && !task.endTime.isAfter(datastore.endTime) }
+
+        and: 'nothing waited for them, neither failed, and the datastore uses what they built'
         startup.events(StartupTask.WAIT_STEP).empty
+        !tags(mapping).containsKey(StartupTask.EXCEPTION_TAG)
+        !tags(build).containsKey(StartupTask.EXCEPTION_TAG)
         AsyncMappedAuthor.withTransaction { AsyncMappedAuthor.count() } == 0
     }
 

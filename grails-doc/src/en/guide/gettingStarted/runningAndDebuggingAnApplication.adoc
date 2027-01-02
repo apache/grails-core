@@ -91,7 +91,7 @@ With it, in development mode, which is the `development` environment run from th
 
 * the stage the start has reached: preparing the application context, loading plugins and bean definitions, creating beans, starting the web server, and running plugin startup hooks and `BootStrap` classes
 * how many of the application's beans have been created, and which bean is being created now
-* the beans that have taken longest to create so far, not counting the beans they depend on, which is usually the quickest way to find out why a start is slow
+* the beans that have taken longest to create so far, not counting the beans they depend on or the startup tasks run while they were created, which is usually the quickest way to find out why a start is slow
 * the work running on other threads alongside the start, and how long the start has waited for it (see <<startupProgressParallel>>)
 
 The page reloads the address it was opened at once the application is ready, which is after `BootStrap` has finished, not merely once the web server is listening. A browser that opens the application while `BootStrap` runs is shown the progress page too, rather than pages from an application that has not finished starting.
@@ -239,7 +239,7 @@ $ curl -H 'Accept: application/json' http://localhost:8080/__grails/startup
 |How many of the singletons the application creates as it starts have been created, and how many there are. Only for a signed-in client.
 
 |`slowestBeans`
-|The beans that took longest to create, not counting the beans they depend on nor the time their creation waited for another thread's task, each with its `name` and `millis`, and the `thread` it was created on when that was not the thread that started the application. Only for a signed-in client.
+|The beans that took longest to create, not counting the beans they depend on, the tasks run while they were created, which are listed in `tasks` with times of their own, nor the time their creation waited for another thread's task, each with its `name` and `millis`, and the `thread` it was created on when that was not the thread that started the application. Only for a signed-in client.
 
 |`tasks`
 |The tasks the application and its plugins reported, on any thread, in the order they began, each with its `id`, its `kind` (`TASK`), its `description`, how many items it has `completed` of its `total` (`-1` when not known), whether it is still `running`, the `item` it is on, the `thread` it ran on, when it began in `startMillis` and, once it has, ended in `endMillis`, how long it took in `millis`, its `status` (`RUNNING`, `DONE` or `FAILED`), and for a task that failed, the `failure` it failed with, as its exception's `type` and `message`. Only for a signed-in client.
@@ -297,7 +297,9 @@ In the JSON report, the work and the waits are under `parallel`:
 [[startupProgressOwnCode]]
 ==== Reporting Progress from Your Own Code
 
-Work an application or a plugin does while the application starts, such as loading reference data in `BootStrap`, can report how far it has got with `grails.boot.StartupTask`. A signed-in progress page shows the task while it runs, with how many items it has done and the one it is on, and the startup report lists it with how long it took. The database migration plugin reports the change sets it runs on start this way.
+Work an application or a plugin does while the application starts, such as loading reference data in `BootStrap`, can report how far it has got with `grails.boot.StartupTask`. A signed-in progress page shows the task while it runs, with how many items it has done and the one it is on, and the startup report lists it with how long it took. The database migration plugin reports the change sets it runs on start this way, and GORM for Hibernate reports the mapping of the domain classes and the build of the session factory of each data source, as tasks of the thread that starts the application or, with `grails.gorm.hibernate.asyncBootstrap`, of the threads it hands them to (see <<startupProgressParallel>>).
+
+A task run while a bean is created, as most of these are, takes nothing from the time the slowest beans list for that bean, which is the bean's own: the time of the `hibernateDatastore` bean, for example, is what remains of its creation once the domain classes are mapped and the session factories built, which the tasks show.
 
 [source,groovy]
 ----

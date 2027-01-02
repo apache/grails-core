@@ -474,13 +474,17 @@ None. An application that turns the setting on makes sure that the `mapping` and
 [[upgradingStartupProgressParallel]]
 ==== 23. The Startup Progress Shows the Work of Other Threads
 
-The startup progress page and the startup report of `grails-startup-progress` show the work that runs on other threads than the one that starts the application, and the waits for it (see <<startupProgressParallel>>). The JSON report keeps every field it had, with the same meaning, and gains others: `startMillis` for each stage, where and when each task ran and whether it failed, and the `parallel` object. Three things it reported differ:
+The startup progress page and the startup report of `grails-startup-progress` show the work that runs on other threads than the one that starts the application, and the waits for it (see <<startupProgressParallel>>). The JSON report keeps every field it had, and gains others: `startMillis` for each stage, where and when each task ran and whether it failed, and the `parallel` object. These things it reported differ:
 
 * The bean named in `activity`, which the page shows as the bean being created, is always one the thread that starts the application creates. Before, it could name a bean another thread was creating, such as a bean Spring creates in the background on its bootstrap executor, while the starting thread was creating another.
 * An entry of `slowestBeans` for a bean created on another thread than the starting one names that thread in `thread`.
 * The step of a task reported with `grails.boot.StartupTask` is tagged with the `thread` the task runs on, which the `startup` endpoint of Spring Boot Actuator lists with the step's other tags. A task closed a second time no longer ends its step again, so the endpoint lists the step once.
+* The time of a bean in `slowestBeans` no longer counts the startup tasks run while the bean was created, as it did not count the beans created for it: those tasks are listed in `tasks` with times of their own, and a bean that runs one, such as the bean of the database migration plugin that updates the database on start, is listed with the rest of its time, so it may drop out of the list.
+* GORM for Hibernate reports the mapping of the domain classes, `Mapping the domain classes`, and the build of the session factory of each data source, `Building the session factory of data source [<name>]`, as startup tasks also without `grails.gorm.hibernate.asyncBootstrap`, as tasks of the thread that starts the application, while it creates the `hibernateDatastore` bean. They are in `tasks`, not in `parallel`, and the time of the `hibernateDatastore` bean in `slowestBeans` leaves them out, so the bean that took longest before may now be listed with a fraction of its time. The `startup` endpoint of Spring Boot Actuator lists them as `grails.startup.task` steps.
 
-None. An application that turns the setting on makes sure that the `mapping` and `constraints` blocks of its domain classes, and the closures of `grails.gorm.default.mapping` and `grails.gorm.default.constraints`, do not look up beans of the application context: with the setting they run before the application context has created its beans.
+===== Required Actions
+
+None. A script that reads the time of a bean from `slowestBeans` adds the tasks run while it was created, from `tasks`, to get the time it reported before.
 
 [[upgradingGroovyChangeLogScript]]
 ==== 24. The Methods of a Groovy Change Log Script Can Add Elements to the Change Log

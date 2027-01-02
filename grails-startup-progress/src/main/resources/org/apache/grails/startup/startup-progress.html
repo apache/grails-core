@@ -191,7 +191,7 @@ td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
         <table><tbody id="task-rows"></tbody></table>
     </section>
     <section id="slowest" hidden>
-        <h2>Slowest beans so far, not counting their dependencies</h2>
+        <h2>Slowest beans so far, not counting their dependencies or tasks</h2>
         <table><tbody id="slowest-rows"></tbody></table>
     </section>
     {{/DETAILS}}
@@ -308,7 +308,7 @@ td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
         renderParallel(status, true);
         renderSlowest(status.slowestBeans || []);
         if (el('slowest')) {
-            el('slowest').querySelector('h2').textContent = 'Slowest beans, not counting their dependencies';
+            el('slowest').querySelector('h2').textContent = 'Slowest beans, not counting their dependencies or tasks';
         }
         el('verb').textContent = 'Started';
         el('summary').textContent = 'Started in ' + duration(status.elapsedMillis) + '.';
@@ -372,7 +372,7 @@ td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
         box.hidden = report || !running;
         if (running && !report) {
             el('task-description').textContent = running.description;
-            el('task-count').textContent = running.total >= 0 ? running.completed + ' of ' + running.total : running.completed + ' done';
+            el('task-count').textContent = running.total >= 0 ? running.completed + ' of ' + running.total : running.completed > 0 ? running.completed + ' done' : '';
             var fill = el('task-fill');
             fill.className = running.total > 0 ? 'fill' : 'fill busy';
             fill.style.width = (running.total > 0 ? Math.min(100, running.completed * 100 / running.total) : 100) + '%';
@@ -390,7 +390,10 @@ td.thread { padding-left: 12px; color: var(--muted); font-size: 12px; }
         el('tasks').hidden = finished.length === 0;
         finished.forEach(function (task) {
             var row = rows.insertRow();
-            row.insertCell().textContent = task.description + ' (' + task.completed + (task.total >= 0 && task.total !== task.completed ? ' of ' + task.total : '') + ')';
+            // a task that reports no items, and was not told how many it would do, has no count to show
+            var counted = task.total >= 0 || task.completed > 0;
+            row.insertCell().textContent = task.description +
+                (counted ? ' (' + task.completed + (task.total >= 0 && task.total !== task.completed ? ' of ' + task.total : '') + ')' : '');
             var millis = row.insertCell();
             millis.className = 'ms';
             millis.textContent = duration(task.millis);

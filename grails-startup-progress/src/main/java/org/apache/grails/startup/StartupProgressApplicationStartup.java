@@ -67,11 +67,17 @@ final class StartupProgressApplicationStartup implements ApplicationStartup {
 
     private final ConfigurableListableBeanFactory beanFactory;
 
-    /** The innermost bean being created on each thread, so a bean's own time can exclude its dependencies'. */
+    /** The innermost bean being created on each thread, which is what the thread is said to be creating. */
     private final ThreadLocal<BeanCreationStep> creating = new ThreadLocal<>();
 
     /** The innermost task running on each thread, which the items reported on that thread belong to. */
     private final ThreadLocal<TaskStep> running = new ThreadLocal<>();
+
+    /**
+     * The innermost bean creation, task or wait on each thread, whatever its kind, so the time of each can be told
+     * apart from the time of what was done inside it.
+     */
+    private final ThreadLocal<TimedStep> innermost = new ThreadLocal<>();
 
     private StartupProgressApplicationStartup(ApplicationStartup delegate, StartupProgress progress, ConfigurableListableBeanFactory beanFactory) {
         this.delegate = delegate;
@@ -255,12 +261,53 @@ final class StartupProgressApplicationStartup implements ApplicationStartup {
     }
 
     /**
+     * A step timed on the thread it runs on: the creation of a bean, a task or a wait. The time each takes is added
+     * to the time of what was done inside the one it was done inside, on the same thread, so that the own time of a
+     * bean leaves out the beans created for it, the tasks run and the waits while it was created, which are reported
+     * with times of their own.
+     */
+    private abstract class TimedStep extends ForwardingStep {
+
+        final long startNanos = System.nanoTime();
+
+        /** The step this one was done inside, on the same thread. */
+        private final TimedStep outer;
+
+        /** The time of the steps done inside this one, on the same thread, not counting the steps inside those. */
+        long nestedNanos;
+
+        TimedStep(StartupStep step) {
+            super(step);
+            outer = innermost.get();
+            innermost.set(this);
+        }
+
+        /**
+         * Ends the timing of this step, and returns how long it took, with what was done inside it. A step ended
+         * while one begun inside it is still open, which a task closed out of turn is, leaves that one the innermost.
+         */
+        final long timed() {
+            long elapsedNanos = System.nanoTime() - startNanos;
+            if (outer != null) {
+                outer.nestedNanos += elapsedNanos;
+            }
+            if (innermost.get() == this) {
+                if (outer != null) {
+                    innermost.set(outer);
+                }
+                else {
+                    innermost.remove();
+                }
+            }
+            return elapsedNanos;
+        }
+    }
+
+    /**
      * The creation of a bean. On the starting thread, the bean is what the start is doing; on any other thread, the
      * outermost bean created there is work of that thread, with the beans it needs created as part of it.
      */
-    private final class BeanCreationStep extends ForwardingStep {
-
-        private final long startNanos = System.nanoTime();
+    private final class BeanCreationStep extends TimedStep {
 
         private final BeanCreationStep enclosing;
 
@@ -268,8 +315,6 @@ final class StartupProgressApplicationStartup implements ApplicationStartup {
 
         /** The work this creation is, when it is the outermost on another thread than the starting one. */
         private final StartupProgress.Work background;
-
-        private long nestedNanos;
 
         private String beanName;
 
@@ -304,7 +349,7 @@ final class StartupProgressApplicationStartup implements ApplicationStartup {
         @Override
         public void end() {
             super.end();
-            long elapsedNanos = System.nanoTime() - startNanos;
+            long elapsedNanos = timed();
             if (beanName != null && beanFactory.containsBeanDefinition(beanName)) {
                 progress.beanCreated(beanName, elapsedNanos - nestedNanos, startingThread ? null : Thread.currentThread().getName());
             }
@@ -312,7 +357,6 @@ final class StartupProgressApplicationStartup implements ApplicationStartup {
                 background.ended();
             }
             if (enclosing != null) {
-                enclosing.nestedNanos += elapsedNanos;
                 creating.set(enclosing);
                 // the bean this one was created for is being created again, not the one that has just finished
                 if (startingThread && enclosing.beanName != null) {
@@ -328,7 +372,11 @@ final class StartupProgressApplicationStartup implements ApplicationStartup {
         }
     }
 
-    private final class TaskStep extends ForwardingStep {
+    /**
+     * A task reported with {@link StartupTask}. One run while a bean is created on the same thread is no part of the
+     * time the bean took to create: it is reported with its own.
+     */
+    private final class TaskStep extends TimedStep {
 
         private final StartupProgress.Work task = progress.taskStarted();
 
@@ -361,6 +409,7 @@ final class StartupProgressApplicationStartup implements ApplicationStartup {
         public void end() {
             super.end();
             task.ended();
+            timed();
             if (enclosing != null) {
                 running.set(enclosing);
             }
@@ -412,7 +461,7 @@ final class StartupProgressApplicationStartup implements ApplicationStartup {
      * creating when it began to wait. The time it waits while creating a bean is no part of the time the bean took to
      * create.
      */
-    private final class WaitStep extends ForwardingStep {
+    private final class WaitStep extends TimedStep {
 
         private final StartupProgress.Wait wait = progress.waitStarted(currentWork(), currentBean());
 
@@ -431,11 +480,8 @@ final class StartupProgressApplicationStartup implements ApplicationStartup {
         @Override
         public void end() {
             super.end();
-            long waitedNanos = wait.ended();
-            BeanCreationStep bean = creating.get();
-            if (bean != null) {
-                bean.nestedNanos += waitedNanos;
-            }
+            wait.ended();
+            timed();
         }
     }
 }

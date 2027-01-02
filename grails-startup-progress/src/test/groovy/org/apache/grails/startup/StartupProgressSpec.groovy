@@ -1087,6 +1087,31 @@ class StartupProgressSpec extends Specification {
         !request('/__grails/startup', 'application/json').json().containsKey('parallel')
     }
 
+    void 'lists a task a bean runs while it is created as a task of the starting thread, and leaves its time out of the time the bean took'() {
+        given: 'a bean that runs a task of two items while it is created, with a bean it needs created during the task'
+        Gates.taskInBean = true
+        Gates.beanCreation = new CountDownLatch(1)
+
+        when: 'the application starts with the report, a browser signs in while it starts, and the application finishes starting'
+        startSignedIn('grails.startup.progress.enabled': true, 'grails.startup.progress.endpoint.enabled': true)
+        Gates.beanCreation.countDown()
+        runner.join(30_000)
+        Map report = request('/__grails/startup', 'application/json').json()
+        Map loading = report.tasks.find { it.description == 'Loading the catalog' }
+
+        then: 'the task is one of the starting thread, not work running in parallel with it'
+        runFailure == null
+        loading.thread == 'startup-progress-spec'
+        loading.completed == 2
+        loading.total == 2
+        loading.millis >= 300
+        !report.parallel.tasks*.id.contains(loading.id)
+
+        and: 'the bean that ran it took none of the time of the task, and the bean created during the task took its own'
+        (report.slowestBeans.find { it.name == 'catalogLoader' }?.millis ?: 0) < 250
+        report.slowestBeans.find { it.name == 'catalogIndex' }.millis >= 100
+    }
+
     void 'shows the threads of grails.groovy.metaClassWarmup creating the metaclasses of the artefact classes, with a count of the classes each did'() {
         given: 'a bean that takes its time to create, so that a browser signs in while the application starts'
         Gates.beanCreation = new CountDownLatch(1)
@@ -1443,6 +1468,7 @@ class StartupProgressSpec extends Specification {
         static volatile CountDownLatch referenceData
         static volatile CountDownLatch backgroundBean
         static volatile boolean waitingBeans
+        static volatile boolean taskInBean
 
         static void reset(int applicationPort) {
             port = applicationPort
@@ -1460,6 +1486,7 @@ class StartupProgressSpec extends Specification {
             referenceData = new CountDownLatch(0)
             backgroundBean = new CountDownLatch(0)
             waitingBeans = false
+            taskInBean = false
         }
 
         /** Builds a search index on a thread of its own, as a startup task, and waits for it. */
@@ -1653,6 +1680,31 @@ class StartupProgressSpec extends Specification {
             new SearchIndexReader()
         }
 
+        /** Runs a task while it is created, during which the bean it asks for is created. */
+        @Bean
+        CatalogLoader catalogLoader(ApplicationContext applicationContext) {
+            if (Gates.taskInBean) {
+                try (StartupTask task = StartupTask.start(applicationContext, 'Loading the catalog', 2)) {
+                    task.startItem('books')
+                    Thread.sleep(150)
+                    applicationContext.getBean('catalogIndex')
+                    task.endItem()
+                    task.startItem('authors')
+                    Thread.sleep(150)
+                    task.endItem()
+                }
+            }
+            new CatalogLoader()
+        }
+
+        /** Takes its time to create, once something asks for it. */
+        @Bean
+        @Lazy
+        CatalogIndex catalogIndex() {
+            Thread.sleep(150)
+            new CatalogIndex()
+        }
+
         /** Created whenever it is asked for, which the test does once the application has started. */
         @Bean
         @Scope('prototype')
@@ -1683,6 +1735,12 @@ class StartupProgressSpec extends Specification {
     }
 
     static class SearchIndexUser {
+    }
+
+    static class CatalogLoader {
+    }
+
+    static class CatalogIndex {
     }
 
     static class SearchIndexReader {

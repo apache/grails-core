@@ -181,8 +181,9 @@ final class StartupProgress {
     }
 
     /**
-     * Records a created bean with the time spent creating it, not counting the beans created on its behalf nor
-     * the time spent waiting for the work of other threads.
+     * Records a created bean with the time spent creating it, not counting the beans created on its behalf, the
+     * tasks run while it was created, which are reported with times of their own, nor the time spent waiting for the
+     * work of other threads.
      *
      * @param thread the thread that created it
      */
@@ -838,11 +839,8 @@ final class StartupProgress {
             description = value;
         }
 
-        /** Ends the wait, and returns how long it lasted. */
-        long ended() {
-            long end = System.nanoTime();
-            endNanos = end;
-            return end - startNanos;
+        void ended() {
+            endNanos = System.nanoTime();
         }
     }
 

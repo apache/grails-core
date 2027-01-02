@@ -296,7 +296,8 @@ public class HibernateConnectionSourceFactory extends AbstractHibernateConnectio
 
     /**
      * The mapping context of the persistent classes: the one being built in the background, when it is built from the
-     * same inputs, otherwise one built here.
+     * same inputs, otherwise one built here, which is recorded as a startup task of the calling thread when the start
+     * of the application context is recorded.
      */
     private HibernateMappingContext createMappingContext(HibernateConnectionSourceSettings settings) {
         BackgroundMappingContext background = backgroundMappingContext;
@@ -307,7 +308,7 @@ public class HibernateConnectionSourceFactory extends AbstractHibernateConnectio
                 return taken;
             }
         }
-        return new HibernateMappingContext(settings, applicationContext, persistentClasses);
+        return BackgroundMappingContext.build(settings, applicationContext, persistentClasses);
     }
 
     /**

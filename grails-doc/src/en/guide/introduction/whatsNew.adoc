@@ -865,7 +865,10 @@ the start waited for that work, which is what tells whether running it in parall
 the JSON report has all of it under `parallel`. A thread that waits for another thread's task reports the wait with
 the new `grails.boot.StartupWait`, and a task that fails says so with `StartupTask.failed`. Each wait names the bean
 the waiting thread was creating when it began to wait, which traces a wait from deep inside the creation of a bean,
-such as a scheduler that needs the session factory, to that bean. See
+such as a scheduler that needs the session factory, to that bean. Without `grails.gorm.hibernate.asyncBootstrap`, the
+mapping of the domain classes and the build of each session factory are reported too, as tasks of the thread that
+starts the application, and the time of a bean in the slowest beans leaves out the tasks run while it was created, so
+the time of the datastore is broken down whether or not the setting is on. See
 <<startupProgressParallel,Work Running in Parallel>>.
 
 ==== Finding Query-Heavy Pages with query-tail

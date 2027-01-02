@@ -22,6 +22,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import java.util.function.Supplier
 
 import org.hibernate.SessionFactory
@@ -33,6 +34,8 @@ import spock.lang.Specification
 import spock.util.environment.RestoreSystemProperties
 
 import org.springframework.context.support.GenericApplicationContext
+import org.springframework.core.metrics.ApplicationStartup
+import org.springframework.core.metrics.StartupStep
 
 import grails.gorm.MultiTenant
 import grails.gorm.annotation.Entity
@@ -45,11 +48,14 @@ import org.grails.datastore.mapping.core.connections.ConnectionSourceSettings
 import org.grails.datastore.mapping.multitenancy.MultiTenancySettings
 import org.grails.datastore.mapping.multitenancy.resolvers.SystemPropertyTenantResolver
 import org.grails.orm.hibernate.HibernateDatastore
+import org.grails.orm.hibernate.cfg.BackgroundSessionFactory
 import org.grails.orm.hibernate.cfg.HibernateMappingContextConfiguration
 
 /**
  * The {@code grails.gorm.hibernate.asyncBootstrap} setting: the session factory is built on another thread while the
- * thread that creates the datastore goes on, and a failure of the build is thrown to whoever waits for it.
+ * thread that creates the datastore goes on, and a failure of the build is thrown to whoever waits for it. Without it,
+ * the mapping and the build are recorded as startup tasks of the thread that creates the datastore when the start of
+ * the application context is recorded.
  */
 @RestoreSystemProperties
 class AsyncBootstrapSpec extends Specification {
@@ -76,6 +82,74 @@ class AsyncBootstrapSpec extends Specification {
 
         then:
         BuildThreads.names == [Thread.currentThread().name]
+    }
+
+    void 'without the setting a recorded start has the mapping and the build of the session factory as tasks of the thread creating the datastore'() {
+        given: 'an application context whose start is recorded, with a datastore created from its beans'
+        StartupRecorder startup = new StartupRecorder()
+        applicationContext = new GenericApplicationContext()
+        applicationContext.applicationStartup = startup
+        applicationContext.registerBean('hibernateConnectionSourceFactory', HibernateConnectionSourceFactory, {
+            new HibernateConnectionSourceFactory(BackgroundBook)
+        } as Supplier<HibernateConnectionSourceFactory>)
+        applicationContext.registerBean('hibernateDatastore', HibernateDatastore, {
+            new HibernateDatastore(
+                    DatastoreUtils.createPropertyResolver(config('recorded')),
+                    applicationContext.getBean(HibernateConnectionSourceFactory),
+                    new ConfigurableApplicationContextEventPublisher(applicationContext))
+        } as Supplier<HibernateDatastore>)
+
+        when:
+        applicationContext.refresh()
+        RecordedStartupStep datastoreStep = startup.steps.find { it.name == 'spring.beans.instantiate' && it.tagValues.beanName == 'hibernateDatastore' }
+        List<RecordedStartupStep> tasks = startup.steps.findAll { it.name == 'grails.startup.task' }
+
+        then: 'the domain classes were mapped, then the session factory built, as tasks of this thread while the datastore was created'
+        tasks*.tagValues*.description == ['Mapping the domain classes', 'Building the session factory of data source [default]']
+        tasks.every { it.thread == Thread.currentThread().name && it.tagValues.thread == it.thread }
+        tasks.every { it.startNanos >= datastoreStep.startNanos && it.endNanos > 0 && it.endNanos <= datastoreStep.endNanos }
+        tasks.every { !it.tagValues.containsKey('exception') }
+
+        and: 'nothing waited for them'
+        !startup.steps.any { it.name == 'grails.startup.task.wait' }
+
+        and: 'the session factory was built on this thread, as a start nothing records builds it, and works'
+        BuildThreads.names == [Thread.currentThread().name]
+        BackgroundSessionFactory.of(applicationContext.getBean(HibernateDatastore).sessionFactory) == null
+        BackgroundBook.withTransaction { BackgroundBook.count() } == 0
+    }
+
+    void 'without the setting a recorded start records a failure to build the session factory with its task'() {
+        given: 'an application context whose start is recorded, with a datastore whose session factory cannot be built'
+        StartupRecorder startup = new StartupRecorder()
+        Map settings = config('recordedFailure') + ['dataSource.dbCreate': 'validate', 'hibernate.hbm2ddl.auto': 'validate']
+        applicationContext = new GenericApplicationContext()
+        applicationContext.applicationStartup = startup
+        applicationContext.registerBean('hibernateConnectionSourceFactory', HibernateConnectionSourceFactory, {
+            new HibernateConnectionSourceFactory(BackgroundBook)
+        } as Supplier<HibernateConnectionSourceFactory>)
+        applicationContext.registerBean('hibernateDatastore', HibernateDatastore, {
+            new HibernateDatastore(
+                    DatastoreUtils.createPropertyResolver(settings),
+                    applicationContext.getBean(HibernateConnectionSourceFactory),
+                    new ConfigurableApplicationContextEventPublisher(applicationContext))
+        } as Supplier<HibernateDatastore>)
+
+        when:
+        applicationContext.refresh()
+
+        then: 'the refresh fails with what Hibernate threw'
+        Exception e = thrown()
+        causes(e).any { it instanceof SchemaManagementException && it.message.contains('missing table') }
+
+        and: 'the task of the build, on this thread, records it'
+        RecordedStartupStep build = startup.steps.find {
+            it.name == 'grails.startup.task' && it.tagValues.description == 'Building the session factory of data source [default]'
+        }
+        build.thread == Thread.currentThread().name
+        build.tagValues.exception
+        build.tagValues.message.contains('missing table')
+        build.endNanos > 0
     }
 
     void 'with the setting the session factory is built on a thread of its own and the datastore is usable'() {
@@ -374,6 +448,14 @@ class AsyncBootstrapSpec extends Specification {
                 ['grails.gorm.hibernate.asyncBootstrap': false]), fallback).asyncBootstrap
     }
 
+    private static List<Throwable> causes(Throwable failure) {
+        List<Throwable> causes = []
+        for (Throwable cause = failure; cause != null && !causes.contains(cause); cause = cause.cause) {
+            causes << cause
+        }
+        causes
+    }
+
     private static Map config(String database) {
         [
                 'dataSource.url'                    : "jdbc:h2:mem:asyncBootstrap_${database};LOCK_TIMEOUT=10000".toString(),
@@ -382,6 +464,64 @@ class AsyncBootstrapSpec extends Specification {
                 'hibernate.hbm2ddl.auto'            : 'create-drop',
                 'hibernate.configClass'             : ObservedConfiguration,
         ]
+    }
+}
+
+/**
+ * Records each step of a start, with its tags, the thread it began on, and when it began and ended.
+ */
+class StartupRecorder implements ApplicationStartup {
+
+    final List<RecordedStartupStep> steps = new CopyOnWriteArrayList<>()
+
+    private final AtomicLong ids = new AtomicLong()
+
+    @Override
+    StartupStep start(String name) {
+        RecordedStartupStep step = new RecordedStartupStep(name, ids.incrementAndGet())
+        steps << step
+        step
+    }
+}
+
+class RecordedStartupStep implements StartupStep {
+
+    final String name
+    final long id
+    final String thread = Thread.currentThread().name
+    final long startNanos = System.nanoTime()
+    final Map<String, String> tagValues = Collections.synchronizedMap(new LinkedHashMap<String, String>())
+    volatile long endNanos
+
+    RecordedStartupStep(String name, long id) {
+        this.name = name
+        this.id = id
+    }
+
+    @Override
+    Long getParentId() {
+        null
+    }
+
+    @Override
+    StartupStep tag(String key, String value) {
+        tagValues[key] = value
+        this
+    }
+
+    @Override
+    StartupStep tag(String key, Supplier<String> value) {
+        tag(key, value.get())
+    }
+
+    @Override
+    StartupStep.Tags getTags() {
+        { -> Collections.emptyIterator() } as StartupStep.Tags
+    }
+
+    @Override
+    void end() {
+        endNanos = System.nanoTime()
     }
 }
 
