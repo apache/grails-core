@@ -1014,7 +1014,7 @@ class PredicateGeneratorSpec extends HibernateGormDatastoreSpec {
         ]
     }
 
-    def "Query.In filters null values and returns disjunction when empty"() {
+    def "Query.In with a null or an empty list builds a predicate"() {
         given:
         List criteria = [
             new Query.In("firstName", ["Bob", null]),

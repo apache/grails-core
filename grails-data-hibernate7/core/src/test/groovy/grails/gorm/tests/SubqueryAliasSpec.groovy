@@ -303,6 +303,68 @@ class SubqueryAliasSpec extends Specification {
         Team.createCriteria().list { inList('club', first.property('club')) }*.name == ["First Team"]
     }
 
+    @Rollback
+    @Unroll
+    void "a text property compared with a subquery that selects a number is left to the database: #comparison"() {
+        given:
+        Club united = new Club(name: "Manchester United").save()
+        new Team(name: united.id.toString(), club: united).save()
+        new Team(name: "0", club: united).save(flush: true)
+
+        expect:
+        Team.createCriteria().list {
+            delegate."$comparison"('name', new DetachedCriteria(Club).build { projections { id() } })
+        }*.name == [selectsClubId ? united.id.toString() : "0"]
+
+        where:
+        comparison | selectsClubId
+        'inList'   | true
+        'notIn'    | false
+    }
+
+    @Rollback
+    void "a number compared with a subquery that selects an association logs no conversion warning"() {
+        given:
+        twoClubs()
+        List found = null
+
+        when:
+        def output = stderrWhile {
+            found = Team.createCriteria().list { inList('id', new DetachedCriteria(Team).build {}.property('club')) }
+        }
+
+        then:
+        found*.name.sort() == Team.list().findAll { it.id in Team.list()*.club*.id }*.name.sort()
+        !output.contains('the database converts one of them')
+    }
+
+    @Rollback
+    @Unroll
+    void "#write with #comparison of a text property and a subquery writes as before, with a warning"() {
+        given:
+        twoClubs()
+        DetachedCriteria<Team> criteria = new DetachedCriteria(Team).build {
+            delegate."$comparison"('name', new DetachedCriteria(Team).build { eq('name', 'First Team') }.property('name'))
+        }
+        Object result = null
+
+        when:
+        def output = stderrWhile {
+            result = write == 'updateAll' ? criteria.updateAll(name: 'hit') : criteria.deleteAll()
+        }
+
+        then:
+        result == written
+        output.contains('compares with the text of the criteria object')
+
+        where:
+        comparison | write       | written
+        'eq'       | 'updateAll' | 0
+        'eq'       | 'deleteAll' | 0
+        'ne'       | 'updateAll' | 2
+        'ne'       | 'deleteAll' | 2
+    }
+
     private static String stderrWhile(Closure work) {
         PrintStream original = System.err
         ByteArrayOutputStream captured = new ByteArrayOutputStream()

@@ -28,6 +28,7 @@ import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import grails.gorm.hibernate.HibernateEntity
 import grails.gorm.tests.HibernateGormDatastoreSpec
+import org.grails.datastore.mapping.core.exceptions.ConfigurationException
 import org.grails.datastore.mapping.query.Query
 import org.grails.datastore.mapping.query.criteria.FunctionCallingCriterion
 
@@ -223,6 +224,17 @@ class SelfReferencingSubquerySpec extends HibernateGormDatastoreSpec {
         catch (Exception e) {
             return e.class.simpleName
         }
+    }
+
+    void "a null in a negated list of a collection property is rejected, as before"() {
+        given:
+        new SelfReferencingNode(name: 'A').addToTags('x').save(flush: true)
+
+        when:
+        SelfReferencingNode.createCriteria().list { not { inList('tags', [null]) } }
+
+        then:
+        thrown(ConfigurationException)
     }
 }
 

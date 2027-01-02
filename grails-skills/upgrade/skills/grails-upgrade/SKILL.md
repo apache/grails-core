@@ -2143,9 +2143,9 @@ From 8.0.3 Hibernate 7 reads where queries that call a function on a property (`
 ## Where queries on Hibernate 7: subqueries and unresolved property comparisons
 
 - A comparison of two properties (`eqProperty`, `neProperty`, `gtProperty`, `name == nickname`) that names a property the query cannot resolve, a misspelling, a path through an association the entity does not have, or a property of the enclosing query through its root alias (`id == t.club` with `def t = Team`, #16884), is left out of a query, as up to 8.0.2, so it restricts nothing. From 8.0.3 a warning names it: search the log. `updateAll` and `deleteAll` with one throw and write nothing, as before.
-- `gt`, `ge`, `lt` and `le` of a text property against a subquery compare with the text of the criteria object, as up to 8.0.2, not with the subquery's results, in a query, `updateAll` and `deleteAll`, so they can match all instances or none. From 8.0.3 a warning says so: search the log, and read the value first and compare with it. For a property that is not text, a query now compares with the results of a projected subquery, which up to 8.0.2 threw.
-- An association compared by `eq`/`ne` with an unprojected subquery of its class now runs in `updateAll` and `deleteAll` too, up to 8.0.2 it threw.
-- A `null` in an `in` list no longer throws and matches no row.
+- `gt`, `ge`, `lt` and `le` of a text property against a subquery compare with the text of the criteria object, as up to 8.0.2, not with the subquery's results, in a query, `updateAll` and `deleteAll`, so they can match all instances or none. `updateAll` and `deleteAll` also compare a text property with that text by `eq`/`ne`, where a query compares with the results, so an `ne` that lists all rows but one writes every row. From 8.0.3 a warning says so: search the log, and read the value first and compare with it. For a property that is not text, a query now compares with the results of a projected subquery, which up to 8.0.2 threw.
+- An association compared by `eq`/`ne` with an unprojected subquery of its class now runs in `updateAll` and `deleteAll` too (not for a composite identifier), up to 8.0.2 it threw.
+- A `null` in an `in` list of a property that is not a collection no longer throws in a query and matches no row.
 
 # After the Upgrade
 

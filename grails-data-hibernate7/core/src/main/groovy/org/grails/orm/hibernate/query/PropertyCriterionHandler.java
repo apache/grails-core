@@ -38,6 +38,7 @@ import org.springframework.util.ClassUtils;
 
 import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.model.PersistentProperty;
+import org.grails.datastore.mapping.model.types.ToOne;
 import org.grails.datastore.mapping.query.Projections;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.QueryableCriteria;
@@ -202,9 +203,10 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
         }
 
         if (context.isCollectionPath(propertyPath)) {
-            // a null is no member of a collection
+            // a null is no member of a collection. The statement of an update or a delete leaves it out, and a query
+            // rejects it, as both did before
             Predicate[] memberOfPredicates = collection.stream()
-                    .filter(Objects::nonNull)
+                    .filter(v -> v != null || !context.isComparedAsStatement())
                     .map(v -> context.convertValue(propertyName, v, propertyPath))
                     .map(v -> criteriaBuilder.isMember((Object) v, (Expression) context.resolveCollectionPath(propertyPath)))
                     .toArray(Predicate[]::new);
@@ -295,16 +297,19 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
 
     /**
      * The type that a subquery is given. A query has always given it the type of the compared expression, which is kept,
-     * except where the subquery selects a number and the expression is a number or text, as a count does.
+     * except where the expression is a number and the subquery selects a number of another type, as a count does.
      */
     private static Class<?> selectedType(CriterionContext context, Expression<?> compared, QueryableCriteria<?> criteria,
             Query.ProjectionList projections) {
         Class<?> expected = compared.getJavaType();
         Class<?> selected = projectedType(context, expected, criteria, projections);
-        if (selected == expected) {
+        Class<?> expectedClass = ClassUtils.resolvePrimitiveIfNecessary(expected);
+        Class<?> selectedClass = ClassUtils.resolvePrimitiveIfNecessary(selected);
+        // a Date and a Timestamp, or a boolean and a Boolean, need no conversion
+        if (expectedClass.isAssignableFrom(selectedClass) || selectedClass.isAssignableFrom(expectedClass)) {
             return expected;
         }
-        if (isNumber(selected) && (isNumber(expected) || expected == String.class)) {
+        if (isNumber(selected) && isNumber(expected)) {
             return selected;
         }
         LOG.warn("A [{}] is compared with a subquery of [{}] that selects a [{}], so the database converts one of them. " +
@@ -335,6 +340,11 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
             }
             if (first instanceof Query.PropertyProjection propertyProjection) {
                 PersistentProperty<?> property = criteria.getPersistentEntity().getPropertyByName(propertyProjection.getPropertyName());
+                if (property instanceof ToOne<?> toOne && toOne.getAssociatedEntity() != null &&
+                        toOne.getAssociatedEntity().getIdentity() != null) {
+                    // the foreign key is compared, which has the type of the associated identifier
+                    return toOne.getAssociatedEntity().getIdentity().getType();
+                }
                 if (property != null) {
                     return property.getType();
                 }
