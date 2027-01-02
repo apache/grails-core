@@ -178,6 +178,34 @@ class WarmupAuthor {
     String name
 }
 
+/** A class of the application that no artefact handler claims and that is not a domain class. */
+class WarmupHelper {
+
+    String value
+}
+
+/** An enum named in the value of an annotation of an action of a controller. */
+enum WarmupActionLevel {
+    ONE
+
+    static {
+        WarmupRecorder.record('WarmupActionLevel')
+    }
+}
+
+@Retention(RetentionPolicy.RUNTIME)
+@interface WarmupActionMarked {
+    WarmupActionLevel value()
+}
+
+/** A controller, whose methods the starting thread reads the annotations of as it registers it. */
+class WarmupShelfController {
+
+    @WarmupActionMarked(WarmupActionLevel.ONE)
+    def index() {
+    }
+}
+
 /** An artefact class a plugin provides. */
 class WarmupProvidedThing {
 

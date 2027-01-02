@@ -25,13 +25,22 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 import java.util.function.Supplier;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.beans.factory.support.DefaultSingletonBeanRegistry;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.metrics.ApplicationStartup;
+
+import grails.boot.StartupWait;
 
 /**
  * Keeps what the class path scan of {@link GrailsAutoConfiguration#classes()} found while a context
@@ -50,13 +59,23 @@ import org.springframework.context.ConfigurableApplicationContext;
  * cache before it asks and removes it when the context is refreshed, and a refresh that fails destroys it
  * with the other singletons, so nothing is kept once the context has started. A context the early phase did
  * not run for has no cache, and every call scans.</p>
+ *
+ * <p>With {@link grails.config.Settings#CLASS_SCAN_PARALLEL}, the early phase starts scanning the class files on threads
+ * of their own (see {@link ParallelClassScan}) and the first call with the same application class, package names and
+ * answer of {@code limitScanningToApplication()} waits for that scan instead of scanning. When that scan failed or was
+ * stopped, the call scans as it would without it.</p>
  */
 final class ApplicationClassScanCache {
 
     static final String BEAN_NAME = "grailsApplicationClassScanCache";
 
+    private static final Logger LOG = LoggerFactory.getLogger(ApplicationClassScanCache.class);
+
     @SuppressWarnings("rawtypes")
     private final Map<List<Object>, Set<Class>> scans = new ConcurrentHashMap<>();
+
+    /** The scans running on other threads, by what they scan, until they are asked for. */
+    private final Map<List<Object>, Scanning> scanning = new ConcurrentHashMap<>();
 
     private ApplicationClassScanCache() {
     }
@@ -101,12 +120,78 @@ final class ApplicationClassScanCache {
     Collection<Class> scanOnce(Class<?> applicationClass, Collection<String> packageNames,
             boolean limitedToApplication, Supplier<Collection<Class>> scan) {
         // the names are copied before the scan, which may change the collection it is given
-        List<Object> key = Arrays.asList(applicationClass, new ArrayList<>(packageNames), limitedToApplication);
+        List<Object> key = keyOf(applicationClass, packageNames, limitedToApplication);
         Set<Class> found = scans.get(key);
         if (found == null) {
-            found = new HashSet<>(scan.get());
+            Collection<Class> scannedElsewhere = awaitScanning(key);
+            found = new HashSet<>(scannedElsewhere != null ? scannedElsewhere : scan.get());
             scans.put(key, found);
         }
         return new HashSet<>(found);
+    }
+
+    /** What a scan is kept by: the application class, the package names and the answer of limitScanningToApplication(). */
+    static List<Object> keyOf(Class<?> applicationClass, Collection<String> packageNames, boolean limitedToApplication) {
+        return Arrays.asList(applicationClass, new ArrayList<>(packageNames), limitedToApplication);
+    }
+
+    /**
+     * Keeps a scan of the class files of the given application class that runs on other threads, for the first call
+     * of {@link #scanOnce} with the same application class, package names and answer of
+     * {@code limitScanningToApplication()} to wait for.
+     *
+     * @param key what the scan scans, as {@link #keyOf} makes it
+     * @param applicationClass the application class scanned
+     * @param scan the classes of the class files the scan keeps, in the order of the files
+     * @param startup the application startup to report a wait for the scan to
+     * @param recorded whether anything records the start
+     */
+    void scanning(List<Object> key, Class<?> applicationClass, Future<? extends Collection<? extends Class<?>>> scan,
+            ApplicationStartup startup, boolean recorded) {
+        scanning.put(key, new Scanning(applicationClass, scan, startup, recorded));
+    }
+
+    /**
+     * What the scan running on other threads for the given key found, together with the classes the Grails compiler
+     * listed while it compiled in this JVM, as the scan of {@code classes()} finds them; or {@code null} when no scan
+     * runs for the key, or it failed or was stopped.
+     */
+    @SuppressWarnings("rawtypes")
+    private Collection<Class> awaitScanning(List<Object> key) {
+        Scanning running = scanning.remove(key);
+        if (running == null) {
+            return null;
+        }
+        Collection<? extends Class<?>> scanned = running.await();
+        if (scanned == null) {
+            return null;
+        }
+        return ApplicationArtefactScanner.withTransformedClasses(running.applicationClass, new ArrayList<Class>(scanned));
+    }
+
+    /** A scan running on other threads. */
+    private record Scanning(Class<?> applicationClass, Future<? extends Collection<? extends Class<?>>> scan,
+            ApplicationStartup startup, boolean recorded) {
+
+        /** What the scan found, once it is done, or {@code null} when it failed or was stopped. */
+        Collection<? extends Class<?>> await() {
+            StartupWait wait = recorded && !scan.isDone() ? StartupWait.start(startup, ParallelClassScan.DESCRIPTION) : null;
+            try {
+                return scan.get();
+            }
+            catch (ExecutionException | CancellationException e) {
+                LOG.debug("The class files of [{}] are scanned again, since the scan on other threads did not finish", applicationClass.getName(), e);
+                return null;
+            }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+            finally {
+                if (wait != null) {
+                    wait.close();
+                }
+            }
+        }
     }
 }

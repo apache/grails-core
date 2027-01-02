@@ -68,11 +68,13 @@ With Hibernate 7 and Open Session in View enabled, Grails 10 adds the optional `
 
 With Hibernate 5 or Hibernate 7, the optional `grails.gorm.hibernate.asyncBootstrap` setting, off by default, maps the domain classes on a thread of their own from when the Hibernate plugin registers its beans and builds each session factory on another thread. Before turning it on, check that no `mapping` or `constraints` block of a domain class, and neither `grails.gorm.default.mapping` nor `grails.gorm.default.constraints`, looks up a bean of the application context: with the setting they run before the beans exist.
 
-The optional `grails.groovy.metaClassWarmup` setting, off by default, creates the Groovy metaclasses of the artefact classes on a few threads of their own while the application starts. The threads do not initialize the artefact classes, but reading their annotations initializes the enums named in the annotations' values. Before turning it on, check that no such enum has a static initializer that needs a class of the application whose own static initializer needs the enum, and that the `Application` class does not override `classes()`, `packageNames()` or `packages()` with code that needs a plugin to have been loaded: with the setting they are called before the plugins are loaded.
+The optional `grails.groovy.metaClassWarmup` setting, off by default, creates the Groovy metaclasses of the artefact classes on a few threads of their own while the application starts. The threads do not initialize the artefact classes, but reading their annotations, and those of the public methods of the services, controllers, tag libraries and other classes named as artefacts, initializes the enums named in the annotations' values. Before turning it on, check that no such enum has a static initializer that needs a class of the application whose own static initializer needs the enum, and that the `Application` class does not override `classes()`, `packageNames()` or `packages()` with code that needs a plugin to have been loaded: with the setting they are called before the plugins are loaded.
 
 With the database migration plugin, the optional `grails.plugin.databasemigration.parseChangeLogsInBackground` setting, off by default, parses the change logs of a data source updated on start on a thread of their own from when the data source is created. Before turning it on, check that no Groovy change log looks up a bean of the application context or reads, other than as a change log parameter, what the application changes while it starts, and that no migration callback sets change log parameters for the change logs to be parsed with: with the setting the change logs are parsed while the beans are created, and before the callbacks run.
 
 The optional `grails.spring.eventListeners.preCheck` setting, off by default, leaves out of Spring's search for `@EventListener` methods the beans whose classes declare none, and by default does not register the listeners of controllers, logging a warning for each. Before turning it on, move any `@EventListener` method of a controller to a service, or set `grails.spring.eventListeners.excludedArtefactTypes: []` to keep it registered.
+
+The optional `grails.classScan.parallel` setting, off by default, reads the class files of the application's packages, and loads its artefact classes, on a few threads of their own while the application loads its plugins; the application registers the same artefacts in the same order. The threads do not initialize the classes, but reading their annotations initializes the enums named in the annotations' values, and the `Application` class is asked for its `packageNames()`, `packages()` and `limitScanningToApplication()` before the plugins are loaded. Before turning it on, check that no such enum has a static initializer that needs a class of the application whose own static initializer needs the enum, and that none of those methods of the `Application` class needs a plugin to have been loaded.
 
 Verify these before touching application code:
 
@@ -209,6 +211,12 @@ Each time Groovy creates a metaclass, it first looks for a custom one named `gro
 
 - Search the application, its plugins and its jars for classes in a `groovy.runtime.metaclass` package. Those in the application's sources, or in a jar with directory entries, as Gradle and Maven build them, keep working.
 - One in a jar stored without directory entries is not seen: set `grails.groovy.customMetaClassLookup: true` to keep the lookup on.
+
+## Artefact Maps Cannot Be Changed
+
+`DefaultArtefactInfo` no longer copies the maps of an artefact type each time an artefact is registered, so registering the artefacts takes time in proportion to their number. The maps `getGrailsClassesByName()` and `getClassesByName()` return cannot be changed, as `ArtefactInfo` describes them, also right after an artefact is added and before `updateComplete()` is called.
+
+- Search the application and its plugins for code that changes one of these maps. Register an artefact with `GrailsApplication.addArtefact` instead.
 
 ## MongoDB Subqueries Carried Forward from Grails 9
 

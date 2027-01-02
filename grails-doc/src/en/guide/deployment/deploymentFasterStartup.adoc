@@ -40,6 +40,11 @@ An application does most of the work of its start on one thread, the thread that
 |`false`
 |The Groovy metaclasses of the artefact classes are created on up to four threads of their own.
 
+|<<parallelClassScan,`grails.classScan.parallel`>>
+|Grails
+|`false`
+|The class files of the application are read, and its artefact classes loaded, on up to four threads of their own while the plugins are loaded.
+
 |<<parseChangeLogsInBackground,`grails.plugin.databasemigration.parseChangeLogsInBackground`>>
 |Database migration plugin
 |`false`
@@ -51,7 +56,7 @@ An application does most of the work of its start on one thread, the thread that
 |Spring looks for `@EventListener` methods only on the beans whose classes declare one, and the listeners of controllers are not registered.
 |===
 
-Without any setting, Grails also leaves out some work of every start, such as Groovy's lookup of custom metaclasses. `grails.groovy.customMetaClassLookup`, listed in <<builtInOptions,Built-in Properties>>, only keeps that lookup on for an application that needs it.
+Without any setting, Grails also leaves out some work of every start, such as Groovy's lookup of custom metaclasses, and a copy of the maps of the artefacts registered before each one it registers. `grails.groovy.customMetaClassLookup`, listed in <<builtInOptions,Built-in Properties>>, only keeps that lookup on for an application that needs it.
 
 === Choosing What to Turn On
 
@@ -60,6 +65,7 @@ Measure before turning anything on. The startup report of the `grails-startup-pr
 * `Mapping the domain classes` and `Building the session factory of data source [<name>]` are reported as tasks of the thread that starts the application when `grails.gorm.hibernate.asyncBootstrap` is off. When they take a large part of the start, that setting is the one to try first.
 * `Reading the change logs`, a task within the update on start of the database migration plugin, `Running database migrations`, is mostly the parsing that `grails.plugin.databasemigration.parseChangeLogsInBackground` moves to another thread. It is worth turning on in an application that updates its database on start and has many Groovy change logs.
 * The creation of the metaclasses is not reported without `grails.groovy.metaClassWarmup`, since it is spread over the reading of the artefacts' static properties and the mapping of the domain classes. It is worth trying in an application with thousands of artefact classes.
+* The reading of the class files of the application, which finds its artefact classes, is not reported without `grails.classScan.parallel`. It is worth trying in an application with thousands of classes in its packages; with it, the report shows how long the start still waited for the threads that read them.
 * A bean high in the slowest beans that no other bean needs while the start goes on is a candidate for background initialization.
 * Spring's search for `@EventListener` methods, which `grails.spring.eventListeners.preCheck` narrows, is not a task of the startup report. The `startup` endpoint of Spring Boot Actuator lists it as Spring's `spring.beans.smart-initialize` step of the bean `org.springframework.context.event.internalEventListenerProcessor`. It is worth trying in an application with many controllers, services and tag libraries, once no controller declares an `@EventListener` method.
 
@@ -87,6 +93,10 @@ Each setting that hands work to another thread shows it in the startup report as
 |`grails.groovy.metaClassWarmup`
 |`Creating the metaclasses of the artefact classes`, with an item for each class
 |`grails-metaclass-warmup-1`, `grails-metaclass-warmup-2` and so on
+
+|`grails.classScan.parallel`
+|`Scanning the class files of the application`, with an item for each class file
+|`grails-class-scan-1`, `grails-class-scan-2` and so on
 
 |`grails.plugin.databasemigration.parseChangeLogsInBackground`
 |`Parsing the change logs`, or `Parsing the change logs of dataSource_<name>` for a data source other than the default one
@@ -239,7 +249,7 @@ Like any setting, it can also be given as a system property, such as `-Dgrails.g
 |Grails, which lists the setting in <<builtInOptions,Built-in Properties>>.
 |===
 
-As soon as the application has found its artefact classes, before it loads its plugins, it hands them to the threads, which create the metaclasses in the order the application needs them: first those of the artefact classes the plugins provide, once the plugins are loaded, then those of the application's, with the domain classes last. The application never waits for the threads: a metaclass it needs before they have created it, it creates itself, and Groovy creates one metaclass for each class, whichever thread asks for it first. There are half as many threads as the JVM may use processors, at least one and at most four. They are daemon threads in the thread group of the thread that starts the application, so that the bean information the JDK keeps for each thread group is shared with it, and they have its context class loader. They stop once the application context is refreshed, or when it closes or fails to start: each finishes the class it is on, the start waits for that for at most ten seconds, and the metaclasses not created by then are created when they are first needed.
+As soon as the application has found its artefact classes, before it loads its plugins, it hands them to the threads, which create the metaclasses in the order the application needs them: first those of the artefact classes the plugins provide, once the plugins are loaded, then those of the application's classes named as the artefacts whose static properties it reads as it registers them, such as its services, controllers and tag libraries, then those of its other classes, with the domain classes last. Of the classes named as those artefacts, the threads also read the annotations of the public methods, which the application reads to find the actions of a controller and the tags of a tag library as it registers them. With `grails.classScan.parallel` as well, the threads are given each class as soon as the threads that read the class files have loaded it, while the plugins are loaded (see <<parallelClassScan,Reading the Class Files of the Application in Parallel>>). The application never waits for the threads: a metaclass it needs before they have created it, it creates itself, and Groovy creates one metaclass for each class, whichever thread asks for it first. There are half as many threads as the JVM may use processors, at least one and at most four. They are daemon threads in the thread group of the thread that starts the application, so that the bean information the JDK keeps for each thread group is shared with it, and they have its context class loader. They stop once the application context is refreshed, or when it closes or fails to start: each finishes the class it is on, the start waits for that for at most ten seconds, and the metaclasses not created by then are created when they are first needed.
 
 Creating a metaclass loads and links the class, its superclasses and interfaces, and the classes its methods and fields name, but initializes none of them: the static initializers of the artefact classes still run on the thread that starts the application, when it first uses each class. A metaclass the threads create is the one the application would have created, of the kind the metaclass creation handle in use creates, such as an `ExpandoMetaClass` after `ExpandoMetaClass.enableGlobally()`. Methods and properties a plugin adds in `doWithDynamicMethods`, or an application adds through `metaClass`, are added as they are without the setting, and a metaclass the threads created before the creation handle was replaced is replaced as any other.
 
@@ -249,8 +259,8 @@ In an application with thousands of artefact classes, creating their metaclasses
 
 ==== What the Application Must Not Do
 
-* No enum named in the value of an annotation of an artefact class, or of one of its methods, may have a static initializer that needs a class of the application whose own static initializer needs the enum. Creating a metaclass reads those annotations, which initializes the enums, so with the setting such an enum is initialized on one of the threads, and two threads that each initialize one of the two classes can stop the start. The explicit `BeanInfo` class and the custom metaclass of an artefact class, if it has either, are initialized on one of the threads in the same way.
-* The `Application` class must not override `classes()`, or the `packageNames()` and `packages()` methods the inherited `classes()` calls, with code that needs a plugin to have been loaded, or something a plugin sets up as it loads. To find its artefact classes early, the application calls these methods before it loads its plugins, where without the setting it first calls them once the plugins are loaded and the artefact classes they provide are registered. An application class that does so leaves the setting off.
+* No enum named in the value of an annotation of an artefact class, or of a public method of one of its services, controllers, tag libraries or other classes named as artefacts, may have a static initializer that needs a class of the application whose own static initializer needs the enum. Creating a metaclass, and reading the annotations of those methods, initializes the enums, so with the setting such an enum is initialized on one of the threads, and two threads that each initialize one of the two classes can stop the start. The explicit `BeanInfo` class and the custom metaclass of an artefact class, if it has either, are initialized on one of the threads in the same way.
+* The `Application` class must not override `classes()`, or the `packageNames()` and `packages()` methods the inherited `classes()` calls, with code that needs a plugin to have been loaded, or something a plugin sets up as it loads. To find its artefact classes early, the application calls these methods before it loads its plugins, where without the setting it first calls them once the plugins are loaded and the artefact classes they provide are registered. With `grails.classScan.parallel` as well, it calls `classes()` once the plugins are loaded, as without the warm-up, and only `packageNames()` and `packages()` before. An application class that does so leaves the setting off.
 
 ==== When Its Work Fails
 
@@ -265,6 +275,65 @@ The threads never fail the start themselves. A class whose metaclass they cannot
 ==== On the Startup Progress Page
 
 Each thread is shown in a lane of its own, `grails-metaclass-warmup-1`, `grails-metaclass-warmup-2` and so on, with the task `Creating the metaclasses of the artefact classes` and an item for each class. When the application context is refreshed while a thread is still creating a metaclass, the start waiting for it to finish is shown as a wait.
+
+[[parallelClassScan]]
+=== Reading the Class Files of the Application in Parallel
+
+An application finds its artefact classes by reading the class files of its packages: it reads the annotations of each, and loads the classes with an annotation of a `grails` package, which the Grails compiler gives its artefacts. Without a setting, it does so on the thread that starts it, one class file after the other, once its plugins are loaded. With `grails.classScan.parallel`, it reads its class files on a few threads of their own while it loads its plugins:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    classScan:
+        parallel: true
+----
+
+Like any setting, it can also be given as a system property, such as `-Dgrails.classScan.parallel=true`, or as the environment variable `GRAILS_CLASSSCAN_PARALLEL`.
+
+[cols="1,4"]
+|===
+|Setting
+|`grails.classScan.parallel`
+
+|Default
+|`false`
+
+|Module
+|Grails, which lists the setting in <<builtInOptions,Built-in Properties>>.
+|===
+
+Before it loads its plugins, the application asks its `Application` class for its package names, through `packageNames()` and the `packages()` method the inherited one calls, and whether it limits the scan to the application, through `limitScanningToApplication()`, and hands the packages to the threads, which share the class files between them. Once the plugins are loaded, the application calls `classes()` on the thread that starts it, as it does without the setting: when it names the same packages, it waits for the threads to finish, if they have not, and is given the classes they found, in the same order as it would have found them itself. It then registers the same artefacts, in the same order, as without the setting. With `grails.groovy.metaClassWarmup` as well, the threads hand each class to the threads that create the metaclasses as soon as they have loaded it (see <<metaClassWarmup,Creating the Metaclasses of the Artefacts in the Background>>).
+
+There are half as many threads as the JVM may use processors, at least one and at most four. They are daemon threads in the thread group of the thread that starts the application, with its context class loader. They stop once the class files are read, and when the application context is refreshed, closes or fails to start: each finishes the class file it is on, and the start waits for that for at most ten seconds.
+
+==== When It Helps
+
+In an application with thousands of classes in its packages, reading their class files and loading their classes one after the other takes a noticeable part of the start. With the setting, that work overlaps the loading of the plugins, and the application waits, when it asks for its classes, only for what the threads have not done by then. The threads take processor time the application would otherwise have had to itself while it starts.
+
+==== What the Application Must Not Do
+
+* The `Application` class must not override `packageNames()`, `packages()` or `limitScanningToApplication()` with code that needs a plugin to have been loaded, or something a plugin sets up as it loads. With the setting, the application calls them before it loads its plugins, rather than once they are loaded. An application class that does so leaves the setting off.
+* No enum named in the value of an annotation of one of the application's classes, or of their methods, may have a static initializer that needs a class of the application whose own static initializer needs the enum. Loading a class links it to its superclass and interfaces but initializes none of them, so the static initializers of the application's classes still run on the thread that starts the application, when it first uses each class. Reading the annotations of a class file does initialize the enum types named in their values, as it does on the thread that starts the application without the setting; with the setting they are initialized on one of the threads, and two threads that each initialize one of the two classes can stop the start.
+
+A Java agent that transforms the classes of the application as they are loaded transforms them on these threads.
+
+==== When Its Work Fails
+
+A class file that cannot be read, or a class that cannot be loaded, such as one whose superclass is missing from the class path, stops the threads' scan. The application then reads its class files itself, on the thread that starts it, when it calls `classes()`, and fails to start with the same error as it does without the setting.
+
+==== When It Falls Back
+
+The application reads its class files on the thread that starts it, as without the setting:
+
+* when its `Application` class overrides `classes()`, or returns `false` from `limitScanningToApplication()` to scan more than the application
+* when `classes()` names other packages, or gives another answer of `limitScanningToApplication()`, than before the plugins were loaded
+* when the threads' scan failed, as above, or the JVM cannot start the threads
+* in unit tests, which do not start an application, while the application is processed ahead of time, when it runs on what that generated, or in a native image
+
+==== On the Startup Progress Page
+
+Each thread is shown in a lane of its own, `grails-class-scan-1`, `grails-class-scan-2` and so on, with the task `Scanning the class files of the application` and an item for each class file. When the application asks for its classes before the threads are done, or when the application context is refreshed while a thread is still reading a class file, the start waiting for them is shown as a wait of the thread that starts the application.
 
 [[parseChangeLogsInBackground]]
 === Parsing the Change Logs in the Background
