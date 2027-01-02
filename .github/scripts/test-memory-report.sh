@@ -46,10 +46,17 @@
 # Memory is kept in KiB and written in MiB. Needs bash and jq 1.6 or later.
 set -euo pipefail
 
-# A change of the heap left after collections, or of the footprint, counts as notable when it is at least this many
-# percent and KiB: the heap left after collections of the same code differs by a few MiB between runs.
+# A change of the heap left after collections of a compiler, or of the committed metaspace of any row, counts as
+# notable when it is at least this many percent and KiB. Three CI runs of the same code differed by at most 15 MiB in
+# the metaspace of a test task. The footprint marks nothing: the heap a JVM commits follows the collector's sizing,
+# which differs between runs of the same code.
 NOTABLE_PERCENT=10
 NOTABLE_KIB=$(( 32 * 1024 ))
+# The heap left after collections of a test task counts as changed from this many percent and KiB on: in the same
+# three runs it differed by at least 10 % and 32 MiB in 63 of 3252 comparisons, and by at least 20 % and 64 MiB in 16,
+# most of them the integration tests of the functional jobs, which run a Grails application.
+NOTABLE_TEST_PERCENT=20
+NOTABLE_TEST_KIB=$(( 64 * 1024 ))
 # The full collections the heap needed are compared too: a JVM at its limit keeps the same heap after collections when
 # its tests grow, and needs more full collections instead. A change of their number counts as notable when it is at
 # least this many and at least doubles, or halves: the same job of three runs of the same code needed 7, 7 and 8, 14, 13
@@ -246,30 +253,38 @@ rows($cur) as $rows
     # build cache, or were up to date, in one run, its daemons did other work.
     | ($b != null and compiler and (.compilesId == null or .compilesId != $b.compilesId)) as $otherWork
     # A JVM sizes its heap from the memory of the machine, and a runner label does not always give a machine of the
-    # same size, so the footprint is compared only when both runs logged the same memory and processors.
+    # same size, so the footprint's change is shown only when both runs logged the same memory and processors.
     | ($b != null and .cpus != null and $b.cpus != null and (.cpus != $b.cpus or .memory != $b.memory)) as $otherMachine
     | (if $otherWork then null else $b end) as $same
     | (if $same.peakAfterGc != null and .peakAfterGc != null then .peakAfterGc - $same.peakAfterGc else null end) as $delta
     | (if $same.footprint != null and .footprint != null and ($otherMachine | not) then .footprint - $same.footprint else null end) as $footDelta
+    | (if $same.metaspaceCommitted != null and .metaspaceCommitted != null then .metaspaceCommitted - $same.metaspaceCommitted else null end) as $metaDelta
     | (.peakUsed == null and .peakAfterGc == null) as $empty
     | . + {baseline: $b, delta: $delta, deltaPct: pct($delta; $b.peakAfterGc), limitPct: pct(.peakAfterGc; .heapMax),
-           footDelta: $footDelta, otherWork: $otherWork, otherMachine: $otherMachine,
+           footDelta: $footDelta, metaDelta: $metaDelta, otherWork: $otherWork, otherMachine: $otherMachine,
            # A compiler daemon may live on after the build, as a Java compiler daemon does, so it has no exit record
            # to miss; one that collected nothing ran only small compiles.
            nodata: ((compiler | not) and (.workers == 0 or $empty)),
            early: ((compiler | not) and .exited < .workers),
            # A compile task that ran in one run and came from the build cache in the other is no new or gone compiler.
            new: (compared and (compiler | not) and $bjobs[.job] == true and $b == null)}
-    | def grew($d; $was): $d != null and $d >= $o.notableKib and $d * 100 >= $o.notablePercent * $was;
+    | def changed($d; $was; $pct; $kib): $d != null and $d >= $kib and $d * 100 >= $pct * $was;
+      # A test task needs a larger change of its heap after GC; a compiler keeps the lower limits, so that a compile
+      # that needs more memory shows, at the cost of the rows its scheduling moves between runs of the same code.
+      def heap_grew($d; $was): if compiler then changed($d; $was; $o.notablePercent; $o.notableKib)
+                               else changed($d; $was; $o.notableTestPercent; $o.notableTestKib) end;
+      def meta_grew($d; $was): changed($d; $was; $o.notablePercent; $o.notableKib);
       # More full collections: at least as many more as notable, and at least twice as many.
       def more_full($now; $was): $now != null and $was != null and $now - $was >= $o.notableFullGcs and $now >= 2 * $was;
-      . + {near: (.limitPct != null and .limitPct >= $o.near),
-           up: ((.otherWork | not) and (grew(.delta; .baseline.peakAfterGc) or grew(.footDelta; .baseline.footprint)
-                or more_full(.fullPauses; .baseline.fullPauses))),
-           down: ((.otherWork | not) and ((grew(.delta; .baseline.peakAfterGc) or grew(.footDelta; .baseline.footprint)
-                    or more_full(.fullPauses; .baseline.fullPauses)) | not)
-                  and ((.delta != null and grew(-.delta; .baseline.peakAfterGc)) or (.footDelta != null and grew(-.footDelta; .baseline.footprint))
-                       or more_full(.baseline.fullPauses; .fullPauses)))}
+      # The footprint marks nothing.
+      (heap_grew(.delta; .baseline.peakAfterGc) or meta_grew(.metaDelta; .baseline.metaspaceCommitted)
+       or more_full(.fullPauses; .baseline.fullPauses)) as $grew
+      | (heap_grew(if .delta == null then null else -.delta end; .baseline.peakAfterGc)
+         or meta_grew(if .metaDelta == null then null else -.metaDelta end; .baseline.metaspaceCommitted)
+         or more_full(.baseline.fullPauses; .fullPauses)) as $shrank
+      | . + {near: (.limitPct != null and .limitPct >= $o.near),
+             up: ((.otherWork | not) and $grew),
+             down: ((.otherWork | not) and ($grew | not) and $shrank)}
     | .notable = (.near or .up or .down or .early or .nodata or .new)
   ] as $all
 | [$brows[] | select((.kind != "compile") and $cjobs[.job] == true and $cidx[key] != true)
@@ -302,8 +317,11 @@ rows($cur) as $rows
   def end_cell:
     if (compiler | not) or .removed or .lastAfterGc == null then "–"
     else "\(.lastAfterGc | mib) in use, \((if .heapMax == null then null else .heapMax - .lastAfterGc end) | mib) free" end;
+  def in_mib: (. / 1024) | round | signed;
+  def metaspace_cell:
+    (.metaspaceCommitted | mib) + (if compared and .metaDelta != null then " (\(.metaDelta | in_mib))" else "" end);
   def footprint_cell:
-    (.footprint | mib) + (if compared and .footDelta != null then " (\(((.footDelta / 1024) | round) | signed))"
+    (.footprint | mib) + (if compared and .footDelta != null then " (\(.footDelta | in_mib))"
                           elif .otherMachine then " (other machine)" else "" end);
   def change_cell:
     if .removed then "removed"
@@ -315,7 +333,7 @@ rows($cur) as $rows
   def cells($withJob):
     [marker, (if compiler then "compile" else "test" end)] + (if $withJob then [job_name] else [] end)
     + [task_cell, ((if .removed then .baseline else . end).heapMax | mib), after_cell,
-       (if .removed then "–" else .peakUsed | mib end), (if .removed then "–" else .metaspaceCommitted | mib end),
+       (if .removed then "–" else .peakUsed | mib end), (if .removed then "–" else metaspace_cell end),
        (if .removed then "–" else footprint_cell end), end_cell]
     + (if compared then [(.baseline.peakAfterGc | mib), change_cell] else [] end)
     | "| " + join(" | ") + " |";
@@ -339,7 +357,7 @@ rows($cur) as $rows
       elif $o.state == "nodata" then "No memory report\(link): the tests did not run, or the run's memory report job did not finish."
       else
         ([ "**\(plural(count_of(compiler | not); "test task"))** and **\(plural(count_of(compiler); "compiler"))** in \(plural($cur | length; "job"))",
-           if compared then "📈 \(count_of(.up)) grew by ≥ \($o.notablePercent) % and ≥ \($o.notableKib / 1024 | round) MiB, or needed twice as many full GCs and ≥ \($o.notableFullGcs) more" else empty end,
+           if compared then "📈 \(count_of(.up)) grew in heap after GC, metaspace or full GCs" else empty end,
            if compared and count_of(.down) > 0 then "📉 \(count_of(.down)) shrank as much" else empty end,
            "🔴 \(count_of(.near)) at ≥ \($o.near) % of the heap limit after GC",
            if $ended > 0 then "⚠️ \(plural($ended; "JVM")) ended without their exit record" else empty end,
@@ -393,10 +411,10 @@ Every test JVM that a Gradle \`Test\` task starts, and every compiler daemon tha
 - **Heap limit**: the maximum heap of the JVM, its \`-Xmx\` (\`maxHeapSize\` of a test task; for a compiler, its fork options).
 - **After GC**: the most heap still in use right after a young or full collection, its share of the limit, and the full collections the heap needed (not those asked for with \`System.gc()\`). This is what has to fit below the limit: a JVM runs out of memory when its collections cannot bring it down. 🔴 marks a row at ≥ ${NEAR_LIMIT_PERCENT} % of its limit.
 - **Peak**: the most heap in use at any time, garbage included. It follows how large the collector lets the young generation grow, so it is often close to the limit without any risk, and it varies a lot between runs.
-- **Metaspace**: the memory the JVM took for the classes it loaded. The heap limit does not bound it, so classes that are never unloaded make it grow for as long as the JVM runs.
+- **Metaspace**: the memory the JVM took for the classes it loaded, with its change since the baseline in MiB. The heap limit does not bound it, so classes that are never unloaded make it grow for as long as the JVM runs.
 - **Footprint**: the heap the JVM had taken from the system at its peak plus its metaspace, with its change since the baseline in MiB. It leaves out the code cache, thread stacks, direct buffers and the collector's own structures, so the process is larger still.
 - **At the end**, for a compiler: the heap in use after the last collection of that daemon in the build, and how much of the limit was then free. A log has values only at collections, so this is the value after the last one, and "–" when there was none; nothing forces a collection.
-- **Baseline** and **Change**: the *After GC* of the same row in the same job of the baseline run, and how much it changed, with the full collections of both runs when their number changed. 📈 and 📉 mark a change of the *After GC* or of the *Footprint* of ≥ ${NOTABLE_PERCENT} % and ≥ $(( NOTABLE_KIB / 1024 )) MiB, or of the full collections to at least twice or at most half as many and by ≥ ${NOTABLE_FULL_GCS}; smaller differences are usual between two runs of the same code. The full collections are compared because a JVM at its limit keeps its *After GC* when its tests grow, and needs more full collections instead. A compiler row is compared only when the same compile tasks ran in both runs: when some came from the build cache, or were up to date, in one of them, its daemons did other work. The *Footprint* is compared only when both runs had a machine with the same memory and processors, as a JVM sizes its heap from the memory, and a runner label does not always give a machine of the same size. 🆕 is a test task the baseline job did not have, ➖ one it had that this run does not; a compiler is neither, as its compiles may come from the build cache in one run and not in the other.
+- **Baseline** and **Change**: the *After GC* of the same row in the same job of the baseline run, and how much it changed, with the full collections of both runs when their number changed. 📈 and 📉 mark a change of the *After GC* of ≥ ${NOTABLE_TEST_PERCENT} % and ≥ $(( NOTABLE_TEST_KIB / 1024 )) MiB for a test task and of ≥ ${NOTABLE_PERCENT} % and ≥ $(( NOTABLE_KIB / 1024 )) MiB for a compiler, of the *Metaspace* of ≥ ${NOTABLE_PERCENT} % and ≥ $(( NOTABLE_KIB / 1024 )) MiB, or of the full collections to at least twice or at most half as many and by ≥ ${NOTABLE_FULL_GCS}. Smaller differences are usual between two runs of the same code: in three CI runs of it, the *After GC* of a test task differed by up to hundreds of MiB, mostly in the integration tests of the functional jobs, which run a Grails application, and its *Metaspace* by at most 15 MiB. The full collections are compared because a JVM at its limit keeps its *After GC* when its tests grow, and needs more full collections instead. The *Footprint* shows its change and marks nothing, as the heap a JVM commits follows the collector's sizing, which differs between runs of the same code. A compiler row is compared only when the same compile tasks ran in both runs: when some came from the build cache, or were up to date, in one of them, its daemons did other work. The change of the *Footprint* is shown only when both runs had a machine with the same memory and processors, as a JVM sizes its heap from the memory, and a runner label does not always give a machine of the same size. 🆕 is a test task the baseline job did not have, ➖ one it had that this run does not; a compiler is neither, as its compiles may come from the build cache in one run and not in the other.
 - ⚠️ counts the test JVMs that ended without the summary a JVM logs when it exits: killed (by the system for lack of memory, or at a timeout) or crashed. Their values reach up to the point they ended. A compiler daemon may live on after the build, as a Java compiler daemon does, so it is not counted. ❔ is a task that started no test JVM.
 - **Order**: the rows compared with the baseline come first, the largest increase of the *After GC* first, in MiB and then in percent, so the decreases come last among them; then the rows without a baseline value, those near their limit first. A table cut to fit a comment keeps this order, and lists below it the rows near their limit that the cut left out.
 
@@ -505,8 +523,10 @@ render() {
     fi
     jq -nr --slurpfile cur "$work/cur.json" --slurpfile base "$work/base.json" \
         --argjson o "$(jq -c --argjson near "$NEAR_LIMIT_PERCENT" --argjson pct "$NOTABLE_PERCENT" \
-            --argjson kib "$NOTABLE_KIB" --argjson full "$NOTABLE_FULL_GCS" --argjson dropped "$dropped" \
-            '{heading: "###", title: "Test and compiler memory"} + . + {near: $near, notablePercent: $pct, notableKib: $kib, notableFullGcs: $full, dropped: (if $dropped > 0 then $dropped else 0 end)}
+            --argjson kib "$NOTABLE_KIB" --argjson testPct "$NOTABLE_TEST_PERCENT" --argjson testKib "$NOTABLE_TEST_KIB" \
+            --argjson full "$NOTABLE_FULL_GCS" --argjson dropped "$dropped" \
+            '{heading: "###", title: "Test and compiler memory"} + . + {near: $near, notablePercent: $pct, notableKib: $kib,
+              notableTestPercent: $testPct, notableTestKib: $testKib, notableFullGcs: $full, dropped: (if $dropped > 0 then $dropped else 0 end)}
              | .baselineMissing = (.baselineMissing == "true")' <<< "$opts")" \
         '$cur[0] as $cur | $base[0] as $base | '"$RENDER_JQ"
 }

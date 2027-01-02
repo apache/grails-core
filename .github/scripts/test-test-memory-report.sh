@@ -295,28 +295,28 @@ check "a decrease of 150 MiB is notable" has "$md" '| 📉 | test | `Job A` | `:
 check "its change has a minus sign" has "$md" "−150 MiB (−38 %)"
 check "a task the baseline job did not have is new" has "$md" '| 🆕 | test | `Job A` | `:new:test` |'
 check "a task of the baseline job that this run lacks is removed" has "$md" '| ➖ | test | `Job A` | `:c:test` |'
-check "a footprint that grew by 200 MiB is notable, with its change beside it" has "$md" '| 📈 | test | `Job A` | `:e:test` | 768 MiB | 100 MiB (13 %) | 200 MiB | 100 MiB | 1100 MiB (+200) | – |'
-check "the summary counts the increases" has "$md" "📈 2 grew by ≥ 10 % and ≥ 32 MiB"
+check "a footprint that grew by 200 MiB shows its change and is not marked" has "$md" '|  | test | `:e:test` | 768 MiB | 100 MiB (13 %) | 200 MiB | 100 MiB (±0) | 1100 MiB (+200) | – |'
+check "the summary counts the increases" has "$md" "📈 1 grew in heap after GC, metaspace or full GCs"
 check "the baseline is named with its commit, date and run" has "$md" 'Compared with the run of `0123456789` on `7.0.x` from 2026-12-30 ([run](https://github.com/x/y/actions/runs/5)).'
 check "the commit and run of the report are named" has "$md" 'commit `fedcba9876` ([run](https://github.com/x/y/actions/runs/6))'
 order=$(rows_in_order '📈|📉|🆕|➖')
 check "the compared rows come first, the largest increase first, then the rows without a baseline value ($order)" \
-    test "$order" == ":a:test :e:test :d:test :new:test :c:test "
+    test "$order" == ":a:test :d:test :new:test :c:test "
 
 echo "== Order"
 run_report "$work/base.json" "$(row "Job A" :small:test 100)" "$(row "Job A" :big:test 100)" "$(row "Job A" :tie-low:test 400)" \
     "$(row "Job A" :tie-high:test 200)" "$(row "Job A" :down:test 500)" "$(row "Job A" groovyc 1000 2048 3 3 2200 root compile)" \
     "$(row "Job A" :gone:test 100)"
-run_report "$work/cur.json" "$(row "Job A" :small:test 140)" "$(row "Job A" :big:test 300)" "$(row "Job A" :tie-low:test 450)" \
-    "$(row "Job A" :tie-high:test 250)" "$(row "Job A" :down:test 300)" "$(row "Job A" groovyc 1150 2048 3 3 2400 root compile)" \
+run_report "$work/cur.json" "$(row "Job A" :small:test 170)" "$(row "Job A" :big:test 300)" "$(row "Job A" :tie-low:test 480)" \
+    "$(row "Job A" :tie-high:test 280)" "$(row "Job A" :down:test 300)" "$(row "Job A" groovyc 1150 2048 3 3 2400 root compile)" \
     "$(row "Job A" :fresh-near:test 740)" "$(row "Job A" :fresh:test 50)" "$(row "Job A" :nojvm:test -1 768 0 0)"
 "$report" render --baseline "$work/base.json" "$work/cur.json" > "$md"
 order=$(rows_in_order '[^| ][^|]*')
 check "test and compile rows in one order: by increase in MiB, a tie by percent, then the rest, near the limit first ($order)" \
     test "$order" == ":big:test :x:compileTestGroovy :tie-high:test :tie-low:test :small:test :down:test :fresh-near:test :fresh:test :gone:test :nojvm:test "
 check "a compile row has its kind, its daemons and compiles, the compile at its highest and what it held at the end" \
-    has "$md" '| 📈 | compile | `Job A` | Groovy compiler, 3 daemons, 12 compiles, at its highest while `:x:compileTestGroovy` ran | 2048 MiB | 1150 MiB (56 %) | 1250 MiB | 100 MiB | 2400 MiB (+200) | 1100 MiB in use, 948 MiB free | 1000 MiB | +150 MiB (+15 %) |'
-check "a test row has nothing at the end" has "$md" '| 📈 | test | `Job A` | `:big:test` | 768 MiB | 300 MiB (39 %) | 400 MiB | 100 MiB | 900 MiB (±0) | – |'
+    has "$md" '| 📈 | compile | `Job A` | Groovy compiler, 3 daemons, 12 compiles, at its highest while `:x:compileTestGroovy` ran | 2048 MiB | 1150 MiB (56 %) | 1250 MiB | 100 MiB (±0) | 2400 MiB (+200) | 1100 MiB in use, 948 MiB free | 1000 MiB | +150 MiB (+15 %) |'
+check "a test row has nothing at the end" has "$md" '| 📈 | test | `Job A` | `:big:test` | 768 MiB | 300 MiB (39 %) | 400 MiB | 100 MiB (±0) | 900 MiB (±0) | – |'
 run_report "$work/cur2.json" "$(row "Job A" :small:test 140)"
 "$report" render --baseline "$work/base.json" "$work/cur2.json" > "$md"
 check "a compiler missing from a run is not a removed row, as its compiles may have come from the build cache" lacks "$md" "Groovy compiler"
@@ -391,7 +391,7 @@ check "2 → 3 full GCs of two runs of the same code are not notable" has "$md" 
 check "0 → 2 full GCs of a compiler in two runs of the same code are not notable" has "$md" '| 🔴 | compile | `Job A` | Java compiler'
 check "a changed count of full GCs is in the change, also when the change is not notable" has "$md" '| 767 MiB | ±0 MiB (±0 %), 13 → 10 full GCs |'
 check "the summary counts the rows that needed more full GCs as grown" \
-    has "$md" "📈 4 grew by ≥ 10 % and ≥ 32 MiB, or needed twice as many full GCs and ≥ 3 more"
+    has "$md" "📈 4 grew in heap after GC, metaspace or full GCs"
 check "and those that needed fewer as shrunk" has "$md" "📉 1 shrank as much"
 check "the legend says how full GCs are compared, and why" bash -c "'$report' legend | grep -qF 'or of the full collections to at least twice or at most half as many and by ≥ 3' \
     && '$report' legend | grep -qF 'a JVM at its limit keeps its *After GC* when its tests grow, and needs more full collections instead'"
@@ -428,21 +428,60 @@ check "a compiler that ran other compiles in the baseline is not compared" \
 check "its change says why" has "$md" '| 1878 MiB | not compared: other compiles ran |'
 check "nor is its footprint" has "$md" '| 1314 MiB | 154 MiB in use, 1894 MiB free |'
 check "a compiler that ran the same compiles is compared" has "$md" '| 405 MiB | −2 MiB (±0 %) |'
-check "a footprint on a machine of another size is not compared" has "$md" '|  | test | `:grails-datastore-core:test` | 768 MiB | 45 MiB (6 %) | 145 MiB | 100 MiB | 157 MiB (other machine) |'
+check "a footprint on a machine of another size shows no change" has "$md" '|  | test | `:grails-datastore-core:test` | 768 MiB | 45 MiB (6 %) | 145 MiB | 100 MiB (±0) | 157 MiB (other machine) |'
 check "the heap after GC is, on a machine of another size too" has "$md" '| 📈 | test | `Job A` | `:machine-after:test` |'
-check "a footprint is compared when a run did not log its machine" has "$md" '| 📈 | test | `Job A` | `:machine-unknown:test` |'
-check "nothing else is marked" test "$(grep -cE '^\| [^| ]' "$md")" -eq 2
+check "a footprint shows its change when a run did not log its machine" has "$md" '|  | test | `:machine-unknown:test` | 768 MiB | 100 MiB (13 %) | 200 MiB | 100 MiB (±0) | 1100 MiB (+200) |'
+check "nothing else is marked" test "$(grep -cE '^\| [^| ]' "$md")" -eq 1
 run_report "$work/base.json" "$(MACHINE="3 7" row "Job A" :grails-datastore-core:test 37 768 1 1 268)"
 run_report "$work/cur.json" "$(MACHINE="3 7" row "Job A" :grails-datastore-core:test 45 768 1 1 157)"
 "$report" render --baseline "$work/base.json" "$work/cur.json" > "$md"
-check "the same footprints on machines of the same size are compared" has "$md" '| 📉 | test | `Job A` | `:grails-datastore-core:test` | 768 MiB | 45 MiB (6 %) | 145 MiB | 100 MiB | 157 MiB (−111) |'
+check "the same footprints on machines of the same size show their change" has "$md" '|  | test | `:grails-datastore-core:test` | 768 MiB | 45 MiB (6 %) | 145 MiB | 100 MiB (±0) | 157 MiB (−111) |'
 run_report "$work/base.json" "$(COMPILES_ID=146 row "Job A" groovyc 204 2048 13 13 1314 root compile)"
 run_report "$work/cur.json" "$(COMPILES_ID=320 row "Job A" groovyc 1878 2048 8 8 2607 root compile)"
 "$report" render --baseline "$work/base.json" "$work/cur.json" > "$md"
 check "a compiler whose heap grew ninefold with other compiles is not marked, but near its limit it still is" \
     has "$md" '| 🔴 | compile | `Job A` | Groovy compiler, 8 daemons, 12 compiles'
 check "the legend says what is compared only when comparable" bash -c "'$report' legend | grep -qF 'A compiler row is compared only when the same compile tasks ran in both runs' \
-    && '$report' legend | grep -qF 'The *Footprint* is compared only when both runs had a machine with the same memory and processors'"
+    && '$report' legend | grep -qF 'The change of the *Footprint* is shown only when both runs had a machine with the same memory and processors'"
+
+echo "== What marks a change"
+# Rows measured in CI runs of the same code, and growth from a measured value. A footprint changes between runs of the
+# same code on one machine: :grails-web-common:test committed 469 MiB in one run and 618 MiB in another. The heap after
+# GC of a test task too: :grails-gsp-core:test left 270 and 316 MiB in two runs, and 250 and 318 MiB in two others. The
+# metaspace of a test task changed by at most 15 MiB, from 118 to 133 MiB for :grails-core:test on macOS. A Groovy
+# compiler that ran the same compiles in two runs left 334 MiB after GC in one of them.
+marking_rows() {
+    MACHINE="4 16" row "Job A" :grails-web-common:test 45 768 1 1 "$1"
+    row "Job A" :grails-gsp-core:test "$2"
+    row "Job A" :gsp-rerun:test "$3"
+    row "Job A" :compiler-sized:test "$4"
+    row "Job A" groovyc "$4" 2048 4 4 1100 root compile
+}
+# The metaspace of two rows, from the measured 118 MiB: one as far off as two runs of the same code were, one grown.
+jq -c '(.task.metaspaceCommitted) = (118 * 1024)' <<< "$(row "Job A" :metaspace-noise:test 100)" > "$work/meta-base-noise.json"
+jq -c '(.task.metaspaceCommitted) = (133 * 1024)' <<< "$(row "Job A" :metaspace-noise:test 100)" > "$work/meta-cur-noise.json"
+jq -c '(.task.metaspaceCommitted) = (118 * 1024)' <<< "$(row "Job A" :metaspace-grew:test 100)" > "$work/meta-base-grew.json"
+jq -c '(.task.metaspaceCommitted) = (151 * 1024)' <<< "$(row "Job A" :metaspace-grew:test 100)" > "$work/meta-cur-grew.json"
+mapfile -t lines < <(marking_rows 469 270 250 334)
+run_report "$work/base.json" "${lines[@]}" "$(cat "$work/meta-base-noise.json")" "$(cat "$work/meta-base-grew.json")"
+mapfile -t lines < <(marking_rows 618 316 318 368)
+run_report "$work/cur.json" "${lines[@]}" "$(cat "$work/meta-cur-noise.json")" "$(cat "$work/meta-cur-grew.json")"
+"$report" render --baseline "$work/base.json" "$work/cur.json" > "$md"
+check "a footprint that grew by 149 MiB (32 %) on one machine is shown and not marked" \
+    has "$md" '|  | test | `:grails-web-common:test` | 768 MiB | 45 MiB (6 %) | 145 MiB | 100 MiB (±0) | 618 MiB (+149) |'
+check "a test task's heap after GC 46 MiB (17 %) higher is not marked" has "$md" '|  | test | `:grails-gsp-core:test` | 768 MiB | 316 MiB (41 %) |'
+check "one 68 MiB (27 %) higher is" has "$md" '| 📈 | test | `Job A` | `:gsp-rerun:test` | 768 MiB | 318 MiB (41 %) |'
+check "a compiler's heap after GC 34 MiB (10 %) higher still is" has "$md" '| 📈 | compile | `Job A` | Groovy compiler, 4 daemons, 12 compiles'
+check "the same growth of a test task is not" has "$md" '|  | test | `:compiler-sized:test` | 768 MiB | 368 MiB (48 %) |'
+check "a metaspace 15 MiB (13 %) larger, as between runs of the same code, is not marked" has "$md" '|  | test | `:metaspace-noise:test` | 768 MiB | 100 MiB (13 %) | 200 MiB | 133 MiB (+15) |'
+check "one 33 MiB (28 %) larger is" has "$md" '| 📈 | test | `Job A` | `:metaspace-grew:test` | 768 MiB | 100 MiB (13 %) | 200 MiB | 151 MiB (+33) |'
+check "the summary counts those three" has "$md" "📈 3 grew in heap after GC, metaspace or full GCs"
+run_report "$work/cur.json" "$(cat "$work/meta-base-grew.json")"
+run_report "$work/base.json" "$(cat "$work/meta-cur-grew.json")"
+"$report" render --baseline "$work/base.json" "$work/cur.json" > "$md"
+check "a metaspace 33 MiB smaller is a decrease" has "$md" '| 📉 | test | `Job A` | `:metaspace-grew:test` |'
+check "the legend gives the limits of each" bash -c "'$report' legend | grep -qF 'a change of the *After GC* of ≥ 20 % and ≥ 64 MiB for a test task and of ≥ 10 % and ≥ 32 MiB for a compiler, of the *Metaspace* of ≥ 10 % and ≥ 32 MiB' \
+    && '$report' legend | grep -qF 'The *Footprint* shows its change and marks nothing'"
 
 echo "== Several jobs"
 run_report "$work/base.json" "$(row "Linux" :a:test 100)" "$(row "Windows" :a:test 100)" "$(row "macOS" :a:test 100)"
