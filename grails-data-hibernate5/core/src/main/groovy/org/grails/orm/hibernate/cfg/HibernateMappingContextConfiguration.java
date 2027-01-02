@@ -75,7 +75,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeansException;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationContextAware;
-import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.core.io.support.ResourcePatternResolver;
@@ -143,8 +142,7 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
     public void setApplicationContext(ApplicationContext applicationContext) throws BeansException {
         resourcePatternResolver = ResourcePatternUtils.getResourcePatternResolver(applicationContext);
         // records a session factory built in the background, and the waits for it, with the start of the context
-        applicationStartup = applicationContext instanceof ConfigurableApplicationContext configurable ?
-                configurable.getApplicationStartup() : ApplicationStartup.DEFAULT;
+        applicationStartup = BackgroundStartupSteps.of(applicationContext);
         String dsName = ConnectionSource.DEFAULT.equals(dataSourceName) ?
                 Settings.SETTING_DATASOURCE :
                 Settings.SETTING_DATASOURCE + "_" + dataSourceName;

@@ -61,12 +61,14 @@ final class BackgroundStartupSteps {
     }
 
     /**
-     * The application startup of the given application context, or one that records nothing when it is none.
+     * The application startup of the given application context, or one that records nothing when it is none, or has
+     * none.
      */
     static ApplicationStartup of(Object applicationContext) {
-        applicationContext instanceof ConfigurableApplicationContext ?
+        ApplicationStartup startup = applicationContext instanceof ConfigurableApplicationContext ?
                 ((ConfigurableApplicationContext) applicationContext).applicationStartup :
-                ApplicationStartup.DEFAULT
+                null
+        startup ?: ApplicationStartup.DEFAULT
     }
 
     /** Whether anything records the start the given application startup records. */
