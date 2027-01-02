@@ -20,6 +20,8 @@ package grails.boot.config
 
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 import groovy.transform.CompileStatic
 
@@ -127,6 +129,36 @@ class ParallelClassScanSpec extends Specification {
             scanThreads().empty
     }
 
+    @Unroll
+    void 'with the setting, the thread that starts the application reads the class files, and a line says why, when the application #how'() {
+        given:
+            ParallelScanClassLoader loader = new ParallelScanClassLoader()
+            SpringProperties.setProperty(flag, 'true')
+            LogCapture log = new LogCapture(ParallelClassScan, Level.INFO)
+
+        when:
+            AnnotationConfigApplicationContext context = start(loader, APPLICATION, 'ParallelScanApplication', PARALLEL_SCAN)
+
+        then: 'the artefact classes were loaded by the starting thread, and no thread of the scan was started'
+            LOADED_ARTEFACTS.every { String name -> loader.loadedBy(name) == Thread.currentThread().name }
+            ParallelScanRecorder.scanThreadsSeen.empty
+            scanThreads().empty
+            registration(context).artefacts.Service.size() == 6
+
+        and:
+            log.events*.formattedMessage == [
+                    "${Settings.CLASS_SCAN_PARALLEL} is on, but no thread of its own reads the class files of the application: ${why}".toString()]
+
+        cleanup:
+            log?.close()
+            SpringProperties.setProperty(flag, null)
+
+        where:
+            how                                                    | flag                                | why
+            'is processed ahead of time'                           | AbstractAotProcessor.AOT_PROCESSING | 'the application is being processed ahead of time'
+            'runs on the bean definitions generated ahead of time' | AotDetector.AOT_ENABLED             | 'the application runs on the bean definitions generated ahead of time'
+    }
+
     void 'with #description, the application registers the same artefacts in the same order, and the same bean definitions, as without'() {
         given: 'the same classes for both starts, so that the order of the sets they are found in is the same'
             ParallelScanClassLoader loader = new ParallelScanClassLoader()
@@ -232,7 +264,7 @@ class ParallelClassScanSpec extends Specification {
     }
 
     void 'a start that fails while the class files are read stops the threads that read them'() {
-        given: 'class files that take a while to load, and a plugin that fails to load'
+        given: 'class files that take a while to load, and a plugin that fails to load once a thread of the scan loads one'
             ParallelScanClassLoader loader = new ParallelScanClassLoader([] as Set<String>, 20)
             Class<?> failingPlugin = pluginClass(loader, '''
                 class ParallelScanFailingGrailsPlugin extends grails.plugins.Plugin {
@@ -240,6 +272,11 @@ class ParallelClassScanSpec extends Specification {
                     static boolean discovered
                     ParallelScanFailingGrailsPlugin() {
                         if (discovered) {
+                            // the plugins are loaded right after the scan starts, long before its threads have listed the
+                            // class files, so the start is failed only once one of them is loading a class
+                            if (!grails.boot.config.ParallelScanRecorder.awaitScanThreadLoading()) {
+                                throw new IllegalStateException('no thread of the scan began to load a class')
+                            }
                             throw new IllegalStateException('the plugin fails to load on purpose')
                         }
                         discovered = true
@@ -254,7 +291,7 @@ class ParallelClassScanSpec extends Specification {
             Throwable failure = thrown()
             causes(failure).any { Throwable cause -> cause.message == 'the plugin fails to load on purpose' }
 
-        and: 'the scan had started, and none of its threads is left'
+        and: 'the thread that was loading a class finished it, and none of the threads is left'
             !ParallelScanRecorder.scanThreadsSeen.empty
             scanThreads().empty
     }
@@ -285,36 +322,6 @@ class ParallelClassScanSpec extends Specification {
                 step.name == StartupTask.WAIT_STEP && tag(step, StartupTask.DESCRIPTION_TAG) == ParallelClassScan.DESCRIPTION &&
                         tag(step, StartupTask.THREAD_TAG) == Thread.currentThread().name
             }
-    }
-
-    @Unroll
-    void 'with the setting, the thread that starts the application reads the class files, and a line says why, when the application #how'() {
-        given:
-            ParallelScanClassLoader loader = new ParallelScanClassLoader()
-            SpringProperties.setProperty(flag, 'true')
-            LogCapture log = new LogCapture(ParallelClassScan, Level.INFO)
-
-        when:
-            AnnotationConfigApplicationContext context = start(loader, APPLICATION, 'ParallelScanApplication', PARALLEL_SCAN)
-
-        then: 'the artefact classes were loaded by the starting thread, and no thread of the scan was started'
-            LOADED_ARTEFACTS.every { String name -> loader.loadedBy(name) == Thread.currentThread().name }
-            ParallelScanRecorder.scanThreadsSeen.empty
-            scanThreads().empty
-            registration(context).artefacts.Service.size() == 6
-
-        and:
-            log.events*.formattedMessage == [
-                    "${Settings.CLASS_SCAN_PARALLEL} is on, but no thread of its own reads the class files of the application: ${why}".toString()]
-
-        cleanup:
-            log?.close()
-            SpringProperties.setProperty(flag, null)
-
-        where:
-            how                                                    | flag                                | why
-            'is processed ahead of time'                           | AbstractAotProcessor.AOT_PROCESSING | 'the application is being processed ahead of time'
-            'runs on the bean definitions generated ahead of time' | AotDetector.AOT_ENABLED             | 'the application runs on the bean definitions generated ahead of time'
     }
 
     /**
@@ -405,7 +412,26 @@ final class ParallelScanRecorder {
 
     static final List<String> scanThreadsSeen = new CopyOnWriteArrayList<String>()
 
+    /** Counted down when a thread of the scan begins to load a class. */
+    private static volatile CountDownLatch scanThreadLoading = new CountDownLatch(1)
+
     private ParallelScanRecorder() {
+    }
+
+    /** Records that the current thread begins to load a class, when it is a thread of the scan. */
+    static void loading() {
+        if (Thread.currentThread().name.startsWith(ParallelClassScan.THREAD_NAME_PREFIX)) {
+            scanThreadLoading.countDown()
+        }
+    }
+
+    /**
+     * Waits until a thread of the scan begins to load a class, for at most thirty seconds.
+     *
+     * @return whether one did
+     */
+    static boolean awaitScanThreadLoading() {
+        scanThreadLoading.await(30, TimeUnit.SECONDS)
     }
 
     static void initialized(String what) {
@@ -425,6 +451,7 @@ final class ParallelScanRecorder {
     static void clear() {
         INITIALIZED.clear()
         scanThreadsSeen.clear()
+        scanThreadLoading = new CountDownLatch(1)
     }
 }
 
@@ -481,6 +508,7 @@ class ParallelScanClassLoader extends ClassLoader {
                 finally {
                     classFile.close()
                 }
+                ParallelScanRecorder.loading()
                 if (millisPerClass > 0) {
                     Thread.sleep(millisPerClass)
                 }
