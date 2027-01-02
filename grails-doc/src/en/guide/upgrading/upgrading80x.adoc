@@ -5867,11 +5867,12 @@ On Hibernate 7, a subquery in a `where` query that compares a property with an a
 root alias, written `id == t.club` inside `Team.where { def t = Team ... }`, dropped that comparison up to 8.0.2, so the
 enclosing query returned rows it should not have. It now restricts them, as on Grails 7. The form that names the
 identifier of the association, `exists(Club.where { id == t.club.id }.property('name'))`, is a different case: it threw
-on 8.0.0, and it now runs and restricts. The old result of `id == t.club` contradicted the query, so there is nothing to
+up to 8.0.2, and it now runs and restricts, on Hibernate 5 also in an aggregate subquery such as
+`rank > avg(rank).of { club.id == t.club.id }`. The old result of `id == t.club` contradicted the query, so there is nothing to
 keep it for; an application that relied on the extra rows adds them back with an explicit `or` in the enclosing query.
 
 A name that a `where` query declares as an alias for the queried class, `def t = Team`, is known to that query and to the
-subqueries inside it, and to no other. A variable of the same name in another method of the class, or in a sibling query,
+subqueries inside it, and to a query derived from it, as in `base.where { ... }`, and to no other. A variable of the same name in another method of the class, or in a sibling query,
 is a variable: `t.author.name` in it is the value of a map the method holds, and not a path through an alias.
 
 A detached criteria that declares an alias for the queried class, such as `new DetachedCriteria(Book, 'b')`, also
@@ -5879,6 +5880,9 @@ resolves a property named through the alias outside a subquery, as in `eq('b.tit
 or a projection of `b.title`, also for the `totalCount` of a paged list. Up to 8.0.2 these failed. When the alias is also the name of
 a property, that name, and a path through that property, still mean the property. `updateAll` and
 `deleteAll` do not accept the alias.
+
+The in-memory datastore cannot follow an association in a property comparison: `name != t.club.name` threw up to 8.0.2
+and still throws there, now an `UnsupportedOperationException`.
 
 ==== Functions in Where Queries on Hibernate 7
 

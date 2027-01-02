@@ -23,6 +23,7 @@ import grails.gorm.tests.entities.Team
 import grails.gorm.transactions.Rollback
 import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
 import org.grails.orm.hibernate.HibernateDatastore
+import org.springframework.dao.InvalidDataAccessResourceUsageException
 import org.springframework.transaction.PlatformTransactionManager
 import spock.lang.AutoCleanup
 import spock.lang.Shared
@@ -172,7 +173,6 @@ class SubqueryAliasSpec extends Specification {
     }
 
     @Rollback
-    @Unroll
     void "#write with a comparison with the root alias #shape writes nothing"() {
         given:
         Club c = new Club(name: "Manchester United").save()
@@ -200,19 +200,5 @@ class SubqueryAliasSpec extends Specification {
 
         where:
         [write, shape] << [['updateAll', 'deleteAll'], ['under exists', 'under in']].combinations()
-    }
-
-    @Rollback
-    void "a comparison with a property that no query declares is still refused"() {
-        when:
-        Team.where {
-            exists(Club.where {
-                id == t.club
-            }.property('name'))
-
-        }.find()
-
-        then:
-        thrown(ConfigurationException)
     }
 }

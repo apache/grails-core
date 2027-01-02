@@ -342,6 +342,13 @@ public abstract class AbstractHibernateQuery extends Query {
         }
     }
 
+    String getRootAlias() {
+        if (criteria != null) {
+            return criteria.getAlias();
+        }
+        return detachedCriteria != null ? detachedCriteria.getAlias() : null;
+    }
+
     protected String getCurrentAlias() {
         if (alias != null) {
             return alias;

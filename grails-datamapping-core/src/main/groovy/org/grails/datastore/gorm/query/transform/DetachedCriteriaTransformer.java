@@ -162,6 +162,10 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
     protected Map<String, ClassNode> detachedCriteriaVariables = new HashMap<>();
     protected Map<String, Object> aliases = new HashMap<>();
+    // the aliases that the where query held by a variable or field declares, for the queries derived from it
+    private final Map<String, Map<String, Object>> aliasesOfVariables = new HashMap<>();
+    private final Map<String, Map<String, Object>> aliasesOfFields = new HashMap<>();
+    private Map<String, Object> declaredAliases;
     protected Map<String, ClassNode> staticDetachedCriteriaVariables = new HashMap<>();
     protected Set<Expression> aliasExpressions = new HashSet<>();
     protected ClassNode currentClassNode;
@@ -206,6 +210,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             detachedCriteriaVariables.clear();
             aliases.clear();
             aliasExpressions.clear();
+            aliasesOfVariables.clear();
+            aliasesOfFields.clear();
             rewrittenClosures.clear();
         }
     }
@@ -219,13 +225,14 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             // an alias belongs to the method that declares it: a later method may use the same name for a local variable
             aliases.clear();
             aliasExpressions.clear();
+            aliasesOfVariables.clear();
         }
     }
 
     @Override
     public void visitField(FieldNode node) {
         try {
-            visitFieldNode(node);
+            recordDeclaredAliases(aliasesOfFields, node.getName(), () -> visitFieldNode(node));
         } finally {
             // an alias belongs to the field that declares it, as to the method: fields are visited before methods
             aliases.clear();
@@ -297,7 +304,12 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
     @Override
     public void visitDeclarationExpression(DeclarationExpression expression) {
-        inAliasScope(() -> visitDeclarationExpressionInScope(expression));
+        Runnable visit = () -> inAliasScope(() -> visitDeclarationExpressionInScope(expression));
+        if (expression.getLeftExpression() instanceof VariableExpression variable) {
+            recordDeclaredAliases(aliasesOfVariables, variable.getName(), visit);
+        } else {
+            visit.run();
+        }
     }
 
     private void visitDeclarationExpressionInScope(DeclarationExpression expression) {
@@ -485,6 +497,41 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         }
     }
 
+    private void declareAlias(String name, Object type) {
+        aliases.put(name, type);
+        if (declaredAliases != null) {
+            declaredAliases.put(name, type);
+        }
+    }
+
+    private void recordDeclaredAliases(Map<String, Map<String, Object>> aliasesByName, String name, Runnable visit) {
+        Map<String, Object> enclosing = declaredAliases;
+        Map<String, Object> declared = new HashMap<>();
+        declaredAliases = declared;
+        try {
+            visit.run();
+        } finally {
+            declaredAliases = enclosing;
+        }
+        if (!declared.isEmpty()) {
+            aliasesByName.put(name, declared);
+        }
+    }
+
+    /**
+     * Makes the aliases of the where query held by a variable or field known to a query derived from it.
+     */
+    private void inheritAliases(String name) {
+        Map<String, Object> inherited = aliasesOfVariables.containsKey(name) ?
+                aliasesOfVariables.get(name) : aliasesOfFields.get(name);
+        if (inherited != null) {
+            aliases.putAll(inherited);
+            if (declaredAliases != null) {
+                declaredAliases.putAll(inherited);
+            }
+        }
+    }
+
     @Override
     public void visitMethodCallExpression(MethodCallExpression call) {
         inAliasScope(() -> visitMethodCallExpressionInScope(call));
@@ -506,6 +553,9 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                 VariableExpression var = (VariableExpression) objectExpression;
                 String varName = var.getName();
 
+                if (isCandidateWhereMethod(method, arguments)) {
+                    inheritAliases(varName);
+                }
                 ClassNode varType = detachedCriteriaVariables.get(varName);
                 if (varType != null && isCandidateWhereMethod(method, arguments)) {
                     this.currentClassNode = varType;
@@ -728,7 +778,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                     if (currentClassNode.equals(classExpression.getType())) {
                         ArgumentListExpression arguments = new ArgumentListExpression();
                         String aliasName = leftExpression.getText();
-                        aliases.put(aliasName, currentClassNode);
+                        declareAlias(aliasName, currentClassNode);
                         arguments.addExpression(new ConstantExpression(aliasName));
                         MethodCallExpression setAliasMethodCall = new MethodCallExpression(new VariableExpression("this"), "setAlias", arguments);
                         newCode.addStatement(new ExpressionStatement(setAliasMethodCall));
@@ -741,7 +791,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         ArgumentListExpression arguments = new ArgumentListExpression();
                         arguments.addExpression(new ConstantExpression(referencedProperty));
                         String aliasName = leftExpression.getText();
-                        aliases.put(aliasName, referencedProperty);
+                        declareAlias(aliasName, referencedProperty);
                         arguments.addExpression(new ConstantExpression(aliasName));
                         MethodCallExpression createAliasMethodCall = new MethodCallExpression(new VariableExpression("this"), "createAlias", arguments);
                         newCode.addStatement(new ExpressionStatement(createAliasMethodCall));
@@ -1287,7 +1337,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                 ArgumentListExpression arguments = (ArgumentListExpression) aggregateMethodCall.getArguments();
                 if (arguments.getExpressions().size() == 1 && arguments.getExpression(0) instanceof ClosureExpression) {
                     ClosureExpression ce = (ClosureExpression) arguments.getExpression(0);
-                    transformClosureExpression(this.currentClassNode, ce);
+                    inAliasScope(() -> transformClosureExpression(this.currentClassNode, ce));
                     aggregateMethodCall = (MethodCallExpression) aggregateMethodCall.getObjectExpression();
 
                     aggregateFunctionName = AGGREGATE_FUNCTIONS.get(aggregateMethodCall.getMethodAsString());

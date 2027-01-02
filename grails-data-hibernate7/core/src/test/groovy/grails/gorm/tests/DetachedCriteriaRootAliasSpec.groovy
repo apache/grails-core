@@ -38,6 +38,35 @@ class DetachedCriteriaRootAliasSpec extends HibernateGormDatastoreSpec {
         manager.registerDomainClasses(RaClub, RaTeam, RaPlayer)
     }
 
+    void "a path of the subquery's own association keeps meaning it when the enclosing alias has the same name"() {
+        given:
+        createTeams()
+
+        when:
+        List<String> names = RaTeam.where {
+            def team = RaTeam
+            id in RaPlayer.where { name == 'one' }.property('team.id')
+        }.list()*.name
+
+        then:
+        names == ['Alpha']
+    }
+
+    void "a where query derived from one that declares an alias can still use it"() {
+        given:
+        createTeams()
+        def base = RaTeam.where {
+            def t = RaTeam
+            name != 'x'
+        }
+
+        when:
+        List<String> names = base.where { name == t.nickname }.list()*.name
+
+        then:
+        names == ['Alpha']
+    }
+
     private void createTeams() {
         RaClub north = new RaClub(name: 'North').save(failOnError: true)
         RaClub south = new RaClub(name: 'South').save(failOnError: true)

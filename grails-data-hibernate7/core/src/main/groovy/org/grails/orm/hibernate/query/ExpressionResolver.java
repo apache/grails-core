@@ -152,16 +152,18 @@ public class ExpressionResolver {
     }
 
     /**
-     * The property of the entity of this scope that an alias or join of an enclosing query would hide, or
-     * {@code null} when no enclosing query has an alias or join of the name, or the entity has no such property.
+     * The property path of the entity of this scope that an alias or join of an enclosing query would hide, or
+     * {@code null} when no enclosing query has an alias or join of the first name of the path, or the entity has no
+     * such path.
      */
-    private Path<?> ownPropertyHidden(String name) {
-        if (name.contains(".") || aliasRegistry.isOwnDefined(name) || aliasRegistry.isOwnRealized(name) ||
-                joinTracker.getOwnJoin(name) != null) {
+    private Path<?> ownPropertyHidden(String path) {
+        int dot = path.indexOf('.');
+        String name = dot < 0 ? path : path.substring(0, dot);
+        if (aliasRegistry.isOwnDefined(name) || aliasRegistry.isOwnRealized(name) || joinTracker.getOwnJoin(name) != null) {
             return null;
         }
         boolean inherited = aliasRegistry.isDefined(name) || aliasRegistry.hasRealized(name) || joinTracker.getJoin(name) != null;
-        return inherited ? getPath(joinTracker.getRoot(), name) : null;
+        return inherited ? getPath(joinTracker.getRoot(), path) : null;
     }
 
     /**
@@ -205,7 +207,7 @@ public class ExpressionResolver {
         int first = 0;
         HibernateAlias definition = aliasRegistry.getDefinition(tokens[0]);
         // a path of the queried class stays that path when its first name is also the alias of the root, as in resolve
-        if (!isRootAliasAndPath(cleanPath) &&
+        if (!isRootAliasAndPath(cleanPath) && ownPropertyHidden(cleanPath) == null &&
                 (definition != null && definition.explicit() || definition == null && aliasRegistry.hasRealized(tokens[0]))) {
             if (!(resolveFromAlias(tokens[0], null) instanceof From<?, ?> aliased)) {
                 return resolve(path);

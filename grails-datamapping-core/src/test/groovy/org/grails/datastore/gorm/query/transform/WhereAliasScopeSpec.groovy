@@ -168,9 +168,37 @@ class ${name}Book {
         callsIn(queries, 'second').contains('eq')
         !callsIn(queries, 'second').contains('eqProperty')
     }
+
+    void "an alias declared in an aggregate closure is not known to the next aggregate"() {
+        given:
+        ClassNode queries = compile('''
+    def run() {
+        BOOK.where {
+            id == max(id).of { def t = BOOK; title == 'a' } || id == min(id).of {
+                Map t = [other: [title: 'b']]
+                title == t.other.title
+            }
+        }
+    }
 ''')
 
         expect: 'the second aggregate compares with the value of its map'
         callsIn(queries, 'run').count('eqProperty') == 0
+    }
+
+    void "a where query derived from a variable keeps the aliases that the variable's query declares"() {
+        given:
+        ClassNode queries = compile('''
+    def run() {
+        def base = BOOK.where {
+            def t = BOOK
+            title != 'x'
+        }
+        base.where { title == t.title }
+    }
+''')
+
+        expect:
+        callsIn(queries, 'run').count('eqProperty') == 1
     }
 }
