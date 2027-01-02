@@ -720,6 +720,36 @@ class WhereQueryFunctionsSpec extends HibernateGormDatastoreSpec {
         build = row[1]
     }
 
+    @Unroll
+    void "#write with a function beside a != null writes nothing, as a query reads it as is not null: #shape"() {
+        given:
+        seedEntities()
+        session.clear()
+        String none = null
+        DetachedCriteria<WhereQueryFunctionEntity> criteria = build(none)
+
+        when:
+        write == 'updateAll' ? criteria.updateAll(amount: 7) : criteria.deleteAll()
+
+        then:
+        thrown(ConfigurationException)
+        session.clear()
+        WhereQueryFunctionEntity.list()*.name.sort() == ['a', 'b', 'c', 'd']
+        WhereQueryFunctionEntity.countByAmount(7) == 0
+
+        where:
+        [write, row] << [['updateAll', 'deleteAll'], [
+                ['in a negated subquery', { String value -> negatedSubquery(new Query.NotEquals('name', value)) }],
+                ['beside the function', { String value ->
+                    DetachedCriteria<WhereQueryFunctionEntity> matching = criteriaOf(new FunctionCallingCriterion('upper', new Query.Equals('name', 'A')))
+                    matching.add(new Query.NotEquals('label', value))
+                    matching
+                }]
+        ]].combinations()
+        shape = row[0]
+        build = row[1]
+    }
+
     private static DetachedCriteria<WhereQueryFunctionEntity> negatedSubquery(Query.Criterion restriction) {
         DetachedCriteria<WhereQueryFunctionEntity> matching = new DetachedCriteria<>(WhereQueryFunctionEntity)
         matching.add(restriction)

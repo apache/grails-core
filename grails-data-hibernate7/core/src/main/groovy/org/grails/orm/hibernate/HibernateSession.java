@@ -613,7 +613,9 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             return in.getValues().stream().anyMatch(Objects::isNull);
         }
         return criterion instanceof Query.PropertyCriterion comparison && comparison.getValue() == null &&
-                (criterion instanceof Query.Equals || criterion instanceof Query.IdEquals ||
+                // a query reads != null as is not null, which a statement does not
+                (criterion instanceof Query.Equals || criterion instanceof Query.NotEquals ||
+                        criterion instanceof Query.IdEquals ||
                         criterion instanceof Query.GreaterThan || criterion instanceof Query.GreaterThanEquals ||
                         criterion instanceof Query.LessThan || criterion instanceof Query.LessThanEquals ||
                         criterion instanceof Query.Like);
