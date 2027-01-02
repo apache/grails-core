@@ -41,7 +41,7 @@ NOTE: The specified `TenantResolver` will also need to implement the link:../api
 
 ==== Mapping Domain Classes
 
-Like the other forms of multi-tenancy you then need to implement the link:../api/grails/gorm/MultiTenant.html[MultiTenant] trait in the domain classes that are multi-tenant. In addition, you also need to specify a discriminator column. The default discriminator column is called `tenantId`, for example:
+Implement the link:../api/grails/gorm/MultiTenant.html[MultiTenant] trait in each multi-tenant domain class. By default, GORM uses the `tenantId` property as the discriminator.
 
 
 [source,groovy]
@@ -52,7 +52,7 @@ class Book implements MultiTenant<Book> {
 }
 ----
 
-The tenant identifier can have a different property name or type, but it must map to a single column with the default column name for that property. This also applies to custom Hibernate `UserType` mappings. For example:
+The tenant identifier can have a different property name or type. It must map to a single column, including when you use a custom Hibernate `UserType`. The tenant filter uses the column Hibernate maps to the property. In this example, queries filter books by `publisher_code`.
 
 [source,groovy]
 ----
@@ -61,10 +61,13 @@ class Book implements MultiTenant<Book> {
     String title
 
     static mapping = {
-        tenantId name:'publisher'
+        tenantId name: 'publisher'
+        publisher column: 'publisher_code'
     }
 }
 ----
+
+If you omit the `publisher column:` mapping, Hibernate uses the default column name unless another mapping, such as a wildcard (`'*'`), supplies the column. An inherited tenant identifier uses the column mapped by the class that declares it.
 
 ==== Querying and Caveats
 

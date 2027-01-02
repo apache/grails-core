@@ -484,8 +484,13 @@ public class GrailsDomainBinder implements MetadataContributor {
 
         final boolean isManyToMany = property instanceof ManyToMany;
         if (referenced != null && referenced.isMultiTenant()) {
-            String filterCondition = getMultiTenantFilterCondition(sessionFactoryBeanName, referenced);
-            if (filterCondition != null) {
+            TenantId tenantId = referenced.getTenantId();
+            if (tenantId != null) {
+                PersistentClass target = (PersistentClass) persistentClasses.get(referenced.getName());
+                if (target == null) {
+                    throw new MappingException("Association references unmapped class: " + referenced.getName());
+                }
+                String filterCondition = getMultiTenantFilterCondition(getProperty(target, tenantId.getName()));
                 if (isManyToMany || isUnidirectionalOneToMany(property)) {
                     collection.addManyToManyFilter(GormProperties.TENANT_IDENTITY, filterCondition, true, Collections.emptyMap(), Collections.emptyMap());
                 } else {
@@ -560,15 +565,10 @@ public class GrailsDomainBinder implements MetadataContributor {
         }
     }
 
-    private String getMultiTenantFilterCondition(String sessionFactoryBeanName, PersistentEntity referenced) {
-        TenantId tenantId = referenced.getTenantId();
-        if (tenantId != null) {
-            String defaultColumnName = getDefaultColumnName(tenantId, sessionFactoryBeanName);
-            return ":tenantId = " + defaultColumnName;
-        }
-        else {
-            return null;
-        }
+    private String getMultiTenantFilterCondition(Property tenantProperty) {
+        // A composite identifier can bind an enum differently from an ordinary property with the same mapping.
+        Column column = (Column) tenantProperty.getColumnIterator().next();
+        return ":tenantId = " + column.getQuotedName();
     }
 
     @SuppressWarnings("unchecked")
@@ -1567,7 +1567,7 @@ public class GrailsDomainBinder implements MetadataContributor {
                     throw new MappingException("Discriminator tenant identifier [" + entity.getName() + "." + tenantId.getName() +
                             "] must map to a single column, but maps to " + tenantProperty.getColumnSpan());
                 }
-                String filterCondition = getMultiTenantFilterCondition(sessionFactoryBeanName, entity);
+                String filterCondition = getMultiTenantFilterCondition(tenantProperty);
 
                 persistentClass.addFilter(
                         GormProperties.TENANT_IDENTITY,
