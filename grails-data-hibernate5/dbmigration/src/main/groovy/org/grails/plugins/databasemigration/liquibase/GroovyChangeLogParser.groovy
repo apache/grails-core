@@ -57,6 +57,9 @@ class GroovyChangeLogParser extends AbstractChangeLogParser {
         }
 
         CompilerConfiguration compilerConfiguration = new CompilerConfiguration(CompilerConfiguration.DEFAULT)
+        if (loadsScriptBaseClass(Thread.currentThread().contextClassLoader)) {
+            compilerConfiguration.scriptBaseClass = DatabaseChangeLogScript.name
+        }
         if (compilerConfiguration.metaClass.respondsTo(compilerConfiguration, 'setDisabledGlobalASTTransformations')) {
             Set disabled = compilerConfiguration.disabledGlobalASTTransformations ?: []
             disabled << 'org.grails.datastore.gorm.query.transform.GlobalDetachedCriteriaASTTransformation'
@@ -77,9 +80,37 @@ class GroovyChangeLogParser extends AbstractChangeLogParser {
             DatabaseChangeLogBuilder builder = new DatabaseChangeLogBuilder()
             builder.dataSourceName = changeLogParameters.getValue(DATA_SOURCE_NAME_KEY, null)
             builder.applicationContext = applicationContext
-            builder.databaseChangeLog(databaseChangeLogBlock) as ParsedNode
+            buildChangeLog(script, builder, databaseChangeLogBlock)
         } catch (Exception e) {
             throw new ChangeLogParseException(e)
+        }
+    }
+
+    /**
+     * Builds the change log from its closure, with a script that hands the elements of the change log to the
+     * builder while it builds them.
+     */
+    private static ParsedNode buildChangeLog(Script script, DatabaseChangeLogBuilder builder, Closure databaseChangeLogBlock) {
+        DatabaseChangeLogScript changeLogScript = script instanceof DatabaseChangeLogScript ? (DatabaseChangeLogScript) script : null
+        changeLogScript?.buildWith(builder)
+        try {
+            return (ParsedNode) builder.invokeMethod('databaseChangeLog', databaseChangeLogBlock)
+        }
+        finally {
+            changeLogScript?.buildWith(null)
+        }
+    }
+
+    /**
+     * Whether the class loader the change log is compiled with loads this plugin's script base class, as it
+     * does unless it cannot see the plugin, in which case the change log is compiled as a plain script.
+     */
+    private static boolean loadsScriptBaseClass(ClassLoader classLoader) {
+        try {
+            return classLoader != null && Class.forName(DatabaseChangeLogScript.name, false, classLoader) == DatabaseChangeLogScript
+        }
+        catch (ClassNotFoundException ignored) {
+            return false
         }
     }
 

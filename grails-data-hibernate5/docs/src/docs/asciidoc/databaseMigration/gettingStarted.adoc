@@ -40,6 +40,25 @@ dependencies {
 
 Next you'll need to create an initial changelog. You can use Liquibase XML or the plugin's Groovy DSL for individual files. You can even mix and match; Groovy files can include other Groovy files and Liquibase XML files (but XML files can't include Groovy files).
 
+A Groovy changelog is a Groovy script. The methods it declares, and the closures it assigns to its variables, can add elements to the changelog from within the `databaseChangeLog` closure:
+
+[source,groovy]
+----
+void auditColumns() {
+    column(name: 'date_created', type: 'TIMESTAMP')
+    column(name: 'last_updated', type: 'TIMESTAMP')
+}
+
+databaseChangeLog = {
+    changeSet(author: 'me', id: '1') {
+        createTable(tableName: 'book') {
+            column(name: 'id', type: 'BIGINT')
+            auditColumns()
+        }
+    }
+}
+----
+
 Depending on the state of your database and code, you have two options; either create a changelog from the database or create it from your domain classes. The decision tends to be based on whether you prefer to design the database and adjust the domain classes to work with it, or to design your domain classes and use Hibernate to create the corresponding database structure.
 
 To create a changelog from the database, use the <<ref-rollback-scripts-dbm-generate-changelog,dbm-generate-changelog>> script:

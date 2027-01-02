@@ -104,6 +104,7 @@ dependencies {
     testImplementation 'org.springframework.boot:spring-boot-starter-tomcat'
     testImplementation project(':grails-data-hibernate5')
     testImplementation project(':grails-core')
+    testImplementation testFixtures(project(':grails-core')) // ConstructedThrowables
     testImplementation project(':grails-testing-support-datamapping')
     testImplementation project(':grails-testing-support-web')
     testImplementation 'com.h2database:h2'
