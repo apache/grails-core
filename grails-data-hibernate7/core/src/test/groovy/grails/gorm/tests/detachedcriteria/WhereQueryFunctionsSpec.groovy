@@ -711,10 +711,21 @@ class WhereQueryFunctionsSpec extends HibernateGormDatastoreSpec {
                     both.add(new Query.Equals('label', value))
                     negation.add(both)
                     criteriaOf(negation)
-                }]
+                }],
+                ['between with no lower bound', { String value -> negatedSubquery(new Query.Between('amount', value, 3)) }],
+                ['a null in an in list', { String value -> negatedSubquery(new Query.In('name', ['a', value])) }],
+                ['a null identifier', { String value -> negatedSubquery(new Query.IdEquals(value)) }]
         ]].combinations()
         shape = row[0]
         build = row[1]
+    }
+
+    private static DetachedCriteria<WhereQueryFunctionEntity> negatedSubquery(Query.Criterion restriction) {
+        DetachedCriteria<WhereQueryFunctionEntity> matching = new DetachedCriteria<>(WhereQueryFunctionEntity)
+        matching.add(restriction)
+        def negation = new Query.Negation()
+        negation.add(new FunctionCallingCriterion('lower', new Query.In('name', matching.property('name'))))
+        criteriaOf(negation)
     }
 
     private static List<List<Object>> taggedShapes() {

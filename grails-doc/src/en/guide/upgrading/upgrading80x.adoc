@@ -5869,6 +5869,6 @@ Up to 8.0.2 `updateAll` and `deleteAll` of a where query with a function threw `
 
 * A function over an `rlike` is rejected in `updateAll` and `deleteAll`, which have no regular expression operator.
 * A comparison with `null` that a query rejects, as `eq('name', null)` beside a function or in its subquery, is rejected in `updateAll` and `deleteAll` too when the criteria call a function. Without a function they bind the `null`, as before.
-* A condition on an association, as `upper(pet.name) == 'REX'`, is rejected in `updateAll` and `deleteAll`, as without a function.
+* A condition on a property of an association, as `upper(pet.name) == 'REX'`, is rejected in `updateAll` and `deleteAll`, as without a function.
 * `updateAll` and `deleteAll` select the identifiers first when a subquery inside a function requests an inner or right join, so that the join applies.
 * A text property compared with a subquery by `==`, `!=`, `>`, `>=`, `<` or `<=` in `updateAll` or `deleteAll` is still compared with the text of the criteria object and not with the results of the subquery, whether or not the subquery holds a function, so the write can reach every row that has a value, or none. Read the value first and compare with it.

@@ -598,14 +598,25 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
                 rejectNullComparisons(subquery.getCriteria());
                 continue;
             }
-            boolean rejectsNull = criterion instanceof Query.Equals || criterion instanceof Query.GreaterThan ||
-                    criterion instanceof Query.GreaterThanEquals || criterion instanceof Query.LessThan ||
-                    criterion instanceof Query.LessThanEquals || criterion instanceof Query.Like;
-            if (rejectsNull && ((Query.PropertyCriterion) criterion).getValue() == null) {
-                throw new ConfigurationException("Null value for property [" +
-                        ((Query.PropertyCriterion) criterion).getProperty() + "] is not allowed in comparison criteria.");
+            if (criterion instanceof Query.PropertyNameCriterion named && comparesWithNull(criterion)) {
+                throw new ConfigurationException("Null value for property [" + named.getProperty() +
+                        "] is not allowed in comparison criteria.");
             }
         }
+    }
+
+    private static boolean comparesWithNull(Query.Criterion criterion) {
+        if (criterion instanceof Query.Between between) {
+            return between.getFrom() == null || between.getTo() == null;
+        }
+        if (criterion instanceof Query.In in) {
+            return in.getValues().stream().anyMatch(Objects::isNull);
+        }
+        return criterion instanceof Query.PropertyCriterion comparison && comparison.getValue() == null &&
+                (criterion instanceof Query.Equals || criterion instanceof Query.IdEquals ||
+                        criterion instanceof Query.GreaterThan || criterion instanceof Query.GreaterThanEquals ||
+                        criterion instanceof Query.LessThan || criterion instanceof Query.LessThanEquals ||
+                        criterion instanceof Query.Like);
     }
 
     private boolean hasRequestedSubqueryJoin(List<Query.Criterion> criteria) {
