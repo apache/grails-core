@@ -67,6 +67,7 @@ import org.grails.core.lifecycle.ShutdownOperations
 import org.grails.datastore.mapping.model.MappingContext
 import org.grails.spring.DefaultRuntimeSpringConfiguration
 import org.grails.spring.RuntimeSpringConfigUtilities
+import org.grails.spring.context.event.GrailsEventListenerMethodProcessor
 import org.apache.grails.core.aot.GeneratedArtifactsAutowiredAnnotationBeanPostProcessor
 import org.apache.grails.core.aot.GeneratedArtifactsCommonAnnotationBeanPostProcessor
 import org.apache.grails.core.aot.GeneratedBeanDefinitions
@@ -395,6 +396,11 @@ class GrailsApplicationPostProcessor implements BeanDefinitionRegistryPostProces
      */
     @Override
     void postProcessBeanFactory(ConfigurableListableBeanFactory beanFactory) throws BeansException {
+        // every registry post-processor has registered its definitions by now, so a processor the application or a
+        // library put in place of Spring's is seen and kept; the processor itself is created only after this
+        if (applicationContext != null) {
+            GrailsEventListenerMethodProcessor.replaceDefaultProcessor(beanFactory, applicationContext.environment)
+        }
         registerSingletonIfAbsent(beanFactory, GrailsApplication.APPLICATION_ID, grailsApplication)
         registerSingletonIfAbsent(beanFactory, GrailsPluginManager.BEAN_NAME, pluginManager)
         BeanFactory parentBeanFactory = beanFactory.getParentBeanFactory()

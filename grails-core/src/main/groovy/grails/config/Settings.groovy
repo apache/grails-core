@@ -47,6 +47,26 @@ interface Settings {
      * Whether to disable AspectJ explicitly
      */
     String SPRING_DISABLE_ASPECTJ = 'grails.spring.disable.aspectj.autoweaving'
+
+    /**
+     * Whether an application looks for the {@code @EventListener} methods of a bean only when its class, a
+     * superclass or an interface declares a method carrying {@code @EventListener}, or an annotation meta-annotated
+     * with it, and leaves out the beans whose artefact type {@link #SPRING_EVENT_LISTENERS_EXCLUDED_ARTEFACT_TYPES}
+     * lists, logging a warning for each that declares a listener. Defaults to {@code false}: Spring looks at every
+     * method of every bean.
+     *
+     * @since 10.0
+     */
+    String SPRING_EVENT_LISTENERS_PRE_CHECK = 'grails.spring.eventListeners.preCheck'
+
+    /**
+     * The Grails artefact types, such as {@code Controller} or {@code TagLib}, whose {@code @EventListener} methods
+     * an application that turns on {@link #SPRING_EVENT_LISTENERS_PRE_CHECK} does not register. Defaults to
+     * {@code Controller}; an empty list leaves out none.
+     *
+     * @since 10.0
+     */
+    String SPRING_EVENT_LISTENERS_EXCLUDED_ARTEFACT_TYPES = 'grails.spring.eventListeners.excludedArtefactTypes'
     /**
      * The prefix to use for property placeholders
      */
