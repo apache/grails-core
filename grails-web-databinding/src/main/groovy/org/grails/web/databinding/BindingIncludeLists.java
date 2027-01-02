@@ -353,7 +353,7 @@ public final class BindingIncludeLists {
         if (constraintsMap instanceof Map) {
             return (Map) constraintsMap;
         }
-        final Object constraints = MetaClassLookups.getDeclaredStaticProperty(type, "constraints");
+        final Object constraints = BindableConstraints.staticConstraints(type);
         if (constraints instanceof Map) {
             return (Map) constraints;
         }

@@ -563,3 +563,14 @@ Binding now reads only what the class declares: a property or method of the clas
 ===== Required Actions
 
 None for most applications. A property constrained `bindable: false` is no longer bound in the cases above. A class that handed binding its constraints only through `propertyMissing`, `methodMissing` or a `get(String)` method declares them in a `constraints` block, in a static `constraints` map or through `grails.validation.Validateable` instead, as binding no longer reads them there.
+
+[[upgradingConstraintsInMoreThanOneForm]]
+==== 29. Classes Whose Hierarchy Declares `constraints` as Both a Block and a Map
+
+A class can declare its `static constraints` as a block (`static constraints = { ... }`) or, for data binding, as a map of constrained properties (`static Map constraints = [...]`). Where one class of a hierarchy declared a block and another a map, the constraints of the class could not be evaluated: validating the class failed with a `NullPointerException`, and data binding bound every property the hierarchy constrains `bindable: false`, or, where the class itself declared the map, only left out what that map constrains.
+
+Such a class is now evaluated from the blocks of its hierarchy, as a class with blocks alone is, so it validates with the constraints its blocks declare. Data binding leaves out every property that either form constrains `bindable: false`; where the map of the class itself constrains a property `bindable: true`, that property is still bound. A class that declares its constraints only in a map also validates now, without them, as validation reads blocks only.
+
+===== Required Actions
+
+None for most applications. A property a superclass constrains `bindable: false` in the other form is no longer bound in the cases above. To bind such a property, constrain it `bindable: true` in the class's own `constraints`.

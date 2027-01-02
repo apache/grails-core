@@ -20,9 +20,12 @@ package org.grails.web.databinding;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -67,12 +70,19 @@ public final class BindableConstraints {
     private static final String CONSTRAINTS_MAP = "constraintsMap";
     private static final String CONSTRAINTS_MAP_ACCESSOR = "getConstraintsMap";
     private static final String CONSTRAINTS = "constraints";
+    private static final String VALIDATEABLE = "grails.validation.Validateable";
     private static final String[] INSTANCE_LOOKUPS = {CONSTRAINTS_MAP, CONSTRAINTS_MAP_ACCESSOR, CONSTRAINTS};
     private static final AtomicInteger GENERATION = new AtomicInteger();
 
     private static final ClassValue<AtomicReference<FromMap>> FROM_MAP = new ClassValue<>() {
         @Override
         protected AtomicReference<FromMap> computeValue(final Class<?> type) {
+            return new AtomicReference<>();
+        }
+    };
+    private static final ClassValue<AtomicReference<FromMaps>> FROM_MAPS = new ClassValue<>() {
+        @Override
+        protected AtomicReference<FromMaps> computeValue(final Class<?> type) {
             return new AtomicReference<>();
         }
     };
@@ -99,11 +109,16 @@ public final class BindableConstraints {
     }
 
     private BindableConstraints(final Map constrainedProperties, final String sourcePropertyName) {
-        this.bindablePropertyNames = Collections.unmodifiableList(
-                BindingIncludeLists.propertyNamesWithBindableValue(constrainedProperties, Boolean.TRUE));
-        this.unbindablePropertyNames = Collections.unmodifiableList(
-                BindingIncludeLists.propertyNamesWithBindableValue(constrainedProperties, Boolean.FALSE));
-        this.unconstrained = constrainedProperties == null || constrainedProperties.isEmpty();
+        this(BindingIncludeLists.propertyNamesWithBindableValue(constrainedProperties, Boolean.TRUE),
+                BindingIncludeLists.propertyNamesWithBindableValue(constrainedProperties, Boolean.FALSE),
+                constrainedProperties == null || constrainedProperties.isEmpty(), sourcePropertyName);
+    }
+
+    private BindableConstraints(final List bindablePropertyNames, final List unbindablePropertyNames, final boolean unconstrained,
+            final String sourcePropertyName) {
+        this.bindablePropertyNames = Collections.unmodifiableList(bindablePropertyNames);
+        this.unbindablePropertyNames = Collections.unmodifiableList(unbindablePropertyNames);
+        this.unconstrained = unconstrained;
         this.sourcePropertyName = sourcePropertyName;
     }
 
@@ -147,11 +162,14 @@ public final class BindableConstraints {
             final Object constrainedProperties = accessor ?
                     MetaClassLookups.invokeDeclaredMethod(object, name) : MetaClassLookups.getDeclaredProperty(object, name);
             if (constrainedProperties instanceof Map) {
+                final BindableConstraints declared;
                 if (accessor) {
-                    return new BindableConstraints((Map) constrainedProperties);
+                    declared = new BindableConstraints((Map) constrainedProperties);
+                } else {
+                    declared = MetaClassLookups.isStaticProperty(object, name) ?
+                            ofStaticMap(type, (Map) constrainedProperties) : new BindableConstraints((Map) constrainedProperties, name);
                 }
-                return MetaClassLookups.isStaticProperty(object, name) ?
-                        ofStaticMap(type, (Map) constrainedProperties) : new BindableConstraints((Map) constrainedProperties, name);
+                return withTheRestOfTheHierarchy(type, declared);
             }
         }
         return evaluated(type);
@@ -171,13 +189,28 @@ public final class BindableConstraints {
         }
         final Object constraintsMap = MetaClassLookups.invokeDeclaredStaticMethod(type, CONSTRAINTS_MAP_ACCESSOR);
         if (constraintsMap instanceof Map) {
-            return MetaClassLookups.isPlain(type) ? ofStaticMap(type, (Map) constraintsMap) : new BindableConstraints((Map) constraintsMap);
+            return withTheRestOfTheHierarchy(type, MetaClassLookups.isPlain(type) ?
+                    ofStaticMap(type, (Map) constraintsMap) : new BindableConstraints((Map) constraintsMap));
         }
-        final Object constraints = MetaClassLookups.getDeclaredStaticProperty(type, CONSTRAINTS);
+        final Object constraints = staticConstraints(type);
         if (constraints instanceof Map) {
-            return MetaClassLookups.isPlain(type) ? ofStaticMap(type, (Map) constraints) : new BindableConstraints((Map) constraints);
+            return withTheRestOfTheHierarchy(type, MetaClassLookups.isPlain(type) ?
+                    ofStaticMap(type, (Map) constraints) : new BindableConstraints((Map) constraints));
         }
         return evaluated(type);
+    }
+
+    /**
+     * The constraints a class declares in a map, with what the rest of its hierarchy declares {@code bindable: false}
+     * for the properties the map leaves unconstrained: the evaluation of the {@code constraints} blocks of the class
+     * and its superclasses, and the maps its superclasses declare. The map of a validateable class is that evaluation,
+     * so only the maps are added to it.
+     */
+    private static BindableConstraints withTheRestOfTheHierarchy(final Class<?> type, final BindableConstraints declared) {
+        if (isValidateable(type)) {
+            return declared.withExclusionsOf(mapForms(type, staticForms(type)));
+        }
+        return declared.withExclusionsOf(Collections.singletonList(evaluated(type)));
     }
 
     /**
@@ -186,15 +219,120 @@ public final class BindableConstraints {
      * @param type the class bound
      */
     public static BindableConstraints evaluated(final Class<?> type) {
+        final List<Object> forms = staticForms(type);
+        final BindableConstraints evaluated;
         if (Environment.getCurrent().isReloadEnabled()) {
-            return new BindableConstraints(BindingIncludeLists.evaluateConstrainedProperties(type));
+            evaluated = new BindableConstraints(BindingIncludeLists.evaluateConstrainedProperties(type));
+        } else {
+            final ApplicationContext applicationContext = Holders.findApplicationContext();
+            final BindableConstraints fromValidator = fromValidator(type, applicationContext);
+            evaluated = fromValidator != null ? fromValidator : fromEvaluation(type, applicationContext, forms);
         }
-        final ApplicationContext applicationContext = Holders.findApplicationContext();
-        final BindableConstraints fromValidator = fromValidator(type, applicationContext);
-        if (fromValidator != null) {
-            return fromValidator;
+        // A superclass may declare its constraints in a map, which the evaluation of the blocks does not read
+        return evaluated.withExclusionsOf(mapForms(type, forms));
+    }
+
+    /**
+     * The {@code constraints} of a class: what the most specific class of its hierarchy that declares them declares,
+     * read from the class, as the metaclass of a class whose hierarchy declares them in more than one form does not
+     * hold them as a static property, or else what its metaclass answers with.
+     */
+    static Object staticConstraints(final Class<?> type) {
+        final List<Object> forms = staticForms(type);
+        return forms.isEmpty() ? MetaClassLookups.getDeclaredStaticProperty(type, CONSTRAINTS) : forms.get(forms.size() - 1);
+    }
+
+    /**
+     * What the classes of a hierarchy declare as their {@code constraints}, blocks and maps, the base class's first.
+     */
+    private static List<Object> staticForms(final Class<?> type) {
+        final List<Object> forms = ClassPropertyFetcher.getStaticPropertyValuesFromInheritanceHierarchy(type, CONSTRAINTS, Object.class);
+        return forms == null ? Collections.emptyList() : forms;
+    }
+
+    /**
+     * The constraints of each map among the forms, the most specific class's first, read once for each map.
+     */
+    private static List<BindableConstraints> mapForms(final Class<?> type, final List<Object> forms) {
+        List<Map> maps = null;
+        for (int i = forms.size() - 1; i >= 0; i--) {
+            if (forms.get(i) instanceof Map) {
+                if (maps == null) {
+                    maps = new ArrayList<>(2);
+                }
+                maps.add((Map) forms.get(i));
+            }
         }
-        return fromEvaluation(type, applicationContext);
+        if (maps == null) {
+            return Collections.emptyList();
+        }
+        final AtomicReference<FromMaps> holder = FROM_MAPS.get(type);
+        final int generation = GENERATION.get();
+        final FromMaps cached = holder.get();
+        if (cached != null && cached.matches(generation, maps)) {
+            return cached.constraints;
+        }
+        final FromMap declared = FROM_MAP.get(type).get();
+        final List<BindableConstraints> constraints = new ArrayList<>(maps.size());
+        for (Map map : maps) {
+            // The map the class itself answers with has been read already
+            constraints.add(declared != null && declared.generation == generation && declared.constrainedProperties.get() == map ?
+                    declared.constraints : new BindableConstraints(map));
+        }
+        final List<BindableConstraints> read = Collections.unmodifiableList(constraints);
+        holder.set(new FromMaps(generation, maps, read));
+        return read;
+    }
+
+    private static boolean isValidateable(final Class<?> type) {
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+            for (Class<?> candidate : current.getInterfaces()) {
+                if (VALIDATEABLE.equals(candidate.getName())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * These constraints, with the properties others constrain {@code bindable: false} that these leave unconstrained;
+     * of the others, the first to constrain a property decides it. What these constrain {@code bindable: true} is
+     * left as it is.
+     */
+    private BindableConstraints withExclusionsOf(final List<BindableConstraints> others) {
+        if (others.isEmpty()) {
+            return this;
+        }
+        final Set<Object> decided = new HashSet<>(unbindablePropertyNames);
+        decided.addAll(propertyNames(bindablePropertyNames));
+        List merged = null;
+        for (BindableConstraints other : others) {
+            for (Object name : other.unbindablePropertyNames) {
+                if (decided.add(name)) {
+                    if (merged == null) {
+                        merged = new ArrayList(unbindablePropertyNames);
+                    }
+                    merged.add(name);
+                }
+            }
+            decided.addAll(propertyNames(other.bindablePropertyNames));
+        }
+        return merged == null ? this : new BindableConstraints(bindablePropertyNames, merged, unconstrained, sourcePropertyName);
+    }
+
+    /**
+     * The property names of a list of bindable names, without the patterns binding matches nested properties with.
+     */
+    private static List<Object> propertyNames(final List names) {
+        final List<Object> propertyNames = new ArrayList<>(names.size());
+        for (Object name : names) {
+            final String text = String.valueOf(name);
+            if (!text.endsWith("_*") && !text.endsWith(".*")) {
+                propertyNames.add(name);
+            }
+        }
+        return propertyNames;
     }
 
     /**
@@ -279,9 +417,14 @@ public final class BindableConstraints {
      * The constraints an evaluation of a class finds, kept until the application context whose evaluator evaluated
      * them, or a {@code constraints} block of the class or its superclasses, is replaced.
      */
-    private static BindableConstraints fromEvaluation(final Class<?> type, final ApplicationContext applicationContext) {
-        final List<Closure> found = ClassPropertyFetcher.getStaticPropertyValuesFromInheritanceHierarchy(type, CONSTRAINTS, Closure.class);
-        final List<Closure> blocks = found == null ? Collections.emptyList() : found;
+    private static BindableConstraints fromEvaluation(final Class<?> type, final ApplicationContext applicationContext,
+            final List<Object> forms) {
+        final List<Closure> blocks = new ArrayList<>(forms.size());
+        for (Object form : forms) {
+            if (form instanceof Closure) {
+                blocks.add((Closure) form);
+            }
+        }
         final AtomicReference<FromEvaluation> holder = FROM_EVALUATION.get(type);
         final int generation = GENERATION.get();
         final FromEvaluation cached = holder.get();
@@ -303,6 +446,35 @@ public final class BindableConstraints {
             this.generation = generation;
             this.constrainedProperties = new WeakReference<>(constrainedProperties);
             this.constraints = constraints;
+        }
+    }
+
+    private static final class FromMaps {
+
+        private final int generation;
+        private final WeakReference<Map>[] maps;
+        private final List<BindableConstraints> constraints;
+
+        @SuppressWarnings("unchecked")
+        private FromMaps(final int generation, final List<Map> maps, final List<BindableConstraints> constraints) {
+            this.generation = generation;
+            this.maps = new WeakReference[maps.size()];
+            for (int i = 0; i < this.maps.length; i++) {
+                this.maps[i] = new WeakReference<>(maps.get(i));
+            }
+            this.constraints = constraints;
+        }
+
+        private boolean matches(final int generation, final List<Map> maps) {
+            if (this.generation != generation || this.maps.length != maps.size()) {
+                return false;
+            }
+            for (int i = 0; i < this.maps.length; i++) {
+                if (this.maps[i].get() != maps.get(i)) {
+                    return false;
+                }
+            }
+            return true;
         }
     }
 

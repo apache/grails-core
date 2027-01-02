@@ -227,48 +227,50 @@ public class ClassPropertyFetcher {
         for (ClassInfo current : hierarchy) {
             if (current.getCachedClass().isInterface()) continue;
             MetaProperty metaProperty = current.getMetaClass().getMetaProperty(name);
+            boolean read = false;
             if (metaProperty != null && Modifier.isStatic(metaProperty.getModifiers())) {
                 Class type = metaProperty.getType();
                 if (type == Object.class || c.isAssignableFrom(type)) {
-                    if (metaProperty instanceof MetaBeanProperty) {
-                        MetaBeanProperty beanProperty = (MetaBeanProperty) metaProperty;
-                        CachedField field = beanProperty.getField();
+                    read = true;
+                    Object val;
+                    if (metaProperty instanceof MetaBeanProperty && ((MetaBeanProperty) metaProperty).getField() != null) {
                         // try the field
-                        if (field != null) {
-                            Object val = field.getProperty(javaClass);
-                            if (c.isInstance(val)) {
-                                values.add((T) val);
-                            }
-                        }
-                        else {
-                            Object val = metaProperty.getProperty(javaClass);
-                            if (c.isInstance(val)) {
-                                values.add((T) val);
-                            }
-                        }
+                        val = ((MetaBeanProperty) metaProperty).getField().getProperty(javaClass);
                     }
                     else {
-                        Object val = metaProperty.getProperty(javaClass);
-                        if (c.isInstance(val)) {
-                            values.add((T) val);
-                        }
+                        val = metaProperty.getProperty(javaClass);
+                    }
+                    if (c.isInstance(val)) {
+                        values.add((T) val);
                     }
                 }
-                else {
-                    // try the field
-                    Field field = org.springframework.util.ReflectionUtils.findField(javaClass, name);
-                    if (field != null && c.isAssignableFrom(field.getType())) {
-                        org.springframework.util.ReflectionUtils.makeAccessible(field);
-                        try {
-                            values.add((T) field.get(javaClass));
-                        } catch (IllegalAccessException ignored) {}
-                    }
-                    return null;
+            }
+            if (!read && metaProperty != null) {
+                // The property of this class is not one of the type, or classes of the hierarchy declare it with
+                // different types, so that its metaclass merges their accessors into one property that is not static:
+                // the static field this class declares is read instead, and a value of another type is left out
+                Object val = declaredStaticFieldValue(current.getCachedClass().getTheClass(), name);
+                if (c.isInstance(val)) {
+                    values.add((T) val);
                 }
             }
         }
         Collections.reverse(values);
         return values;
+    }
+
+    private static Object declaredStaticFieldValue(Class<?> type, String name) {
+        for (Field field : type.getDeclaredFields()) {
+            if (field.getName().equals(name) && Modifier.isStatic(field.getModifiers())) {
+                org.springframework.util.ReflectionUtils.makeAccessible(field);
+                try {
+                    return field.get(null);
+                } catch (IllegalAccessException ignored) {
+                    return null;
+                }
+            }
+        }
+        return null;
     }
 
     public <T> T getPropertyValue(String name, Class<T> c) {
