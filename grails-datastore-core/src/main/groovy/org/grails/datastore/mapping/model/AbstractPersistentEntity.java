@@ -19,7 +19,6 @@
 package org.grails.datastore.mapping.model;
 
 import java.beans.Introspector;
-import java.beans.PropertyDescriptor;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Modifier;
@@ -32,7 +31,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import org.springframework.beans.BeanUtils;
 import org.springframework.util.Assert;
 
 import org.grails.datastore.mapping.config.Entity;
@@ -45,6 +43,7 @@ import org.grails.datastore.mapping.model.types.Identity;
 import org.grails.datastore.mapping.model.types.OneToMany;
 import org.grails.datastore.mapping.model.types.TenantId;
 import org.grails.datastore.mapping.multitenancy.MultiTenancySettings;
+import org.grails.datastore.mapping.reflect.BeanPropertyTypes;
 import org.grails.datastore.mapping.reflect.ClassPropertyFetcher;
 import org.grails.datastore.mapping.reflect.EntityReflector;
 
@@ -296,8 +295,8 @@ public abstract class AbstractPersistentEntity<T extends Entity> implements Pers
     }
 
     public boolean hasProperty(String name, Class type) {
-        final PropertyDescriptor pd = BeanUtils.getPropertyDescriptor(getJavaClass(), name);
-        return pd != null && pd.getPropertyType().equals(type);
+        Class<?> propertyType = BeanPropertyTypes.getPropertyType(getJavaClass(), name);
+        return propertyType != null && propertyType.equals(type);
     }
 
     public boolean isIdentityName(String propertyName) {
