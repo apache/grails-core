@@ -4530,7 +4530,7 @@ JSON.registerObjectMarshaller(java.sql.Time) { java.sql.Time time ->
 A JSON views converter that returns `new Date(time.time)` for a `java.sql.Time` writes it with the configured
 `dateFormat`, as Grails 7 did. Map keys are not rendered by marshallers or converters: to keep the `toString()` of a date
 key, convert the keys to strings before rendering the map, for example with
-`map.collectEntries { key, value -> [(key.toString()): value] }`.
+`+map.collectEntries { key, value -> [(key.toString()): value] }+`.
 
 The default JSON marshallers have implicit priorities that follow their order (-1, -2, and so on), and the marshallers
 added in 8.0 shift those, so a marshaller registered with an explicit negative priority may now come before or after
@@ -4543,7 +4543,7 @@ NOTE: Enums render by `name()`, as described in section 8, Enum Serialization De
 enum's `toString()`, and a `java.time.Month` as its number. The two differ for `Month` (`"SEPTEMBER"` in Grails, `9` in
 Spring Boot) and for enums that override `toString()`, such as `java.time.temporal.ChronoUnit` (`"SECONDS"` in Grails,
 `"Seconds"` in Spring Boot). To render a `Month` as its number, register
-`JSON.registerObjectMarshaller(Month) { Month month -> month.value }` and a JSON views converter that returns
+`+JSON.registerObjectMarshaller(Month) { Month month -> month.value }+` and a JSON views converter that returns
 `month.value`.
 
 NOTE: An `OffsetTime` keeps its seconds and writes a fraction of a second with only the digits it needs, such as
@@ -5292,7 +5292,7 @@ enum, so the column is made as long as the longest name, and no value of the enu
 With Hibernate 5 and Hibernate 7:
 
 * A proxy loaded for a superclass, as for a to-one association typed as the root of a hierarchy, may stand for an instance of a subclass. Once it was initialized, dynamic Groovy code that called through it a method the subclass declares, implements or overrides failed with an `IllegalArgumentException` (`object is not an instance of declaring class`) or a `ClassCastException`, and so did reading a field only the subclass declares. Such a call is now made on the instance behind the proxy. The proxy still answers the metaclass of that instance, and the calls that worked in 8.0.0 give the same results: among them, `getClass()`, `equals()`, `hashCode()` and `is()` answer for the proxy itself.
-* A method added through the `metaClass` property of an uninitialized proxy was added to the metaclass of the persistent class, so that every instance had it, or failed with a `MissingPropertyException` when that metaclass was not an `ExpandoMetaClass`. This was a regression in 8.0.0 for an application on Hibernate's own proxies, the default in Grails 7, which initialized the proxy and kept the method on that instance. Adding the method now does the same: it initializes the proxy and adds the method to the metaclass of the instance behind it, which keeps what the metaclass of its class has. An application that used `org.yakworks:hibernate-groovy-proxy` with Grails 7 had 8.0.0's results there too. To add a method to every instance, add it to the class, for example `Person.metaClass.greet = { -> 'Hello' }`.
+* A method added through the `metaClass` property of an uninitialized proxy was added to the metaclass of the persistent class, so that every instance had it, or failed with a `MissingPropertyException` when that metaclass was not an `ExpandoMetaClass`. This was a regression in 8.0.0 for an application on Hibernate's own proxies, the default in Grails 7, which initialized the proxy and kept the method on that instance. Adding the method now does the same: it initializes the proxy and adds the method to the metaclass of the instance behind it, which keeps what the metaclass of its class has. An application that used `org.yakworks:hibernate-groovy-proxy` with Grails 7 had 8.0.0's results there too. To add a method to every instance, add it to the class, for example `+Person.metaClass.greet = { -> 'Hello' }+`.
 * With `hibernate.jpa.compliance.proxy` enabled, `Hibernate.isInitialized()`, asking an uninitialized proxy for its metaclass and `ProxyHandler.getIdentifier()` initialized the proxy with Hibernate 5, and with Hibernate 7 the proxy overflowed the stack. None of them initializes the proxy now. Reading the identifier through the proxy, with `getId()`, the `id` property or `ident()`, still initializes it under that setting, as JPA requires.
 
 ==== `<g:select>` separates the data attributes of its options
