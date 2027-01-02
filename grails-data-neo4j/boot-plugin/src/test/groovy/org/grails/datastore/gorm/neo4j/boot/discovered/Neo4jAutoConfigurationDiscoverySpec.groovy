@@ -24,6 +24,8 @@ import spock.lang.Specification
 import org.neo4j.driver.exceptions.ServiceUnavailableException
 
 import org.springframework.beans.factory.BeanCreationException
+import org.springframework.beans.factory.NoSuchBeanDefinitionException
+import org.springframework.beans.factory.UnsatisfiedDependencyException
 import org.springframework.boot.WebApplicationType
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration
@@ -45,6 +47,14 @@ import org.grails.datastore.gorm.neo4j.boot.autoconfigure.Neo4jAutoConfiguration
 import org.grails.datastore.gorm.neo4j.boot.builtdatastore.BuiltDatastoreApplication
 import org.grails.datastore.gorm.neo4j.boot.builtdatastore.BuiltDatastoreHolder
 import org.grails.datastore.gorm.neo4j.boot.builtdatastore.BuiltNeo4jThing
+import org.grails.datastore.gorm.neo4j.boot.injected.BeanMethodApplication
+import org.grails.datastore.gorm.neo4j.boot.injected.BeanMethodDependsOnApplication
+import org.grails.datastore.gorm.neo4j.boot.injected.BeanMethodImportingApplication
+import org.grails.datastore.gorm.neo4j.boot.injected.InjectedNeo4jThingDataService
+import org.grails.datastore.gorm.neo4j.boot.injected.InjectedNeo4jThingUser
+import org.grails.datastore.gorm.neo4j.boot.injected.ScanningApplication
+import org.grails.datastore.gorm.neo4j.boot.injected.ScanningDependsOnApplication
+import org.grails.datastore.gorm.neo4j.boot.injected.ScanningImportingApplication
 import org.grails.datastore.gorm.neo4j.boot.jdbc.JdbcApplication
 import org.grails.datastore.gorm.neo4j.boot.jdbc.JdbcRowWriter
 import org.grails.datastore.gorm.neo4j.boot.nothingmapped.NothingMappedApplication
@@ -59,7 +69,8 @@ import org.grails.datastore.mapping.core.Session
  *
  * <p>Before the file named it, an application that imported nothing got no datastore. The other features pin what
  * finding the auto-configuration changes for an application that has the module on its classpath and imported
- * nothing. Each says what the application got before.
+ * nothing, and when an application still needs the import or has to order a bean that takes a GORM data service.
+ * Each says what the application got before.
  */
 class Neo4jAutoConfigurationDiscoverySpec extends Specification {
 
@@ -69,6 +80,8 @@ class Neo4jAutoConfigurationDiscoverySpec extends Specification {
     ]
 
     static final String EXCLUDE_AUTO_CONFIGURATION = "--spring.autoconfigure.exclude=${Neo4jAutoConfiguration.name}"
+
+    static final String AUTO_CONFIGURATION_OFF = '--spring.boot.enableautoconfiguration=false'
 
     @AutoCleanup
     ConfigurableApplicationContext context
@@ -83,7 +96,7 @@ class Neo4jAutoConfigurationDiscoverySpec extends Specification {
 
     void 'a Spring Boot application that #description gets GORM for Neo4j'() {
         when:
-        context = run(sources, EMBEDDED)
+        context = run(sources, EMBEDDED + arguments)
         Neo4jDatastore datastore = context.getBean(Neo4jDatastore)
 
         then: 'one datastore, and the transaction manager is that of the datastore'
@@ -97,10 +110,26 @@ class Neo4jAutoConfigurationDiscoverySpec extends Specification {
         context.getBean(DiscoveredNeo4jThingDataService).count() == 1
 
         where:
-        description                                                        | sources
-        'imports nothing'                                                  | [DiscoveringNeo4jApplication]
-        'also imports the auto-configuration with Import'                  | [DiscoveringNeo4jApplication, ImportingConfiguration]
-        'also imports the auto-configuration with ImportAutoConfiguration' | [DiscoveringNeo4jApplication, ImportingAutoConfiguration]
+        description                                                                                    | sources                                                   | arguments
+        'imports nothing'                                                                              | [DiscoveringNeo4jApplication]                             | []
+        'also imports the auto-configuration with Import'                                              | [DiscoveringNeo4jApplication, ImportingConfiguration]     | []
+        'also imports the auto-configuration with ImportAutoConfiguration'                             | [DiscoveringNeo4jApplication, ImportingAutoConfiguration] | []
+        'turns auto-configuration off and imports the auto-configuration with Import'                  | [DiscoveringNeo4jApplication, ImportingConfiguration]     | [AUTO_CONFIGURATION_OFF]
+        'turns auto-configuration off and imports the auto-configuration with ImportAutoConfiguration' | [DiscoveringNeo4jApplication, ImportingAutoConfiguration] | [AUTO_CONFIGURATION_OFF]
+    }
+
+    /**
+     * Spring Boot reads no auto-configuration when {@code spring.boot.enableautoconfiguration} is {@code false}, as
+     * in a test slice. The import is then the only registration, as it was before Spring Boot found the
+     * auto-configuration.
+     */
+    void 'a Spring Boot application that turns auto-configuration off and imports nothing gets no datastore'() {
+        when:
+        context = run([DiscoveringNeo4jApplication], EMBEDDED + [AUTO_CONFIGURATION_OFF])
+
+        then:
+        context.getBeansOfType(Neo4jDatastore).isEmpty()
+        !context.containsBean('neo4jDatastoreTransactionManager')
     }
 
     void 'a Spring Boot application that declares a datastore of its own keeps it, and GORM declares none'() {
@@ -110,6 +139,50 @@ class Neo4jAutoConfigurationDiscoverySpec extends Specification {
         then:
         context.getBeansOfType(Neo4jDatastore).keySet() == ['applicationNeo4jDatastore'] as Set
         !context.containsBean('neo4jDatastoreTransactionManager')
+    }
+
+    /**
+     * The auto-configuration registers the beans of the GORM data services when it creates the datastore, so a bean
+     * that Spring creates before the datastore finds none. A scanned component is created before the datastore also
+     * when the application imports the auto-configuration, and failed the same way before Spring Boot found the
+     * auto-configuration. A bean method of an application that imports nothing failed then because there was no
+     * datastore.
+     */
+    void 'a bean that takes a GORM data service fails to start when Spring creates it before the datastore: #shape'() {
+        when:
+        context = run(sources, EMBEDDED)
+
+        then:
+        UnsatisfiedDependencyException failure = thrown()
+        failure.cause instanceof NoSuchBeanDefinitionException
+        (failure.cause as NoSuchBeanDefinitionException).beanType == InjectedNeo4jThingDataService
+
+        where:
+        shape                                                                                            | sources
+        'a component found by component scanning'                                                        | [ScanningApplication]
+        'a component found by component scanning, in an application that imports the auto-configuration' | [ScanningImportingApplication]
+        'a Bean method of an application that imports nothing'                                           | [BeanMethodApplication]
+    }
+
+    /**
+     * An import registers the beans of the auto-configuration before the bean methods of the class that imports it, so
+     * the datastore is created first, as it was before Spring Boot found the auto-configuration. Depending on
+     * {@code neo4jDatastore} creates it first without the import; before Spring Boot found the auto-configuration, an
+     * application that imported nothing failed there because there was no such bean.
+     */
+    void 'a bean that takes a GORM data service starts when the datastore is created before it: #shape'() {
+        when:
+        context = run(sources, EMBEDDED)
+
+        then:
+        context.getBeansOfType(Neo4jDatastore).keySet() == ['neo4jDatastore'] as Set
+        context.getBean(InjectedNeo4jThingUser).count() == 0
+
+        where:
+        shape                                                                   | sources
+        'a component found by component scanning that depends on the datastore' | [ScanningDependsOnApplication]
+        'a Bean method of an application that imports the auto-configuration'   | [BeanMethodImportingApplication]
+        'a Bean method that depends on the datastore'                           | [BeanMethodDependsOnApplication]
     }
 
     /**
