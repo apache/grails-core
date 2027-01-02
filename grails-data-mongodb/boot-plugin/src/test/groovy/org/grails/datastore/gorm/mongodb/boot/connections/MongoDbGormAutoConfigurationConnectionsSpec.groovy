@@ -121,10 +121,11 @@ class MongoDbGormAutoConfigurationConnectionsSpec extends AutoStartedMongoSpec {
         context.getBean(MongoDatastore).connectionSources.getConnectionSource('other') != null
 
         where:
-        description                              | configurations                   | settings
-        'has a url'                              | [GormOnlyConnectionsApplication] | 'url'
-        'has a host, a port and a database name' | [GormOnlyConnectionsApplication] | 'host'
-        'is the client Spring Boot builds'       | [BootConnectionsApplication]     | 'boot'
+        description                              | configurations                                               | settings
+        'has a url'                              | [GormOnlyConnectionsApplication]                             | 'url'
+        'has a host, a port and a database name' | [GormOnlyConnectionsApplication]                             | 'host'
+        'is the client Spring Boot builds'       | [BootConnectionsApplication]                                 | 'boot'
+        'is a client the application declares'   | [BootConnectionsApplication, ApplicationClientConfiguration] | 'application'
     }
 
     void 'an unused connection whose url is #description fails the start when #form'() {
@@ -175,7 +176,7 @@ class MongoDbGormAutoConfigurationConnectionsSpec extends AutoStartedMongoSpec {
 
     /**
      * @return the arguments that give the default connection the database {@link #DEFAULT_DATABASE}: as a url, as a host,
-     * a port and a database name, or as the url of the client Spring Boot builds
+     * a port and a database name, or as the url of the client Spring Boot builds or of the one the application declares
      */
     private List<String> defaultConnection(String settings) {
         switch (settings) {
@@ -184,6 +185,8 @@ class MongoDbGormAutoConfigurationConnectionsSpec extends AutoStartedMongoSpec {
             case 'host':
                 return ["--grails.mongodb.host=${mongoHost}".toString(), "--grails.mongodb.port=${mongoPort}".toString(),
                         "--grails.mongodb.databaseName=${DEFAULT_DATABASE}".toString()]
+            case 'application':
+                return ["--spring.data.mongodb.uri=${url(DEFAULT_DATABASE)}".toString(), "--test.mongodb.url=${url(DEFAULT_DATABASE)}".toString()]
             default:
                 return ["--spring.data.mongodb.uri=${url(DEFAULT_DATABASE)}".toString()]
         }
