@@ -291,6 +291,7 @@ public class HibernateConnectionSourceFactory extends AbstractHibernateConnectio
         if (settings.isAsyncBootstrap()) {
             configuration.setBootstrapExecutor(resolveBootstrapExecutor(name));
         }
+        configuration.setProxyClassWarmup(settings.isProxyClassWarmup());
         return configuration;
     }
 

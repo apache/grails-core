@@ -44,7 +44,7 @@ import org.grails.orm.hibernate.support.AbstractClosureEventTriggeringIntercepto
  * @author Graeme Rocher
  * @since 6.0
  */
-@Builder(builderStrategy = SimpleStrategy, prefix = '', excludes = 'asyncBootstrap')
+@Builder(builderStrategy = SimpleStrategy, prefix = '', excludes = ['asyncBootstrap', 'proxyClassWarmup'])
 @AutoClone
 class HibernateConnectionSourceSettings extends ConnectionSourceSettings {
 
@@ -61,6 +61,16 @@ class HibernateConnectionSourceSettings extends ConnectionSourceSettings {
      * @since 10.0
      */
     boolean asyncBootstrap = false
+
+    /**
+     * Whether the proxy classes of the domain classes are generated on a few threads of their own from when the build
+     * of the session factory begins, so that Hibernate finds them generated as it creates the persisters. Read from
+     * {@code grails.gorm.hibernate.proxyClassWarmup}, or {@code dataSources.<name>.hibernate.proxyClassWarmup} for a
+     * named data source.
+     *
+     * @since 10.0
+     */
+    boolean proxyClassWarmup = false
 
     /**
      * Settings for the dataSource

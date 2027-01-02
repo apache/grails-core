@@ -28,10 +28,10 @@ import org.springframework.core.metrics.ApplicationStartup
 import org.springframework.core.metrics.StartupStep
 
 /**
- * Reports the work of GORM for Hibernate while an application starts, the mapping of the domain classes and the
- * build of each session factory, as a task of the thread that does it, whether that is a thread the work is handed
- * to or the thread that starts the application, and a wait for work handed to another thread as a wait of the
- * thread that waits. Both are steps of the application context's {@link ApplicationStartup}, named and tagged as
+ * Reports the work of GORM for Hibernate while an application starts, the mapping of the domain classes, the
+ * build of each session factory and the generation of the proxy classes ahead of it, as a task of the thread that
+ * does it, whether that is a thread the work is handed to or the thread that starts the application, and a wait for
+ * work handed to another thread as a wait of the thread that waits. Both are steps of the application context's {@link ApplicationStartup}, named and tagged as
  * Grails records a startup task and a wait for one, so the startup progress page and report show the work, next to
  * the start or as part of it, and any other recorder of the start records it. They cost nothing when nothing records
  * the start: the work is then done as it is without them.
@@ -45,10 +45,12 @@ final class BackgroundStartupSteps {
 
     private static final String TASK_STEP = 'grails.startup.task'
     private static final String WAIT_STEP = 'grails.startup.task.wait'
+    private static final String ITEM_STEP = 'grails.startup.task.item'
     private static final String DESCRIPTION_TAG = 'description'
     private static final String THREAD_TAG = 'thread'
     private static final String EXCEPTION_TAG = 'exception'
     private static final String MESSAGE_TAG = 'message'
+    private static final String ITEM_TAG = 'item'
 
     private BackgroundStartupSteps() {
     }
@@ -59,12 +61,14 @@ final class BackgroundStartupSteps {
     }
 
     /**
-     * The application startup of the given application context, or one that records nothing when it is none.
+     * The application startup of the given application context, or one that records nothing when it is none, or has
+     * none.
      */
     static ApplicationStartup of(Object applicationContext) {
-        applicationContext instanceof ConfigurableApplicationContext ?
+        ApplicationStartup startup = applicationContext instanceof ConfigurableApplicationContext ?
                 ((ConfigurableApplicationContext) applicationContext).applicationStartup :
-                ApplicationStartup.DEFAULT
+                null
+        startup ?: ApplicationStartup.DEFAULT
     }
 
     /** Whether anything records the start the given application startup records. */
@@ -94,6 +98,23 @@ final class BackgroundStartupSteps {
         finally {
             step.end()
         }
+    }
+
+    /**
+     * Begins a task of the calling thread with the given description, which lasts until the step returned is ended.
+     */
+    static StartupStep startTask(ApplicationStartup startup, String description) {
+        startup.start(TASK_STEP)
+                .tag(DESCRIPTION_TAG, description)
+                .tag(THREAD_TAG, Thread.currentThread().name)
+    }
+
+    /**
+     * Begins an item of the work of the task the calling thread has begun, which lasts until the step returned is
+     * ended.
+     */
+    static StartupStep startItem(ApplicationStartup startup, String name) {
+        startup.start(ITEM_STEP).tag(ITEM_TAG, name)
     }
 
     /**

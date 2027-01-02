@@ -55,6 +55,7 @@ name,description,default value
 `hibernate.readOnly`, Whether Hibernate should be read-only, `false`
 `hibernate.configClass`, The configuration class to use, `HibernateMappingContextConfiguration`
 `grails.gorm.hibernate.asyncBootstrap`, Whether the domain classes are mapped and the session factory is built on other threads while the application goes on starting (see Building the Session Factory in the Background), `false`
+`grails.gorm.hibernate.proxyClassWarmup`, Whether the proxy classes of the domain classes are generated on threads of their own while the session factory is built (see Generating the Proxy Classes in the Background), `false`
 `hibernate.hbm2ddl.auto`, Whether to create the tables on startup, `none`
 `hibernate.use_second_level_cache`, Whether to use the second level cache, `true`
 `hibernate.cache.queries`, Whether to cache queries (see Caching Queries); this enables the query cache as `hibernate.cache.use_query_cache` does and needs a second level cache region factory, `false`
@@ -105,6 +106,23 @@ The `SessionFactory` the datastore hands out waits for the build the first time 
 With the setting on, code that runs while the session factory is built, such as a Hibernate `Integrator` or `SessionFactoryObserver`, must use the session factory it is given, and in a Grails application the `mapping` and `constraints` blocks of the domain classes, and the closures of `grails.gorm.default.mapping` and `grails.gorm.default.constraints`, must not look up beans of the application context.
 
 What the setting saves, what else it asks of the application, when the work is done on the thread that creates the datastore instead, and how the startup progress page shows it are described in _Faster Startup Settings_ in the Grails user guide.
+
+[[proxyClassWarmup]]
+==== Generating the Proxy Classes in the Background
+
+Hibernate generates a proxy class for each domain class as it builds the session factory, one after the other, and in an application with hundreds of domain classes that takes most of the build. With `grails.gorm.hibernate.proxyClassWarmup`, the proxy classes are generated on a few threads of their own from when the build of the session factory of a data source begins, while the mapping metadata and the session factory are built, and Hibernate is given the classes the threads generated:
+
+[source,yaml]
+----
+grails:
+    gorm:
+        hibernate:
+            proxyClassWarmup: true
+----
+
+The setting is off by default, and works with or without `grails.gorm.hibernate.asyncBootstrap`. A data source other than the default one can set its own value with `dataSources.<name>.hibernate.proxyClassWarmup`. The proxy classes are the ones Hibernate generates without the setting: the threads generate them as Hibernate asks for them, and a proxy class Hibernate asks for before a thread has generated it, Hibernate generates itself, or waits for the thread that is generating it. A proxy class a thread could not generate is not generated again: Hibernate is given the exception the thread threw, and handles it as its own failure to generate a proxy class. There are half as many threads as the JVM may use processors, at least one and at most four, named `hibernate-proxy-warmup-` followed by the name of the data source and the number of the thread, and they stop once the session factory is built. Nothing is generated ahead when the session factory builds its proxies with a `ProxyFactoryFactory` other than GORM's.
+
+What the setting saves, what else it asks of the application, and how the startup progress page shows it are described in _Faster Startup Settings_ in the Grails user guide.
 
 
 TIP: The above table covers the common configuration options. For all configuration refer to properties of the link:../api/org/grails/orm/hibernate/connections/HibernateConnectionSourceSettings.html[HibernateConnectionSourceSettings] class.

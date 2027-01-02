@@ -64,7 +64,6 @@ import org.hibernate.service.spi.SessionFactoryServiceContributor;
 import org.springframework.beans.BeansException;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationContextAware;
-import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.core.io.support.ResourcePatternResolver;
@@ -91,6 +90,8 @@ import org.grails.orm.hibernate.cfg.domainbinding.binder.GrailsDomainBinder;
 import org.grails.orm.hibernate.cfg.domainbinding.util.NamingStrategyProvider;
 import org.grails.orm.hibernate.persister.GormPersisterClassResolver;
 import org.grails.orm.hibernate.proxy.GrailsBytecodeProvider;
+import org.grails.orm.hibernate.proxy.GrailsProxyFactoryFactory;
+import org.grails.orm.hibernate.proxy.GroovyProxyClassBuilder;
 import org.grails.orm.hibernate.query.RestrictedCollectionSqmTranslatorFactory;
 
 /**
@@ -127,6 +128,7 @@ public class HibernateMappingContextConfiguration extends Configuration
     protected GrailsBytecodeProvider bytecodeProvider;
     private transient File queryTailFile;
     private transient Executor bootstrapExecutor;
+    private transient boolean proxyClassWarmup;
     private transient ApplicationStartup applicationStartup = ApplicationStartup.DEFAULT;
 
     public void setBytecodeProvider(GrailsBytecodeProvider bytecodeProvider) {
@@ -153,8 +155,7 @@ public class HibernateMappingContextConfiguration extends Configuration
     public void setApplicationContext(@Nullable ApplicationContext applicationContext) throws BeansException {
         resourcePatternResolver = ResourcePatternUtils.getResourcePatternResolver(applicationContext);
         // records a session factory built in the background, and the waits for it, with the start of the context
-        applicationStartup = applicationContext instanceof ConfigurableApplicationContext configurable ?
-                configurable.getApplicationStartup() : ApplicationStartup.DEFAULT;
+        applicationStartup = BackgroundStartupSteps.of(applicationContext);
         String dsName = ConnectionSource.DEFAULT.equals(dataSourceName) ? "dataSource" : "dataSource_" + dataSourceName;
         Properties properties = getProperties();
 
@@ -302,9 +303,6 @@ public class HibernateMappingContextConfiguration extends Configuration
 
         // set the class loader to load Groovy classes
 
-        // work around for HHH-2624
-        SessionFactory sessionFactory;
-
         ClassLoader appClassLoader = resolveSessionFactoryClassLoader();
 
         ConfigurationHelper.resolvePlaceHolders(getProperties());
@@ -345,6 +343,27 @@ public class HibernateMappingContextConfiguration extends Configuration
 
         addAnnotatedClasses(annotatedClasses.toArray(new Class[0]));
 
+        // with the setting, threads of their own generate the proxy classes of the domain classes from here, while
+        // this thread builds the mapping metadata and the session factory is built
+        final ProxyClassWarmup warmup = startProxyClassWarmup(bytecodeProvider, appClassLoader);
+        try {
+            return buildSessionFactoryWith(bytecodeProvider, appClassLoader, domainBinder, warmup);
+        }
+        catch (RuntimeException | Error e) {
+            if (warmup != null) {
+                warmup.stop();
+            }
+            throw e;
+        }
+    }
+
+    private SessionFactory buildSessionFactoryWith(
+            GrailsBytecodeProvider bytecodeProvider,
+            ClassLoader appClassLoader,
+            GrailsDomainBinder domainBinder,
+            ProxyClassWarmup warmup) {
+        // work around for HHH-2624
+        SessionFactory sessionFactory;
         QueryTailSessionFactoryObserver queryTail = queryTailFile != null ?
                 new QueryTailSessionFactoryObserver(dataSourceName, queryTailFile) : null;
         final Executor executor = bootstrapExecutor;
@@ -369,23 +388,24 @@ public class HibernateMappingContextConfiguration extends Configuration
                     allContributors.addAll(parentContributors);
                     return allContributors;
                 }
-                if ((queryTail != null || executor != null || recordedBuild) &&
+                if ((queryTail != null || executor != null || recordedBuild || warmup != null) &&
                         SessionFactoryBuilderFactory.class.isAssignableFrom(serviceContract)) {
                     List<S> factories = new ArrayList<>(super.loadJavaServices(serviceContract));
                     if (queryTail != null) {
                         // The capture observes the session factory being built, whatever observer the configuration holds.
                         factories.add(serviceContract.cast(queryTail.getSessionFactoryBuilderFactory()));
                     }
-                    if (executor == null && !recordedBuild) {
+                    if (executor == null && !recordedBuild && warmup == null) {
                         return factories;
                     }
                     // Hibernate builds the metadata on this thread and the session factory from it on the executor,
-                    // or without one on this thread, as a startup task.
+                    // or without one on this thread, as a startup task; the proxy class warm-up stops once it is built.
                     @SuppressWarnings("unchecked")
                     Collection<SessionFactoryBuilderFactory> discovered =
                             (Collection<SessionFactoryBuilderFactory>) factories;
                     return List.of(serviceContract.cast(BackgroundSessionFactory.builderFactory(
-                            discovered, executor, appClassLoader, dataSourceName, backgroundDataSource, applicationStartup)));
+                            discovered, executor, appClassLoader, dataSourceName, backgroundDataSource, applicationStartup,
+                            warmup != null ? warmup::stop : null)));
                 }
                 if (queryTail != null && SessionFactoryServiceContributor.class.isAssignableFrom(serviceContract)) {
                     // The capture records the connections of the session factory, whatever provider hands them out.
@@ -424,9 +444,31 @@ public class HibernateMappingContextConfiguration extends Configuration
         } finally {
             Thread.currentThread().setContextClassLoader(previous);
         }
+        if (warmup != null && BackgroundSessionFactory.of(sessionFactory) == null) {
+            // built on this thread, which stopped the warm-up as the build ended
+            warmup.stop();
+        }
         this.serviceRegistry = ssr;
 
         return sessionFactory;
+    }
+
+    /**
+     * Starts generating the proxy classes of the domain classes of this configuration's data source on threads of
+     * their own, when the setting asks for it and the session factory builds its proxies with the proxy factory of
+     * GORM, which the warm-up generates the classes for.
+     */
+    private ProxyClassWarmup startProxyClassWarmup(GrailsBytecodeProvider bytecodeProvider, ClassLoader appClassLoader) {
+        if (!proxyClassWarmup ||
+                bytecodeProvider.getProxyFactoryFactory().getClass() != GrailsProxyFactoryFactory.class) {
+            return null;
+        }
+        return ProxyClassWarmup.start(
+                dataSourceName,
+                ProxyClassWarmup.entityClasses(hibernateMappingContext.getPersistentEntities(), dataSourceName),
+                new GroovyProxyClassBuilder(bytecodeProvider.getProxyHelper(), bytecodeProvider.getByteBuddyState()),
+                appClassLoader,
+                applicationStartup);
     }
 
     ClassLoader resolveSessionFactoryClassLoader() {
@@ -491,6 +533,20 @@ public class HibernateMappingContextConfiguration extends Configuration
      */
     public void setBootstrapExecutor(Executor bootstrapExecutor) {
         this.bootstrapExecutor = bootstrapExecutor;
+    }
+
+    /**
+     * Sets whether the proxy classes of the domain classes GORM maps to the data source of this configuration are
+     * generated on a few threads of their own from when {@link #buildSessionFactory()} is called, while the mapping
+     * metadata and the session factory are built, so that Hibernate finds them generated as it creates the persisters.
+     * The threads stop once the session factory is built, whether on the calling thread or in the background. Off by
+     * default, when Hibernate generates each proxy class as it creates the persister of the entity.
+     *
+     * @param proxyClassWarmup whether to generate the proxy classes on threads of their own
+     * @since 10.0
+     */
+    public void setProxyClassWarmup(boolean proxyClassWarmup) {
+        this.proxyClassWarmup = proxyClassWarmup;
     }
 
     public ServiceRegistry getServiceRegistry() {

@@ -68,8 +68,8 @@ public class ByteBuddyGroovyProxyFactory extends ByteBuddyProxyFactory {
     }
 
     /**
-     * @param byteBuddyState the state the proxy classes are loaded through, so the Groovy wrapper is cached and
-     * tracked with the proxy class {@code byteBuddyProxyHelper} builds
+     * @param byteBuddyState the state the Groovy wrapper is loaded through, as the proxy class
+     * {@code byteBuddyProxyHelper} builds is
      */
     public ByteBuddyGroovyProxyFactory(ByteBuddyProxyHelper byteBuddyProxyHelper, ByteBuddyState byteBuddyState, boolean lazyToString) {
         super(byteBuddyProxyHelper);

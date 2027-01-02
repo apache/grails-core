@@ -851,6 +851,13 @@ factory of each data source on threads of their own. It shortens the start of an
 long to map, or whose session factories take long to build. See
 <<asyncBootstrap,Mapping the Domain Classes and Building the Session Factories in the Background>>.
 
+===== Generating the Proxy Classes of the Domain Classes in the Background
+
+`grails.gorm.hibernate.proxyClassWarmup` has GORM for Hibernate 5 and 7 generate the proxy classes of the domain
+classes on threads of their own while each session factory is built, which then finds them generated. It shortens the
+start of an application with hundreds of domain classes, with or without `grails.gorm.hibernate.asyncBootstrap`. See
+<<proxyClassWarmup,Generating the Proxy Classes of the Domain Classes in the Background>>.
+
 ===== Creating the Metaclasses of the Artefacts in the Background
 
 `grails.groovy.metaClassWarmup` creates the Groovy metaclasses of the artefact classes on warm-up threads, which the

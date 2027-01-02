@@ -62,7 +62,7 @@ class GrailsBytecodeProviderSpec extends Specification {
         first.postInstantiate(ProviderProxyEntity.name, ProviderProxyEntity, [HibernateProxy] as Set, null, null, null)
         second.postInstantiate(ProviderProxyEntity.name, ProviderProxyEntity, [HibernateProxy] as Set, null, null, null)
 
-        then: 'the wrapper is cached in the shared ByteBuddyState, so both factories use one class'
+        then: 'the wrapper is loaded under one name in the class loader of the entity, so both factories use one class'
         !first.is(second)
         classOf(first.getProxy(1L, session)).is(classOf(second.getProxy(1L, session)))
 

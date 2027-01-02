@@ -18,7 +18,17 @@
  */
 package org.grails.orm.hibernate.proxy
 
+import java.lang.annotation.Retention
+import java.lang.annotation.RetentionPolicy
+import java.lang.reflect.Field
+import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+import net.bytebuddy.dynamic.DynamicType
 
 import org.codehaus.groovy.runtime.InvokerHelper
 import org.hibernate.HibernateException
@@ -43,6 +53,19 @@ class GroovyProxyClassBuilderSpec extends Specification {
         HibernateProxy.isAssignableFrom(stock)
         GroovyProxyBuilderEntity.isAssignableFrom(proxyClass)
         proxyClass.getMethod('getMetaClass').declaringClass == proxyClass
+    }
+
+    void "the wrapper declares getMetaClass() and the constructors of the Hibernate proxy class, and nothing else"() {
+        when:
+        Class<?> proxyClass = builder.build('GroovyProxyBuilderEntity', GroovyProxyBuilderEntity, INTERFACES)
+        Class<?> stock = proxyClass.superclass
+
+        then: 'every other method is the one the Hibernate proxy class overrides'
+        List<Method> methods = proxyClass.declaredMethods.findAll { Method method -> !method.synthetic }
+        methods*.name == ['getMetaClass']
+        methods[0].returnType == MetaClass
+        proxyClass.declaredFields.findAll { Field field -> !field.synthetic }.empty
+        proxyClass.declaredConstructors*.parameterTypes*.toList() == stock.declaredConstructors*.parameterTypes*.toList()
     }
 
     void "the wrapper still declares the interfaces of the Hibernate proxy class"() {
@@ -94,6 +117,116 @@ class GroovyProxyClassBuilderSpec extends Specification {
         otherHelper.buildProxy(GroovyProxyBuilderEntity, INTERFACES) != first.superclass
     }
 
+    void "building the proxy class of an entity initializes no class its methods name, and only the enums of their annotations"() {
+        when:
+        builder.build('GroovyProxySignatureEntity', GroovyProxySignatureEntity, INTERFACES)
+
+        then: 'neither the entity nor a class its methods take or answer is initialized'
+        !GroovyProxyClassInitializations.INITIALIZED.contains('GroovyProxySignatureEntity')
+        !GroovyProxyClassInitializations.INITIALIZED.contains('GroovyProxyArgument')
+
+        and: 'the Hibernate proxy class carries the annotations of the methods it overrides, whose enum values are initialized'
+        GroovyProxyClassInitializations.INITIALIZED.contains('GroovyProxyLevel')
+    }
+
+    void "a proxy class generated ahead is the class the builder of a proxy factory is given"() {
+        when:
+        boolean failed = builder.generateAhead('GroovyProxyAheadEntity', GroovyProxyAheadEntity, INTERFACES)
+        Class<?> built = new GroovyProxyClassBuilder(new GrailsBytecodeProvider().getByteBuddyProxyHelper())
+                .build('GroovyProxyAheadEntity', GroovyProxyAheadEntity, INTERFACES)
+
+        then:
+        !failed
+        GroovyProxyAheadEntity.isAssignableFrom(built)
+        built.getMethod('getMetaClass').declaringClass == built
+        built.is(builder.build('GroovyProxyAheadEntity', GroovyProxyAheadEntity, INTERFACES))
+    }
+
+    void "what generating a proxy class ahead threw is thrown for the class until it is released"() {
+        given: 'a proxy helper that cannot make the proxy class of the entity'
+        IllegalStateException failure = new IllegalStateException('cannot generate the proxy class')
+        ByteBuddyProxyHelper failingHelper = Mock(ByteBuddyProxyHelper)
+        GroovyProxyClassBuilder failingBuilder = new GroovyProxyClassBuilder(failingHelper)
+
+        when:
+        boolean failed = failingBuilder.generateAhead('GroovyProxyFailingEntity', GroovyProxyFailingEntity, INTERFACES)
+
+        then:
+        1 * failingHelper.buildUnloadedProxy(GroovyProxyFailingEntity, INTERFACES) >> { throw failure }
+        failed
+
+        when: 'a proxy factory asks for the class, with a builder that could generate it'
+        builder.build('GroovyProxyFailingEntity', GroovyProxyFailingEntity, INTERFACES)
+
+        then: 'it is given what the generation ahead threw, and nothing is generated again'
+        HibernateException thrownAgain = thrown()
+        thrownAgain.cause.is(failure)
+        0 * failingHelper._
+
+        when: 'the failure is released'
+        GroovyProxyClassBuilder.release(GroovyProxyFailingEntity, INTERFACES)
+        Class<?> built = builder.build('GroovyProxyFailingEntity', GroovyProxyFailingEntity, INTERFACES)
+
+        then: 'the class is generated again'
+        GroovyProxyFailingEntity.isAssignableFrom(built)
+
+        cleanup:
+        GroovyProxyClassBuilder.release(GroovyProxyFailingEntity, INTERFACES)
+    }
+
+    void "a failure of a proxy class that is not generated ahead is not kept"() {
+        given:
+        IllegalStateException failure = new IllegalStateException('cannot generate the proxy class')
+        ByteBuddyProxyHelper failingHelper = Mock(ByteBuddyProxyHelper)
+
+        when:
+        new GroovyProxyClassBuilder(failingHelper).build('GroovyProxyNotKeptEntity', GroovyProxyNotKeptEntity, INTERFACES)
+
+        then:
+        1 * failingHelper.buildUnloadedProxy(GroovyProxyNotKeptEntity, INTERFACES) >> { throw failure }
+        HibernateException thrownFirst = thrown()
+        thrownFirst.cause.is(failure)
+
+        when:
+        Class<?> built = builder.build('GroovyProxyNotKeptEntity', GroovyProxyNotKeptEntity, INTERFACES)
+
+        then:
+        GroovyProxyNotKeptEntity.isAssignableFrom(built)
+    }
+
+    void "threads that need the proxy class of an entity at once are given the class one of them generated"() {
+        given: 'a proxy helper that holds the first generation until it is released'
+        BlockingProxyHelper blockingHelper = new BlockingProxyHelper(helper)
+        GroovyProxyClassBuilder blockingBuilder = new GroovyProxyClassBuilder(blockingHelper)
+        List<Class<?>> results = new CopyOnWriteArrayList<>()
+        Thread first = Thread.start {
+            results << blockingBuilder.build('GroovyProxyConcurrentEntity', GroovyProxyConcurrentEntity, INTERFACES)
+        }
+
+        when: 'a second thread asks for the class while the first generates it'
+        assert blockingHelper.entered.await(30, TimeUnit.SECONDS)
+        Thread second = Thread.start {
+            results << blockingBuilder.build('GroovyProxyConcurrentEntity', GroovyProxyConcurrentEntity, INTERFACES)
+        }
+        waitUntilWaiting(second)
+        blockingHelper.release.countDown()
+        first.join(30_000)
+        second.join(30_000)
+
+        then: 'the class was generated once, and both threads were given it'
+        blockingHelper.calls.get() == 1
+        results.size() == 2
+        results[0].is(results[1])
+    }
+
+    private static void waitUntilWaiting(Thread thread) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (thread.state != Thread.State.WAITING && System.nanoTime() < deadline) {
+            Thread.sleep(10)
+        }
+        assert thread.state == Thread.State.WAITING
+    }
+
     void "an entity that is not a Groovy object keeps the Hibernate proxy class"() {
         given:
         Class<?> stock = Mock(ProxyConfiguration).getClass()
@@ -123,6 +256,83 @@ class GroovyProxyClassBuilderSpec extends Specification {
 
 class GroovyProxyBuilderEntity {
     Long id
+}
+
+class GroovyProxyAheadEntity {
+    Long id
+}
+
+class GroovyProxySignatureEntity {
+
+    static {
+        GroovyProxyClassInitializations.INITIALIZED.add('GroovyProxySignatureEntity')
+    }
+
+    Long id
+
+    @GroovyProxyMarked(GroovyProxyLevel.HIGH)
+    GroovyProxyArgument convert(GroovyProxyArgument argument) {
+        argument
+    }
+}
+
+class GroovyProxyArgument {
+
+    static {
+        GroovyProxyClassInitializations.INITIALIZED.add('GroovyProxyArgument')
+    }
+}
+
+enum GroovyProxyLevel {
+    LOW, HIGH
+
+    static {
+        GroovyProxyClassInitializations.INITIALIZED.add('GroovyProxyLevel')
+    }
+}
+
+@Retention(RetentionPolicy.RUNTIME)
+@interface GroovyProxyMarked {
+    GroovyProxyLevel value()
+}
+
+class GroovyProxyFailingEntity {
+    Long id
+}
+
+class GroovyProxyNotKeptEntity {
+    Long id
+}
+
+class GroovyProxyConcurrentEntity {
+    Long id
+}
+
+/**
+ * A proxy helper that makes the proxy classes with another, counts them, and holds the first until it is released.
+ */
+class BlockingProxyHelper extends ByteBuddyProxyHelper {
+
+    final CountDownLatch entered = new CountDownLatch(1)
+    final CountDownLatch release = new CountDownLatch(1)
+    final AtomicInteger calls = new AtomicInteger()
+    private final ByteBuddyProxyHelper delegate
+
+    BlockingProxyHelper(ByteBuddyProxyHelper delegate) {
+        super(null)
+        this.delegate = delegate
+    }
+
+    @Override
+    @SuppressWarnings('deprecation')
+    DynamicType.Unloaded<?> buildUnloadedProxy(Class<?> persistentClass, Class<?>[] interfaces) {
+        calls.incrementAndGet()
+        entered.countDown()
+        if (!release.await(30, TimeUnit.SECONDS)) {
+            throw new IllegalStateException('The generation was not released')
+        }
+        delegate.buildUnloadedProxy(persistentClass, interfaces)
+    }
 }
 
 class GroovyProxyInitializedEntity {
