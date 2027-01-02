@@ -85,6 +85,16 @@ class WhereQueryFunctionsDialectSpec extends HibernateGormDatastoreSpec {
         criteriaOf('second', new Query.Equals('created', 17)).list()*.name == ['b']
         criteriaOf('year', new Query.GreaterThan('created', 2011)).list()*.name == ['b']
 
+        when: 'the same functions delete in a bulk statement'
+        int byYear = criteriaOf('year', new Query.Equals('created', 2011)).deleteAll()
+        int bySecond = criteriaOf('second', new Query.Equals('created', 17)).deleteAll()
+        session.clear()
+
+        then:
+        byYear == 1
+        bySecond == 1
+        WhereQueryFunctionEntity.list()*.name == ['3.5']
+
         where:
         db           | container
         'Postgres'   | DatabaseContainers.POSTGRES
@@ -103,6 +113,16 @@ class WhereQueryFunctionsDialectSpec extends HibernateGormDatastoreSpec {
         criteriaOf('length', new Query.GreaterThan('name', 2.5d)).list()*.name == ['3.5']
         criteriaOf('length', new Query.GreaterThan('name', 3.5d)).list().isEmpty()
         criteriaOf('upper', new Query.Equals('name', 3.5d)).list()*.name == ['3.5']
+
+        when:
+        int deleted = criteriaOf('upper', new Query.Equals('name', 3.5d)).deleteAll()
+        int none = criteriaOf('length', new Query.GreaterThan('name', 3.5d)).deleteAll()
+        session.clear()
+
+        then:
+        deleted == 1
+        none == 0
+        WhereQueryFunctionEntity.list()*.name.sort() == ['a', 'b']
 
         where:
         db           | container
@@ -124,6 +144,12 @@ class WhereQueryFunctionsDialectSpec extends HibernateGormDatastoreSpec {
 
         and: 'a subquery without projection compares the property'
         criteriaOf('lower', new Query.Equals('name', named)).list()*.name == ['a']
+
+        and: 'a bulk update and delete do the same'
+        criteriaOf('upper', new Query.In('name', [])).updateAll(label: 'x') == 0
+        criteriaOf('upper', new Query.In('name', [])).deleteAll() == 0
+        criteriaOf('lower', new Query.Equals('name', named)).updateAll(label: 'x') == 1
+        criteriaOf('lower', new Query.Equals('name', named)).deleteAll() == 1
 
         where:
         db           | container

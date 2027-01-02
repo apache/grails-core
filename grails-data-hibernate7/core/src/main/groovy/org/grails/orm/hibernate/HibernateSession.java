@@ -74,6 +74,7 @@ import org.grails.datastore.mapping.proxy.ProxyHandler;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.QueryAliasAwareSession;
 import org.grails.datastore.mapping.query.api.QueryableCriteria;
+import org.grails.datastore.mapping.query.criteria.FunctionCallingCriterion;
 import org.grails.datastore.mapping.query.event.PostQueryEvent;
 import org.grails.datastore.mapping.query.event.PreQueryEvent;
 import org.grails.datastore.mapping.query.jpa.JpaQueryBuilder;
@@ -348,6 +349,7 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             JpaQueryBuilder builder = new JpaQueryBuilder(criteria);
             builder.setConversionService(getMappingContext().getConversionService());
             builder.setHibernateCompatible(true);
+            builder.setFunctionsSupported(true);
             JpaQueryInfo built = builder.buildDelete();
             if (hasRequestedSubqueryJoin(criteria.getCriteria()) || joinsSiblingTable(criteria)) {
                 return modifyByIdentifiers(session, criteria, null);
@@ -521,6 +523,7 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             JpaQueryBuilder builder = new JpaQueryBuilder(entity, Collections.singletonList(new Query.In(entity.getIdentity().getName(), batch)));
             builder.setConversionService(getMappingContext().getConversionService());
             builder.setHibernateCompatible(true);
+            builder.setFunctionsSupported(true);
             JpaQueryInfo info = properties == null ? builder.buildDelete() : builder.buildUpdate(properties);
             MutationQuery query = createMutationQuery(session, info);
             HqlQueryContext ctx = HqlQueryContext.prepare(entity, info.getQuery(), null, null, null, new HashMap<>(), false, true);
@@ -552,6 +555,10 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
                 subquery = notExists.getSubquery();
             }
             else if (criterion instanceof Query.PropertyCriterion property && property.getValue() instanceof QueryableCriteria<?> value) {
+                subquery = value;
+            }
+            else if (criterion instanceof FunctionCallingCriterion function &&
+                    function.getPropertyCriterion().getValue() instanceof QueryableCriteria<?> value) {
                 subquery = value;
             }
             if (subquery != null) {
@@ -781,6 +788,7 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             JpaQueryBuilder builder = new JpaQueryBuilder(criteria);
             builder.setConversionService(getMappingContext().getConversionService());
             builder.setHibernateCompatible(true);
+            builder.setFunctionsSupported(true);
             GrailsHibernatePersistentEntity targetEntity = (GrailsHibernatePersistentEntity) criteria.getPersistentEntity();
             PersistentProperty lastUpdated = targetEntity.getPropertyByName(GormProperties.LAST_UPDATED);
             if (lastUpdated != null && ((HibernatePersistentEntity) targetEntity).getMapping().getMappedForm().isAutoTimestamp()) {

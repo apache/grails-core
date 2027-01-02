@@ -2138,7 +2138,7 @@ When `grails.transaction.chainedTransactionManager.enabled` is `true`, Grails 8.
 From 8.0.3 Hibernate 7 reads where queries that call a function on a property (`upper(name) == 'A'`, `year(created) > 2000`); up to 8.0.2 they threw `Unsupported property name criterion`. The functions are `lower`, `upper`, `trim`, `length`, `second`, `hour`, `minute`, `day`, `month` and `year`.
 
 - A `like`, `ilike` or `rlike` on a numeric function is rejected: compare with a number.
-- `updateAll` and `deleteAll` with a function throw, as before.
+- From 8.0.3 `updateAll` and `deleteAll` run a function on Hibernate 7; a function over `rlike` is still rejected there. Hibernate 5 rejects every function in `updateAll` and `deleteAll`, as before.
 
 # After the Upgrade
 
