@@ -175,11 +175,20 @@ class GrailsApplicationPostProcessor implements BeanDefinitionRegistryPostProces
 
     /**
      * When the early plugin registration phase already performed artefact discovery, only the
-     * application classes it could not resolve (e.g. a customized {@code classes()} implementation)
-     * still need to be registered.
+     * application classes it did not register (e.g. ones a customized {@code classes()} implementation
+     * adds when it is asked again) still need to be registered. A class registered again would be made
+     * into a second artefact, reading its static properties again, in place of the one the plugins
+     * defined their beans with.
+     *
+     * <p>What the phase registered is read from {@link GrailsApplication#getAllClasses()}, to which each class
+     * registered as an artefact is added. {@link GrailsApplication#getAllArtefacts()} holds only the artefacts
+     * known when the application was initialised, before the phase registered any.</p>
      */
     private void registerRemainingApplicationClasses() {
-        Set<String> registeredClassNames = grailsApplication.allArtefacts*.name as Set<String>
+        Set<String> registeredClassNames = new HashSet<String>()
+        for (Class<?> registered in grailsApplication.allClasses) {
+            registeredClassNames.add(registered.name)
+        }
         for (cls in classes) {
             if (!registeredClassNames.contains(cls.name)) {
                 grailsApplication.addArtefact(cls)
