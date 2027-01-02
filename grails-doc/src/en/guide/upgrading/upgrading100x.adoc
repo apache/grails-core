@@ -623,3 +623,11 @@ A `constraints` block of a domain class changed in place by a tool that swaps th
 ===== Required Actions
 
 None. Restart the application after changing the `constraints` block of a domain class through such a tool, as validation already requires.
+
+==== 33. The Maps of an Artefact Type Are No Longer Copied for Each Artefact Registered
+
+`DefaultArtefactInfo`, which keeps the artefacts of one type for the `GrailsApplication`, copied its maps of the artefacts by name each time an artefact was registered, so the time an application took to register its artefacts grew with the square of their number. It now copies them only once one of them has been handed out, so that a map handed out still never changes, and registering the artefacts one after the other takes time in proportion to their number. The artefacts, their order and the maps are those it kept before.
+
+===== Required Actions
+
+None. The maps `getGrailsClassesByName()` and `getClassesByName()` return cannot be changed, as `ArtefactInfo` describes them, also right after an artefact is added and before `updateComplete()` is called, when they could be changed before.
