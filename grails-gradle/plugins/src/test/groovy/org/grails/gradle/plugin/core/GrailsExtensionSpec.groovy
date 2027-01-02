@@ -140,6 +140,7 @@ class GrailsExtensionSpec extends Specification {
         !extension.compileStatic.controllers.present
         !extension.compileStatic.services.present
         !extension.compileStatic.tagLibs.present
+        !extension.compileStatic.interceptors.present
     }
 
     def "the compileStatic all flag can be enabled as a shortcut for all artefact types"() {
@@ -156,7 +157,7 @@ class GrailsExtensionSpec extends Specification {
         extension.compileStatic.all.get()
     }
 
-    def "the nested compileStatic block enables controllers, services and tagLibs"() {
+    def "the nested compileStatic block enables controllers, services, tagLibs and interceptors"() {
         given:
         Project project = ProjectBuilder.builder().build()
         GrailsExtension extension = new GrailsExtension(project)
@@ -166,12 +167,14 @@ class GrailsExtensionSpec extends Specification {
             controllers = true
             services = true
             tagLibs = true
+            interceptors = true
         }
 
         then:
         extension.compileStatic.controllers.get()
         extension.compileStatic.services.get()
         extension.compileStatic.tagLibs.get()
+        extension.compileStatic.interceptors.get()
     }
 
     def "the compileStatic flags can also be set directly on the lazy properties"() {
@@ -186,6 +189,7 @@ class GrailsExtensionSpec extends Specification {
         extension.compileStatic.controllers.get()
         !extension.compileStatic.services.present
         !extension.compileStatic.tagLibs.present
+        !extension.compileStatic.interceptors.present
     }
 
     def "compileStatic gsp defaults to false and is not turned on by the all shortcut"() {

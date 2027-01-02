@@ -48,3 +48,5 @@ class MyInterceptor {
 In versions of Grails prior to Grails 3.0, Grails supported the notion of filters. These are still supported for backwards compatibility but are considered deprecated.
 
 The new interceptors concept in Grails 3.0 is superior in a number of ways, most significantly interceptors can use Groovy's `CompileStatic` annotation to optimize performance (something which is often critical as interceptors can be executed for every request.)
+
+To compile every interceptor of an application statically without annotating each one, set `interceptors = true` in the `grails { compileStatic { } }` block of `build.gradle`, as link:staticTypeCheckingAndCompilation.html#grailsCompileStatic[GrailsCompileStatic] describes.

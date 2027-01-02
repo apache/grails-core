@@ -37,13 +37,14 @@ import org.grails.core.artefact.ControllerArtefactHandler
 import org.grails.core.artefact.ServiceArtefactHandler
 
 /**
- * Opts controllers, services and tag libraries into {@code @GrailsCompileStatic} automatically when the
- * corresponding build opt-in is enabled.
+ * Opts controllers, services, tag libraries and interceptors into {@code @GrailsCompileStatic} automatically
+ * when the corresponding build opt-in is enabled.
  *
  * <p>The opt-ins are surfaced as system properties by the Grails Gradle plugin (see the nested
- * {@code grails { compileStatic { controllers = true; services = true; tagLibs = true } }} block).
- * When enabled, every matching artefact is compiled
- * statically unless it already declares its own {@code @CompileStatic}, {@code @CompileDynamic},
+ * {@code grails { compileStatic { controllers = true; services = true; tagLibs = true; interceptors = true } }}
+ * block), and while an application runs read from what the project of a changed class recorded (see
+ * {@link ProjectCompilerConfiguration}). When enabled, every matching artefact is compiled statically unless it already declares its
+ * own {@code @CompileStatic}, {@code @CompileDynamic},
  * {@code @TypeChecked}, {@code @GrailsCompileStatic} or {@code @GrailsTypeChecked} annotation - an
  * explicit choice on the class always wins.</p>
  *
@@ -66,16 +67,21 @@ class CompileStaticArtefactInjector implements GrailsArtefactClassInjector {
     static final String COMPILE_STATIC_CONTROLLERS_PROPERTY = 'grails.compile.artefacts.controllers.static'
     static final String COMPILE_STATIC_SERVICES_PROPERTY = 'grails.compile.artefacts.services.static'
     static final String COMPILE_STATIC_TAGLIBS_PROPERTY = 'grails.compile.artefacts.taglibs.static'
+    static final String COMPILE_STATIC_INTERCEPTORS_PROPERTY = 'grails.compile.artefacts.interceptors.static'
 
     // grails-core has no dependency on the taglib module; matches
     // org.grails.core.artefact.gsp.TagLibArtefactHandler.TYPE.
     static final String TAGLIB_TYPE = 'TagLib'
 
+    // grails-core has no dependency on the interceptors module; matches
+    // org.grails.plugins.web.interceptors.InterceptorArtefactHandler.TYPE.
+    static final String INTERCEPTOR_TYPE = 'Interceptor'
+
     private static final ClassNode ARTEFACT_CLASS_NODE = ClassHelper.make(Artefact)
 
     @Override
     String[] getArtefactTypes() {
-        [ControllerArtefactHandler.TYPE, ServiceArtefactHandler.TYPE, TAGLIB_TYPE] as String[]
+        [ControllerArtefactHandler.TYPE, ServiceArtefactHandler.TYPE, TAGLIB_TYPE, INTERCEPTOR_TYPE] as String[]
     }
 
     @Override
@@ -103,13 +109,16 @@ class CompileStaticArtefactInjector implements GrailsArtefactClassInjector {
         if (artefactType == null) {
             return
         }
-        if (artefactType == ControllerArtefactHandler.TYPE && Boolean.getBoolean(COMPILE_STATIC_CONTROLLERS_PROPERTY)) {
+        if (artefactType == ControllerArtefactHandler.TYPE && ProjectCompilerConfiguration.isOptedIn(source.configuration, COMPILE_STATIC_CONTROLLERS_PROPERTY)) {
             GrailsASTUtils.addGrailsCompileStaticAnnotation(classNode)
         }
-        else if (artefactType == ServiceArtefactHandler.TYPE && Boolean.getBoolean(COMPILE_STATIC_SERVICES_PROPERTY)) {
+        else if (artefactType == ServiceArtefactHandler.TYPE && ProjectCompilerConfiguration.isOptedIn(source.configuration, COMPILE_STATIC_SERVICES_PROPERTY)) {
             GrailsASTUtils.addGrailsCompileStaticAnnotation(classNode)
         }
-        else if (artefactType == TAGLIB_TYPE && Boolean.getBoolean(COMPILE_STATIC_TAGLIBS_PROPERTY)) {
+        else if (artefactType == INTERCEPTOR_TYPE && ProjectCompilerConfiguration.isOptedIn(source.configuration, COMPILE_STATIC_INTERCEPTORS_PROPERTY)) {
+            GrailsASTUtils.addGrailsCompileStaticAnnotation(classNode)
+        }
+        else if (artefactType == TAGLIB_TYPE && ProjectCompilerConfiguration.isOptedIn(source.configuration, COMPILE_STATIC_TAGLIBS_PROPERTY)) {
             if (hasClosureFieldTag(classNode)) {
                 GrailsASTUtils.warning(source, classNode, legacyTagLibWarning(classNode))
                 return

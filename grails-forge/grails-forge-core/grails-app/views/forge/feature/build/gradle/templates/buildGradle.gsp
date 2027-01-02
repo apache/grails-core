@@ -112,6 +112,7 @@ grails {
         controllers = true
         services = true
         tagLibs = true
+        interceptors = true
         <% if (features.contains('gsp')) { %>
         gsp = true
         <% } %>

@@ -32,8 +32,8 @@ import org.codehaus.groovy.control.SourceUnit
 import spock.lang.Specification
 
 /**
- * Verifies that {@link CompileStaticArtefactInjector} opts controllers and services into
- * {@code @GrailsCompileStatic} only when the corresponding build opt-in is enabled, while honouring an
+ * Verifies that {@link CompileStaticArtefactInjector} opts controllers, services, tag libraries and
+ * interceptors into {@code @GrailsCompileStatic} only when the corresponding build opt-in is enabled, while honouring an
  * explicit per-class {@code @CompileDynamic} opt-out.
  *
  * <p>The injector is exercised the same way the production global transform invokes it: the
@@ -51,6 +51,7 @@ class CompileStaticArtefactInjectorSpec extends Specification {
         System.clearProperty(CompileStaticArtefactInjector.COMPILE_STATIC_CONTROLLERS_PROPERTY)
         System.clearProperty(CompileStaticArtefactInjector.COMPILE_STATIC_SERVICES_PROPERTY)
         System.clearProperty(CompileStaticArtefactInjector.COMPILE_STATIC_TAGLIBS_PROPERTY)
+        System.clearProperty(CompileStaticArtefactInjector.COMPILE_STATIC_INTERCEPTORS_PROPERTY)
     }
 
     void 'a controller is compiled statically when the controllers opt-in is enabled'() {
@@ -205,6 +206,47 @@ class CompileStaticArtefactInjectorSpec extends Specification {
         then: 'it is compiled statically'
         MultipleCompilationErrorsException e = thrown()
         e.message.contains('noSuchMethodHere')
+    }
+
+    void 'the injector is registered for interceptors'() {
+        expect:
+        'Interceptor' in new CompileStaticArtefactInjector().artefactTypes
+    }
+
+    void 'an interceptor is compiled statically when the interceptors opt-in is enabled'() {
+        given:
+        System.setProperty(CompileStaticArtefactInjector.COMPILE_STATIC_INTERCEPTORS_PROPERTY, 'true')
+
+        when:
+        compileArtefact('Interceptor', 'StaticInterceptor')
+
+        then:
+        MultipleCompilationErrorsException e = thrown()
+        e.message.contains('noSuchMethodHere')
+    }
+
+    void 'an interceptor is compiled dynamically when only the other opt-ins are enabled'() {
+        given:
+        System.setProperty(CompileStaticArtefactInjector.COMPILE_STATIC_CONTROLLERS_PROPERTY, 'true')
+        System.setProperty(CompileStaticArtefactInjector.COMPILE_STATIC_SERVICES_PROPERTY, 'true')
+        System.setProperty(CompileStaticArtefactInjector.COMPILE_STATIC_TAGLIBS_PROPERTY, 'true')
+
+        when:
+        compileArtefact('Interceptor', 'UnaffectedInterceptor')
+
+        then:
+        noExceptionThrown()
+    }
+
+    void 'a controller is not affected by the interceptors opt-in'() {
+        given:
+        System.setProperty(CompileStaticArtefactInjector.COMPILE_STATIC_INTERCEPTORS_PROPERTY, 'true')
+
+        when:
+        compileArtefact('Controller', 'UnaffectedController')
+
+        then:
+        noExceptionThrown()
     }
 
     /**

@@ -1,0 +1,32 @@
+plugins {
+    id 'org.apache.grails.gradle.grails-plugin'
+}
+
+// moved, so that the file is looked for where the build directory really is
+layout.buildDirectory = layout.projectDirectory.dir('output')
+
+grails {
+    bom = null
+    cliAutoProvision = false
+    compileStatic {
+        if (providers.gradleProperty('fixturePluginServices').present) {
+            services = providers.gradleProperty('fixturePluginServices').get().toBoolean()
+        } else {
+            services = true
+        }
+        if (providers.gradleProperty('fixturePluginInterceptors').present) {
+            interceptors = providers.gradleProperty('fixturePluginInterceptors').get().toBoolean()
+        }
+    }
+}
+
+dependencies {
+    implementation localGroovy()
+}
+
+tasks.named('compileGroovy', GroovyCompile).configure { GroovyCompile c ->
+    c.groovyOptions.configurationScript = rootProject.file('verify-compile-static.groovy')
+    if (providers.gradleProperty('fixturePluginJvmInterceptors').present) {
+        c.groovyOptions.forkOptions.jvmArgs << "-Dgrails.compile.artefacts.interceptors.static=${providers.gradleProperty('fixturePluginJvmInterceptors').get()}".toString()
+    }
+}

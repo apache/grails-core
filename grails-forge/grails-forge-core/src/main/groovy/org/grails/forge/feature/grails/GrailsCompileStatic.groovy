@@ -26,9 +26,9 @@ import org.grails.forge.feature.Feature
 
 /**
  * Compiles the application statically through the Grails Gradle plugin's {@code compileStatic} options:
- * {@code controllers}, {@code services} and {@code tagLibs}, and {@code gsp} for the views when the
- * application has GSP. Each is set on its own rather than through {@code all}, so an artefact type a later
- * release adds to {@code all} is not compiled statically without being asked for. The block itself is
+ * {@code controllers}, {@code services}, {@code tagLibs} and {@code interceptors}, and {@code gsp} for the
+ * views when the application has GSP. Each is set on its own rather than through {@code all}, so an
+ * artefact type a later release adds to {@code all} is not compiled statically without being asked for. The block itself is
  * written by the {@code build.gradle} template.
  */
 @Component
@@ -54,7 +54,7 @@ class GrailsCompileStatic implements Feature {
 
     @Override
     String getDescription() {
-        return 'Compiles controllers, services and tag libraries statically, and GSP views in applications that use GSP, by enabling the Grails Gradle plugin\'s compileStatic options.'
+        return 'Compiles controllers, services, tag libraries and interceptors statically, and GSP views in applications that use GSP, by enabling the Grails Gradle plugin\'s compileStatic options.'
     }
 
     @Override

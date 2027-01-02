@@ -38,6 +38,7 @@ class GrailsCompileStaticSpec extends ApplicationContextSpec {
                     controllers = true
                     services = true
                     tagLibs = true
+                    interceptors = true
                     gsp = true
                 }
             }
@@ -58,6 +59,7 @@ class GrailsCompileStaticSpec extends ApplicationContextSpec {
         template.contains('controllers = true')
         template.contains('services = true')
         template.contains('tagLibs = true')
+        template.contains('interceptors = true')
         !template.contains('gsp = true')
         !template.contains('all = true')
     }

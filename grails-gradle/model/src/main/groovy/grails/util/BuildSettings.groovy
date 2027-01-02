@@ -203,6 +203,48 @@ class BuildSettings {
     public static final String COMPILE_STATIC_TAGLIBS = 'grails.compile.artefacts.taglibs.static'
 
     /**
+     * A property name that, when set to {@code true}, opts every interceptor into
+     * {@code @GrailsCompileStatic} automatically during compilation.
+     */
+    public static final String COMPILE_STATIC_INTERCEPTORS = 'grails.compile.artefacts.interceptors.static'
+
+    /**
+     * The name of the file in the build directory of a project that records the values of
+     * {@link #COMPILE_STATIC_CONTROLLERS}, {@link #COMPILE_STATIC_SERVICES}, {@link #COMPILE_STATIC_TAGLIBS} and
+     * {@link #COMPILE_STATIC_INTERCEPTORS} the project is compiled with. Development reloading compiles changed classes
+     * of the application and of its exploded plugins in one JVM, and reads there what applies to each.
+     *
+     * @since 9.0
+     */
+    public static final String COMPILE_STATIC_OPTIONS_FILE = 'grails-compile-static.properties'
+
+    /**
+     * The property of the {@link #COMPILE_STATIC_OPTIONS_FILE} that holds the directory of the project it belongs to.
+     *
+     * @since 9.0
+     */
+    public static final String COMPILE_STATIC_OPTIONS_PROJECT = 'project.directory'
+
+    /**
+     * The property of the {@link #COMPILE_STATIC_OPTIONS_FILE} that holds the directory the build of
+     * the project compiles its Groovy classes to. Development reloading writes the changed classes of an exploded plugin
+     * there; those of the application go to {@link #BUILD_CLASSES_PATH}.
+     *
+     * @since 9.0
+     */
+    public static final String COMPILE_STATIC_OPTIONS_CLASSES = 'classes.directory'
+
+    /**
+     * The property of the {@link #COMPILE_STATIC_OPTIONS_FILE} that holds the directory the build of
+     * the project compiles its main Java sources ({@code src/main/java}) to. Development reloading writes changed Java
+     * sources compiled by {@code compileJava} there so they are not shadowed by an existing copy on the runtime
+     * classpath.
+     *
+     * @since 9.0
+     */
+    public static final String COMPILE_STATIC_OPTIONS_JAVA_CLASSES = 'java.classes.directory'
+
+    /**
      * A property name that, when set to {@code true}, compiles every GSP page statically.
      *
      * <p>Unlike the artefact opt-ins above this is not a name of its own: it is the configuration

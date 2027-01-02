@@ -66,6 +66,7 @@ import org.gradle.api.provider.ProviderFactory
 import org.gradle.api.tasks.AbstractCopyTask
 import org.gradle.api.tasks.GroovySourceDirectorySet
 import org.gradle.api.tasks.JavaExec
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.TaskContainer
@@ -76,6 +77,7 @@ import org.gradle.api.tasks.testing.Test
 import org.gradle.jvm.toolchain.JavaLauncher
 import org.gradle.jvm.toolchain.JavaToolchainService
 import org.gradle.language.jvm.tasks.ProcessResources
+import org.gradle.process.CommandLineArgumentProvider
 import org.gradle.process.JavaForkOptions
 import org.gradle.tooling.provider.model.ToolingModelBuilderRegistry
 import org.grails.gradle.plugin.bom.BomPropertyOverridesExtension
@@ -211,6 +213,8 @@ class GrailsGradlePlugin implements Plugin<Project> {
         // cli companion discovery — lives in its own plugin
         project.pluginManager.apply(GrailsCliGradlePlugin)
 
+        configureCompileStaticOptionsFile(project)
+
         configureForkSettings(project, grailsVersion)
 
         configureBootRunPidFile(project)
@@ -282,8 +286,8 @@ class GrailsGradlePlugin implements Plugin<Project> {
             // pattern as forked test/run tasks (see configureForkSettings).
             c.groovyOptions.forkOptions.jvmArgumentProviders.add(new GrailsAppBaseDirProvider(project.projectDir))
 
-            // Publish the grails { compileStatic { controllers / services / tagLibs } } opt-ins to the
-            // compiler worker JVM as system properties so CompileStaticArtefactInjector can stamp
+            // Publish the grails { compileStatic { controllers / services / tagLibs / interceptors } } opt-ins
+            // to the compiler worker JVM as system properties so CompileStaticArtefactInjector can stamp
             // @GrailsCompileStatic onto the matching artefacts. Read lazily (asArguments) so the value
             // reflects the user's grails { } block regardless of configuration ordering.
             GrailsExtension grailsExtension = project.extensions.findByType(GrailsExtension)
@@ -392,6 +396,60 @@ class GrailsGradlePlugin implements Plugin<Project> {
             userGroovyCompilerConfigScripts.remove(c.name)
         }
         configurationScriptFile.set(combinedFile)
+    }
+
+    /**
+     * Has {@code compileGroovy} leave the artefact opt-ins of the project in its build directory. Development
+     * reloading compiles a changed class in the JVM running the application, whether it is one of the application
+     * or of an exploded plugin, and finds there what the project of that class is compiled with.
+     */
+    private static void configureCompileStaticOptionsFile(Project project) {
+        GrailsExtension grailsExtension = project.extensions.findByType(GrailsExtension)
+        if (grailsExtension == null) {
+            return
+        }
+        TaskProvider<GrailsCompileStaticOptionsTask> optionsTask = project.tasks.register('generateCompileStaticOptions',
+                GrailsCompileStaticOptionsTask) { GrailsCompileStaticOptionsTask t ->
+            t.description = 'Records the compileStatic options of the project for development reloading'
+            Provider<GroovyCompile> compileGroovy = project.providers.provider {
+                (GroovyCompile) project.tasks.findByName('compileGroovy')
+            }
+            t.fork.set(compileGroovy.map { GroovyCompile c -> Boolean.valueOf(c.groovyOptions.fork) }.orElse(Boolean.FALSE))
+            t.jvmArgs.set(compileGroovy.map { GroovyCompile c ->
+                if (!c.groovyOptions.fork || !c.groovyOptions.forkOptions.jvmArgs) {
+                    return Collections.<String>emptyList()
+                }
+                ((List<?>) c.groovyOptions.forkOptions.jvmArgs).findResults { Object arg -> arg?.toString() }
+            }.orElse(Collections.<String>emptyList()))
+            t.jvmArgumentProviders.set(compileGroovy.map { GroovyCompile c ->
+                if (!c.groovyOptions.fork) {
+                    return Collections.<CommandLineArgumentProvider>emptyList()
+                }
+                new ArrayList<CommandLineArgumentProvider>(c.groovyOptions.forkOptions.jvmArgumentProviders)
+            }.orElse(Collections.<CommandLineArgumentProvider>emptyList()))
+            t.projectDirectory.set(project.projectDir.absolutePath.replace(File.separator, '/'))
+            t.classesDirectory.set(project.providers.provider {
+                mainGroovyClassesDir(project).get().asFile.absolutePath.replace(File.separator, '/')
+            })
+            t.javaClassesDirectory.set(project.providers.provider {
+                mainJavaClassesDir(project).get().asFile.absolutePath.replace(File.separator, '/')
+            })
+            t.outputFile.set(project.layout.buildDirectory.file(BuildSettings.COMPILE_STATIC_OPTIONS_FILE))
+            t.optInsFile.set(project.layout.buildDirectory.file('tmp/generateCompileStaticOptions/compile-static-optins.properties'))
+            t.outputs.upToDateWhen(GrailsCompileStaticOptionsTask.OUTPUT_MATCHES_EFFECTIVE_OPTIONS)
+        }
+        project.tasks.withType(GroovyCompile).configureEach { GroovyCompile c ->
+            if (c.name == 'compileGroovy') {
+                c.dependsOn(optionsTask)
+                // Track only the relocatable opt-ins file (without machine-specific project/classes paths)
+                // so dynamic providers invalidate compileGroovy without evaluating task outputs when
+                // compileGroovy.inputs.properties is inspected before generateCompileStaticOptions runs.
+                c.inputs.file(optionsTask.flatMap { GrailsCompileStaticOptionsTask task -> task.optInsFile })
+                        .withPropertyName('grailsCompileStaticOptIns')
+                        .withPathSensitivity(PathSensitivity.NONE)
+                        .normalizeLineEndings()
+            }
+        }
     }
 
     private TaskProvider<GrailsCompilerConfigScriptTask> groovyCompilerConfigGenerator(Project project, String compileTaskName) {
@@ -1141,6 +1199,16 @@ ${importStatements}
     private static Provider<Directory> mainGroovyClassesDir(Project project) {
         project.extensions.getByType(SourceSetContainer).named(SourceSet.MAIN_SOURCE_SET_NAME).flatMap { SourceSet main ->
             main.extensions.getByType(GroovySourceDirectorySet).classesDirectory
+        }
+    }
+
+    /**
+     * The main source set's Java classes directory, which {@code compileJava} writes to and development reloading
+     * updates when a source under {@code src/main/java} changes.
+     */
+    private static Provider<Directory> mainJavaClassesDir(Project project) {
+        project.extensions.getByType(SourceSetContainer).named(SourceSet.MAIN_SOURCE_SET_NAME).flatMap { SourceSet main ->
+            main.java.classesDirectory
         }
     }
 
