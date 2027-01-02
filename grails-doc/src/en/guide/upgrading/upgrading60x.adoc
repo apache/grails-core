@@ -2046,3 +2046,11 @@ Before, such a property was mapped to a column. It was read from that column, so
 Where the application also embeds such a subclass, a new object of the subclass itself still needs a value for the property, or a `nullable: true` constraint, as before.
 
 To keep the earlier result for a property, remove its `formula` from the mapping: it keeps the column and is stored and read as before. There is no setting, because the earlier result contradicted the mapping.
+
+==== The `dataSource` and `hibernate` settings of a plugin's `plugin.yml` stay out of the application's configuration
+
+A plugin can be configured in `grails-app/conf/plugin.yml`, which the plugin jar holds at its root. Grails leaves the `dataSource` and `hibernate` settings of that file out of the configuration, so that a plugin does not configure the data source of the application that uses it. For `plugin.yml`, though, only a `dataSource` or `hibernate` key that held a single value was left out. The settings under these keys, such as `dataSource.url`, `dataSource.pooled` or `hibernate.cache.queries`, written as a block or as a dotted key, also inside an `environments` block or in another document of the file, reached the configuration of the application, behind the application's own settings. As of Grails 7.0.19 `dataSource` and `hibernate` are left out of `plugin.yml` with every setting under them.
+
+* A setting such as `dataSource.pooled` or `hibernate.cache.queries` that a plugin's `plugin.yml` gave, and the application did not set itself, is no longer in the configuration. To keep it, set it in the application's own `application.yml` or `application.groovy`.
+* The other settings of `plugin.yml` are kept as before, also those whose names only begin like these, such as `dataSources` or `hibernateSearch`, and a `dataSource` or `hibernate` block under another key, such as `grails.hibernate`. The application's own configuration files are read as before.
+* There is no setting to restore the earlier result.

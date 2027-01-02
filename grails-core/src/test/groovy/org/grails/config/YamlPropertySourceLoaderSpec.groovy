@@ -134,4 +134,79 @@ sample:
         !config.getProperty('dataSource')
         !config.get('dataSource')
     }
+
+    void 'an ignored key is left out with every setting under it, from #description'() {
+        given:
+        def resource = new ByteArrayResource((yaml + '''
+---
+sample:
+    kept: kept
+''').bytes)
+
+        when:
+        def source = new YamlPropertySourceLoader().load('plugin.yml', resource, ['dataSource', 'hibernate']).first()
+        def config = new PropertySourcesConfig(source)
+
+        then:
+        config.getProperty(key) == null
+        !config.containsKey('dataSource')
+        !config.containsKey('hibernate')
+        config.getProperty('sample.kept') == 'kept'
+
+        where:
+        description             | yaml                                                                                                     | key
+        'a top-level value'     | 'dataSource: pluginDataSource'                                                                           | 'dataSource'
+        'a nested block'        | 'dataSource:\n    url: jdbc:h2:mem:pluginDb\n    pooled: false'                                          | 'dataSource.pooled'
+        'a deeply nested block' | 'hibernate:\n    cache:\n        region:\n            factory_class: PluginRegionFactory'                | 'hibernate.cache.region.factory_class'
+        'a list'                | 'hibernate:\n    packagesToScan:\n        - plugin.one\n        - plugin.two'                            | 'hibernate.packagesToScan[1]'
+        'an environments block' | 'environments:\n    development:\n        hibernate:\n            cache:\n                queries: true' | 'hibernate.cache.queries'
+        'a second document'     | 'sample:\n    first: first\n---\ndataSource:\n    url: jdbc:h2:mem:pluginDb'                             | 'dataSource.url'
+    }
+
+    void 'an ignored key leaves #key, which is not under it'() {
+        given:
+        def resource = new ByteArrayResource(yaml.bytes)
+
+        when:
+        def source = new YamlPropertySourceLoader().load('plugin.yml', resource, ['dataSource', 'hibernate']).first()
+
+        then:
+        new PropertySourcesConfig(source).getProperty(key) == expected
+
+        where:
+        yaml                                                                  | key                             | expected
+        'dataSourceName: plugin'                                              | 'dataSourceName'                | 'plugin'
+        'dataSources:\n    other:\n        url: jdbc:h2:mem:other'            | 'dataSources.other.url'         | 'jdbc:h2:mem:other'
+        'hibernateSearch:\n    backend: lucene'                               | 'hibernateSearch.backend'       | 'lucene'
+        'sample:\n    hibernate:\n        cache:\n            region: sample' | 'sample.hibernate.cache.region' | 'sample'
+    }
+
+    void 'without an ignore list, #description keeps its dataSource and hibernate settings'() {
+        given:
+        def resource = new ByteArrayResource('''
+dataSource:
+    url: jdbc:h2:mem:applicationDb
+hibernate:
+    cache:
+        queries: true
+environments:
+    development:
+        dataSource:
+            dbCreate: create-drop
+'''.bytes)
+
+        when:
+        def config = new PropertySourcesConfig(loadFile(new YamlPropertySourceLoader(), resource).first())
+
+        then:
+        config.getProperty('dataSource.url') == 'jdbc:h2:mem:applicationDb'
+        config.getProperty('dataSource.dbCreate') == 'create-drop'
+        config.getProperty('hibernate.cache.queries', Boolean)
+
+        where:
+        description                        | loadFile
+        'application.yml'                  | { YamlPropertySourceLoader loader, Resource yaml -> loader.load('application.yml', yaml) }
+        'a file loaded with a null list'   | { YamlPropertySourceLoader loader, Resource yaml -> loader.load('external.yml', yaml, null) }
+        'a file loaded with an empty list' | { YamlPropertySourceLoader loader, Resource yaml -> loader.load('external.yml', yaml, []) }
+    }
 }
