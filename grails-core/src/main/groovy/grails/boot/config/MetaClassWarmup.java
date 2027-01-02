@@ -65,8 +65,10 @@ import org.grails.core.artefact.DomainClassArtefactHandler;
  * and fields name, and introspects the class as a bean, but does not initialize the class, or any of those: no
  * static initializer of an artefact class runs on these threads. Reading the annotations of the class and of its
  * methods does initialize the enum types named in the annotations' values, as it does on whichever thread creates
- * the metaclass. A class whose metaclass cannot be created is left to the starting thread, which meets the same
- * failure when it creates the metaclass, as it would without the warm-up.</p>
+ * the metaclass, and so does introspecting a class that has an explicit {@code BeanInfo} class. A class whose
+ * constructors, methods or fields cannot be read is left to the starting thread, so that Groovy warns of it only when
+ * the application needs its metaclass, and a failure to create a metaclass is logged at debug level only: the
+ * starting thread meets the same failure when it creates the metaclass, as it would without the warm-up.</p>
  *
  * <p>The threads are daemon threads, in the thread group of the starting thread, so that the bean information the
  * JDK caches for each thread group is shared with it, and with its context class loader. They stop once the
@@ -159,15 +161,12 @@ final class MetaClassWarmup implements ApplicationListener<ContextRefreshedEvent
      *
      * @param applicationContext the context of the application that is starting
      * @param applicationClasses the application's artefact classes, in the order they are registered
-     * @return the warm-up, to be given the artefact classes the plugins provide
+     * @return the warm-up, to be given the artefact classes the plugins provide, or {@code null} when its threads could
+     *         not be started, in which case the application starts without it
      */
     static MetaClassWarmup start(ConfigurableApplicationContext applicationContext, Collection<? extends Class<?>> applicationClasses) {
         MetaClassWarmup warmup = new MetaClassWarmup(applicationContext);
         warmup.application.addAll(applicationClasses);
-        if (applicationContext.getBeanFactory() instanceof DefaultSingletonBeanRegistry registry) {
-            registry.registerDisposableBean(BEAN_NAME, warmup);
-        }
-        applicationContext.addApplicationListener(warmup);
         ThreadGroup group = Thread.currentThread().getThreadGroup();
         ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
         int count = threadCount();
@@ -177,9 +176,21 @@ final class MetaClassWarmup implements ApplicationListener<ContextRefreshedEvent
             thread.setContextClassLoader(classLoader);
             warmup.threads.add(thread);
         }
-        for (Thread thread : warmup.threads) {
-            thread.start();
+        try {
+            for (Thread thread : warmup.threads) {
+                thread.start();
+            }
         }
+        catch (RuntimeException | OutOfMemoryError e) {
+            // a JVM that cannot start another thread starts the application as it would without the warm-up
+            LOG.debug("The metaclass warm-up could not start its threads; the application starts without it", e);
+            warmup.stop();
+            return null;
+        }
+        if (applicationContext.getBeanFactory() instanceof DefaultSingletonBeanRegistry registry) {
+            registry.registerDisposableBean(BEAN_NAME, warmup);
+        }
+        applicationContext.addApplicationListener(warmup);
         LOG.debug("Creating the metaclasses of {} application classes on {} threads", applicationClasses.size(), count);
         return warmup;
     }

@@ -16,7 +16,7 @@
  *  specific language governing permissions and limitations
  *  under the License.
  */
-package grails.boot.config.warmup
+package metaclasswarmup
 
 import java.lang.management.ManagementFactory
 import java.util.concurrent.TimeUnit
@@ -159,7 +159,7 @@ class MetaClassWarmupSpec extends Specification {
 
         then: 'without the warm-up, the starting thread runs the initializer and meets its failure'
         off.failure.contains('ExceptionInInitializerError>IllegalStateException')
-        off.failure.endsWith('the static initializer of WarmupBrokenLevel fails on purpose')
+        off.failure.endsWith('the static initializer of BrokenLevel fails on purpose')
 
         and: 'with it, the warm-up ran it, and the failure names the warm-up thread'
         on.failure.contains('NoClassDefFoundError>ExceptionInInitializerError')

@@ -16,7 +16,7 @@
  *  specific language governing permissions and limitations
  *  under the License.
  */
-package grails.boot.config.warmup
+package metaclasswarmup
 
 import java.beans.SimpleBeanInfo
 import java.lang.annotation.Retention
@@ -29,13 +29,13 @@ import groovy.transform.CompileStatic
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration
 
 import grails.boot.config.GrailsAutoConfiguration
-import grails.core.ArtefactHandlerAdapter
-import grails.core.GrailsApplication
-import grails.core.GrailsClass
-import grails.core.support.GrailsApplicationAware
-import grails.plugins.Plugin
-import org.grails.core.AbstractGrailsClass
+import grails.metaclasswarmup.Entity
 import org.grails.plugins.CoreAutoConfiguration
+
+/*
+ * The fixtures are in a package of their own, outside the grails packages, so that the applications other specs
+ * start, which find the classes of their packages annotated with a grails annotation, never take them for theirs.
+ */
 
 /**
  * Records the static initializers of the fixtures as they run, with the thread each runs on.
@@ -70,11 +70,6 @@ class MetaClassWarmupApplication extends GrailsAutoConfiguration {
     Collection<Class> classes() {
         artefactClasses
     }
-}
-
-/** A domain class, as the artefact handler tells one: annotated with an annotation named Entity in a grails package. */
-@Retention(RetentionPolicy.RUNTIME)
-@interface Entity {
 }
 
 /** An enum named in the value of an annotation of an artefact class. */
@@ -182,33 +177,18 @@ class WarmupAuthor {
     String name
 }
 
-/** An enum whose static initializer fails, named in the value of an annotation of an artefact class. */
-enum WarmupBrokenLevel {
-    ONLY
-
-    static {
-        if (!Boolean.getBoolean('warmup.never')) {
-            throw new IllegalStateException('the static initializer of WarmupBrokenLevel fails on purpose')
-        }
-    }
-}
-
-@Retention(RetentionPolicy.RUNTIME)
-@interface WarmupBrokenMarked {
-    WarmupBrokenLevel value()
-}
-
-@WarmupBrokenMarked(WarmupBrokenLevel.ONLY)
-class WarmupBrokenEnumService {
-}
-
 /** An artefact class a plugin provides. */
 class WarmupProvidedThing {
 
     String value
 }
 
-/** What the plugin and the artefact handler of the scenarios do, as the scenario running sets it. */
+/**
+ * What the plugin and the artefact handler of the scenarios do, as the scenario running sets it. The plugin and the
+ * handler are compiled by the scenario in its own JVM (see {@code MetaClassWarmupScenario#gatePlugin}), since the
+ * Grails compiler would otherwise list them in the plugin descriptor and the factories of this source set, which every
+ * application the other specs start reads.
+ */
 @CompileStatic
 final class WarmupGate {
 
@@ -223,65 +203,5 @@ final class WarmupGate {
     static volatile Closure<?> atDynamicMethods
 
     private WarmupGate() {
-    }
-}
-
-/**
- * A plugin whose artefact handler lets a scenario act once the plugins are loaded and before the artefact classes are
- * registered, and that provides an artefact class. The plugin itself is also made while the plugins are found, before
- * the application context exists, so it does nothing of its own.
- */
-class WarmupGateGrailsPlugin extends Plugin {
-
-    def version = '1.0'
-    def loadAfter = ['core']
-    def providedArtefacts = [WarmupProvidedThing]
-
-    WarmupGateGrailsPlugin() {
-        artefacts.add(new WarmupGateArtefactHandler())
-        WarmupGate.atPluginConstruction?.call()
-    }
-
-    @Override
-    void doWithDynamicMethods() {
-        WarmupGate.atDynamicMethods?.call()
-    }
-}
-
-/**
- * Given the Grails application once the plugins are loaded, and asked whether each class registered is an artefact,
- * it lets a scenario act before the artefact classes are registered, and when the artefact class the plugin provides
- * is registered. It claims no class.
- */
-@CompileStatic
-class WarmupGateArtefactHandler extends ArtefactHandlerAdapter implements GrailsApplicationAware {
-
-    WarmupGateArtefactHandler() {
-        super('WarmupGate', GrailsClass, WarmupGateClass, 'WarmupGate')
-    }
-
-    /** Acts the first time only: the Grails application is given its handlers again as the context is refreshed. */
-    @Override
-    void setGrailsApplication(GrailsApplication grailsApplication) {
-        if (!WarmupGate.artefactsRegistered) {
-            WarmupGate.artefactsRegistered = true
-            WarmupGate.beforeArtefactsRegistered?.call()
-        }
-    }
-
-    @Override
-    boolean isArtefactClass(Class aClass) {
-        // compared by identity: comparing classes with == in dynamic Groovy creates their metaclasses
-        if (aClass.is(WarmupProvidedThing)) {
-            WarmupGate.atProvidedArtefact?.call()
-        }
-        false
-    }
-}
-
-class WarmupGateClass extends AbstractGrailsClass {
-
-    WarmupGateClass(Class<?> clazz) {
-        super(clazz, 'WarmupGate')
     }
 }
