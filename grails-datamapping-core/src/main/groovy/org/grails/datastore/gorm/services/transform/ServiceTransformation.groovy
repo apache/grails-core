@@ -100,6 +100,7 @@ import static org.codehaus.groovy.ast.tools.GeneralUtils.varX
 import static org.grails.datastore.mapping.reflect.AstUtils.COMPILE_STATIC_TYPE
 import static org.grails.datastore.mapping.reflect.AstUtils.ZERO_PARAMETERS
 import static org.grails.datastore.mapping.reflect.AstUtils.addAnnotationIfNecessary
+import static org.grails.datastore.mapping.reflect.AstUtils.addAnnotationOrGetExisting
 import static org.grails.datastore.mapping.reflect.AstUtils.copyAnnotations
 import static org.grails.datastore.mapping.reflect.AstUtils.copyParameters
 import static org.grails.datastore.mapping.reflect.AstUtils.error
@@ -255,8 +256,18 @@ class ServiceTransformation extends AbstractTraitApplyingGormASTTransformation i
                 serviceAnnotation
                         .setMember('name', new ConstantExpression(Introspector.decapitalize(serviceClassName)))
             }
-            // add compile static by default
-            impl.addAnnotation(new AnnotationNode(COMPILE_STATIC_TYPE))
+            // add compile static by default, or extend the one copied from the service
+            AnnotationNode compileStatic = addAnnotationOrGetExisting(impl, COMPILE_STATIC_TYPE)
+            Expression existingExtensions = compileStatic.getMember('extensions')
+            ListExpression extensions = new ListExpression()
+            if (existingExtensions instanceof ListExpression) {
+                ((ListExpression) existingExtensions).expressions.each { Expression extension -> extensions.addExpression(extension) }
+            }
+            else if (existingExtensions != null) {
+                extensions.addExpression(existingExtensions)
+            }
+            extensions.addExpression(new ConstantExpression(NestedQueryTypeCheckingExtension.name))
+            compileStatic.setMember('extensions', extensions)
             // weave the trait class
             ClassExpression ce = (ClassExpression) annotationNode.getMember('value')
             ClassNode targetDomainClass = ce != null ? ce.type : ClassHelper.OBJECT_TYPE

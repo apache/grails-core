@@ -88,7 +88,8 @@ tasks.withType(Test).configureEach { Test it ->
             return false
         }
 
-        if (project.hasProperty('onlyCoreTests')) {
+        // The in-memory store is tested by a core module, the other stores have their own test jobs
+        if (project.hasProperty('onlyCoreTests') && project.name != 'grails-datamapping-core-test') {
             return false
         }
 
