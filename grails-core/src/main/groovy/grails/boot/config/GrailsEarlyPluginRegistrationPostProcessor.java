@@ -337,13 +337,17 @@ public class GrailsEarlyPluginRegistrationPostProcessor
      * injects a {@code packageNames()} override into the application class listing every project
      * package, so scanning only the application class's own package would miss artefacts living
      * in other packages. The instance created here is used solely to compute the scan; the
-     * lifecycle bean the application interacts with is still created by Spring later.
+     * lifecycle bean the application interacts with is still created by Spring later. What the
+     * scan finds is kept until the context is refreshed, so the {@code grailsApplicationPostProcessor}
+     * bean method of that bean, which asks {@code classes()} as well, does not read the class files
+     * a second time.
      */
     private Collection<Class> scanApplicationSource(Class<?> source) {
         if (GrailsAutoConfiguration.class.isAssignableFrom(source)) {
             try {
                 GrailsAutoConfiguration application = (GrailsAutoConfiguration) source.getDeclaredConstructor().newInstance();
                 application.setApplicationContext(applicationContext);
+                ApplicationClassScanCache.open(applicationContext.getBeanFactory());
                 return application.classes();
             } catch (Exception | LinkageError e) {
                 LOG.warn("Unable to resolve application classes from [{}], falling back to package scan: {}",
@@ -426,6 +430,7 @@ public class GrailsEarlyPluginRegistrationPostProcessor
     public void onApplicationEvent(ContextRefreshedEvent event) {
         if (event.getApplicationContext() == applicationContext) {
             Environment.setInitializing(false);
+            ApplicationClassScanCache.close(applicationContext.getBeanFactory());
         }
     }
 }

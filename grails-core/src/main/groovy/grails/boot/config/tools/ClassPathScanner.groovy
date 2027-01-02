@@ -125,6 +125,9 @@ class ClassPathScanner {
     /**
      * Scans for classes in the given package names
      *
+     * <p>Each package is scanned together with its sub-packages, except the default package. A package
+     * inside another package that is scanned is not scanned again.</p>
+     *
      * @param classLoader The classloader to use to load classes
      * @param resourcePatternResolver The resolver
      * @param packageNames The package names
@@ -133,12 +136,7 @@ class ClassPathScanner {
      */
     Set<Class> scan(ClassLoader classLoader, ResourcePatternResolver resourcePatternResolver, Collection<String> packageNames, Closure<Boolean> annotationFilter = { String annotation -> annotation.startsWith('grails.') }) {
         Set<Class> classes = []
-        for (String pkg in packageNames.unique()) {
-            if (pkg == null) continue
-            if (ignoredRootPackages().contains(pkg)) {
-                continue
-            }
-
+        for (String pkg in packagesToScan(packageNames)) {
             if (pkg == '') {
                 // try the default package in case of a script without recursing into subpackages
                 log.warn('The application defines a Groovy source using the default package. Please move all Groovy sources into a package.')
@@ -153,6 +151,49 @@ class ClassPathScanner {
             }
         }
         return classes
+    }
+
+    /**
+     * The packages whose class files are read, each once.
+     *
+     * <p>A package is scanned together with its sub-packages, so a package whose parent package is scanned
+     * too is left out: its class files would only be read again. The package names the compiler writes into
+     * an application class are the first package with sources under each directory of {@code grails-app},
+     * and the package of the application class is often a parent of the others.</p>
+     *
+     * <p>An ignored root package is not scanned, so it covers none of its sub-packages, and the default
+     * package is scanned without its sub-packages, so it covers none either.</p>
+     *
+     * @param packageNames The package names to scan
+     * @return The package names to scan, in the order they were given, without the ones another covers
+     */
+    private List<String> packagesToScan(Collection<String> packageNames) {
+        List ignored = ignoredRootPackages()
+        Set<String> requested = new LinkedHashSet<String>()
+        for (String pkg in packageNames) {
+            if (pkg != null && !ignored.contains(pkg)) {
+                requested.add(pkg)
+            }
+        }
+        List<String> toScan = []
+        for (String pkg in requested) {
+            if (!hasScannedParent(pkg, requested)) {
+                toScan.add(pkg)
+            }
+        }
+        return toScan
+    }
+
+    private static boolean hasScannedParent(String pkg, Set<String> requested) {
+        int dot = pkg.lastIndexOf('.')
+        while (dot > 0) {
+            String parent = pkg.substring(0, dot)
+            if (requested.contains(parent)) {
+                return true
+            }
+            dot = parent.lastIndexOf('.')
+        }
+        return false
     }
 
     /**

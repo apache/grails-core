@@ -18,13 +18,15 @@
  */
 package org.grails.orm.hibernate.proxy;
 
+import java.lang.reflect.Method;
+
 import groovy.lang.GroovyObject;
 import groovy.lang.MetaClass;
 
 import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.TypeCache;
 import net.bytebuddy.dynamic.scaffold.subclass.ConstructorStrategy;
-import net.bytebuddy.implementation.MethodDelegation;
+import net.bytebuddy.implementation.MethodCall;
 import org.hibernate.HibernateException;
 import org.hibernate.proxy.ProxyConfiguration;
 import org.hibernate.proxy.pojo.bytebuddy.ByteBuddyProxyHelper;
@@ -46,9 +48,11 @@ import static org.hibernate.bytecode.spi.ClassLoadingStrategyHelper.resolveClass
  * {@link TypeCache}, which keeps it at one class per entity and class loader - the same outcome the
  * Hibernate 7 implementation gets from its {@code ByteBuddyState}.
  *
- * <p>Everything that can fail about the generated class fails here, when the proxy factory is
- * instantiated, rather than on the first lazy load. Mirrors the Hibernate 7 implementation in
- * grails-data-hibernate7.
+ * <p>Everything that can fail about generating the class fails here, when the proxy factory is
+ * instantiated, rather than on the first lazy load. The wrapper keeps nothing in a static field, so
+ * loading it initializes neither it nor the classes it extends: like Hibernate's own proxy classes,
+ * they are initialized when the first proxy of the entity is created. Mirrors the Hibernate 7
+ * implementation in grails-data-hibernate7.
  *
  * @since 8.0.1
  */
@@ -61,6 +65,8 @@ public final class GroovyProxyClassBuilder {
      */
     private static final TypeCache<TypeCache.SimpleKey> PROXY_WRAPPER_CACHE =
             new TypeCache.WithInlineExpunction<>(TypeCache.Sort.WEAK);
+
+    private static final Method META_CLASS_OR_PERSISTENT_CLASS = metaClassOrPersistentClass();
 
     private final ByteBuddyProxyHelper proxyHelper;
 
@@ -101,13 +107,27 @@ public final class GroovyProxyClassBuilder {
         }
     }
 
+    private static Method metaClassOrPersistentClass() {
+        try {
+            return GroovyProxyMetaClassDispatcher.class.getMethod("metaClassOr", MetaClass.class, Class.class);
+        }
+        catch (NoSuchMethodException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static Class<?> wrap(Class<?> persistentClass, Class<?> hibernateProxyClass) {
         return new ByteBuddy()
                 .subclass(hibernateProxyClass, ConstructorStrategy.Default.IMITATE_SUPER_CLASS_OPENING)
                 // declared again so Class#getInterfaces() still shows HibernateProxy on the wrapper
                 .implement(hibernateProxyClass.getInterfaces())
                 .method(named("getMetaClass").and(returns(MetaClass.class)))
-                .intercept(MethodDelegation.to(new GroovyProxyMetaClassDispatcher(persistentClass)))
+                // a call with the entity class as a constant: a dispatcher instance would be kept in a
+                // static field of the wrapper, and assigning it initializes the wrapper and the stock
+                // proxy class it extends as soon as they are loaded, for every entity, used or not
+                .intercept(MethodCall.invoke(META_CLASS_OR_PERSISTENT_CLASS)
+                        .withMethodCall(MethodCall.invokeSuper())
+                        .with(persistentClass))
                 .make()
                 .load(hibernateProxyClass.getClassLoader(), resolveClassLoadingStrategy(persistentClass))
                 .getLoaded();
