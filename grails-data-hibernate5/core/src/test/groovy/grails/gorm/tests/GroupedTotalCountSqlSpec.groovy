@@ -18,6 +18,7 @@
  */
 package grails.gorm.tests
 
+import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import grails.gorm.transactions.Rollback
 import org.grails.datastore.mapping.core.DatastoreUtils
@@ -192,6 +193,64 @@ class GroupedTotalCountSqlSpec extends Specification {
         }
     }
 
+    @Rollback
+    void "a paged detached #kind projection uses the expected total query"() {
+        given:
+        ['a', 'a', 'b'].each { city ->
+            new GroupedSqlItem(city: city).save(flush: true, failOnError: true)
+        }
+        def page = new DetachedCriteria(GroupedSqlItem).projections(projection).list(max: 1)
+        statements.clear()
+
+        when:
+        int total = page.totalCount
+
+        then:
+        page.size() == 1
+        total == expected
+        statements.size() == 1
+        statements.first().toLowerCase(Locale.ROOT).contains(sql)
+
+        where:
+        kind       | projection                | expected | sql
+        'ID'       | { id() }                  | 3        | 'select count('
+        'property' | { property('city') }      | 3        | 'select count('
+        'grouped'  | { groupProperty('city') } | 2        | ' group by '
+        'distinct' | { distinct('city') }      | 2        | 'select distinct '
+    }
+
+    @Rollback
+    void "counting a detached #shape projection does not load off-page owners"() {
+        given:
+        [3, 2, 1].eachWithIndex { n, i ->
+            def owner = new GroupedSqlOwner(label: "owner$i").save(failOnError: true)
+            n.times { new GroupedSqlItem(owner: owner).save(failOnError: true) }
+        }
+        GroupedSqlItem.withSession { it.flush(); it.clear() }
+        def page = new DetachedCriteria(GroupedSqlItem).projections(projection).list(max: 1)
+        assert page.size() == 1
+        statements.clear()
+        GroupedSqlOwner.loads = 0
+
+        when:
+        int total = page.totalCount
+
+        then:
+        total == 3
+        GroupedSqlOwner.loads == 0
+        statements.size() == 1
+        statements.first().toLowerCase(Locale.ROOT).startsWith('select count(')
+
+        cleanup:
+        GroupedSqlOwner.loads = 0
+
+        where:
+        shape                 | projection
+        'grouped owner'       | { groupProperty('owner') }
+        'distinct owner'      | { distinct('owner') }
+        'owner with count'    | { groupProperty('owner'); count() }
+    }
+
     static class GroupedSqlCapture implements StatementInspector {
         private final List<String> statements
 
@@ -220,6 +279,11 @@ class GroupedSqlAddress {
 @Entity
 class GroupedSqlOwner {
     String label
+    static int loads
+
+    void afterLoad() {
+        loads++
+    }
 }
 
 @Entity
@@ -231,6 +295,10 @@ class GroupedSqlItem {
     GroupedSqlAddress address
 
     static embedded = ['address']
+
+    static mapping = {
+        owner lazy: false
+    }
 
     static constraints = {
         name nullable: true

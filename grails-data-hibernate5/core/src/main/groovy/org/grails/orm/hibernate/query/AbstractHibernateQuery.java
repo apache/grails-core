@@ -1342,7 +1342,11 @@ public abstract class AbstractHibernateQuery extends Query {
                 !(criteria instanceof CriteriaImpl)) {
             return;
         }
-        Iterator<CriteriaImpl.OrderEntry> orders = ((CriteriaImpl) criteria).iterateOrderings();
+        removeOrders((CriteriaImpl) criteria);
+    }
+
+    static void removeOrders(CriteriaImpl criteria) {
+        Iterator<CriteriaImpl.OrderEntry> orders = criteria.iterateOrderings();
         while (orders.hasNext()) {
             orders.next();
             orders.remove();
@@ -1602,6 +1606,16 @@ public abstract class AbstractHibernateQuery extends Query {
 
         org.hibernate.criterion.ProjectionList projectionList = Projections.projectionList();
         private boolean rowCount = false;
+
+        protected HibernateProjectionList() {
+        }
+
+        HibernateProjectionList(HibernateProjectionList source) {
+            for (int i = 0; i < source.projectionList.getLength(); i++) {
+                projectionList.add(source.projectionList.getProjection(i));
+            }
+            rowCount = source.rowCount;
+        }
 
         public boolean isRowCount() {
             return rowCount;

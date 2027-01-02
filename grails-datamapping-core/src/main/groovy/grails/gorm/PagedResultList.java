@@ -27,6 +27,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.ListIterator;
 
+import org.grails.datastore.gorm.query.internal.ProjectedPageCount;
 import org.grails.datastore.mapping.query.Query;
 
 /**
@@ -42,11 +43,17 @@ public class PagedResultList<E> implements Serializable, List<E> {
     private static final long serialVersionUID = -5820655628956173929L;
 
     private final Query query;
+    private final boolean countProjectedResults;
     protected List<E> resultList;
     protected int totalCount = Integer.MIN_VALUE;
 
     public PagedResultList(Query query) {
+        this(query, false);
+    }
+
+    PagedResultList(Query query, boolean countProjectedResults) {
         this.query = query;
+        this.countProjectedResults = countProjectedResults;
         this.resultList = query == null ? Collections.<E>emptyList() : query.list();
     }
 
@@ -109,9 +116,17 @@ public class PagedResultList<E> implements Serializable, List<E> {
                 totalCount = 0;
             } else {
                 Query newQuery = (Query) query.clone();
-                newQuery.projections().count();
-                Number result = (Number) newQuery.singleResult();
-                totalCount = result == null ? 0 : result.intValue();
+                Integer projectedTotal = countProjectedResults && query instanceof ProjectedPageCount projected ?
+                        projected.countProjectedRows(newQuery) : null;
+                if (projectedTotal != null) {
+                    totalCount = projectedTotal;
+                } else if (countProjectedResults && !newQuery.projections().isEmpty()) {
+                    totalCount = newQuery.list().size();
+                } else {
+                    newQuery.projections().count();
+                    Number result = (Number) newQuery.singleResult();
+                    totalCount = result == null ? 0 : result.intValue();
+                }
             }
         }
     }
