@@ -19,14 +19,25 @@
 
 package org.grails.datastore.bson.query;
 
+import java.net.URI;
+import java.net.URL;
+import java.time.temporal.Temporal;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.Currency;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
+import java.util.UUID;
+import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 import org.codehaus.groovy.runtime.NullObject;
@@ -36,6 +47,10 @@ import org.bson.BsonType;
 import org.bson.Document;
 import org.bson.codecs.EncoderContext;
 import org.bson.codecs.configuration.CodecRegistry;
+import org.bson.types.Binary;
+import org.bson.types.ObjectId;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import org.springframework.dao.InvalidDataAccessResourceUsageException;
 
@@ -48,8 +63,13 @@ import org.grails.datastore.mapping.engine.types.CustomTypeMarshaller;
 import org.grails.datastore.mapping.model.MappingContext;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
+import org.grails.datastore.mapping.model.types.Association;
+import org.grails.datastore.mapping.model.types.Basic;
 import org.grails.datastore.mapping.model.types.Custom;
 import org.grails.datastore.mapping.model.types.Embedded;
+import org.grails.datastore.mapping.model.types.EmbeddedCollection;
+import org.grails.datastore.mapping.model.types.ManyToMany;
+import org.grails.datastore.mapping.model.types.ToMany;
 import org.grails.datastore.mapping.model.types.ToOne;
 import org.grails.datastore.mapping.proxy.ProxyHandler;
 import org.grails.datastore.mapping.query.Query;
@@ -92,6 +112,9 @@ public abstract class BsonQuery extends Query {
     private static final String THIS_PREFIX = "this.";
     /** Matches MongoDB's own document nesting limit, so no value the server would accept is refused. */
     private static final int MAX_CRITERION_VALUE_DEPTH = 100;
+    private static final Logger LOG = LoggerFactory.getLogger(BsonQuery.class);
+    // what has been logged, which the properties of a mapping bound, and which goes when the mapping does
+    private static final Map<MappingContext, Set<String>> WARNED = Collections.synchronizedMap(new WeakHashMap<>());
     protected static Map<Class, QueryHandler> queryHandlers = new HashMap<>();
     protected static Map<String, OperatorHandler> operatorHandlers = new HashMap<>();
     protected static Map<Class, ProjectionHandler> groupByProjectionHandlers = new HashMap<>();
@@ -732,6 +755,197 @@ public abstract class BsonQuery extends Query {
         return getPropertyName(entity, propertyName);
     }
 
+    /**
+     * A name such as {@code team.name} is a property of the associated entity, which is a join. MongoDB does not join, so
+     * the name is read as a field of this document. When no document stores such a field the query matches nothing, or
+     * everything, which is logged once for each association and property. A name whose next segment is not a property or
+     * the identity of the associated entity, or that goes through a map or a collection of basic values, is not checked,
+     * and neither is one that reaches a field the document can store, as {@link #storesFieldAt} tells. The check only
+     * logs, so a failure of it does not fail the query.
+     */
+    private static void warnPropertyOfAssociation(PersistentEntity entity, String propertyName) {
+        int dot = propertyName == null ? -1 : propertyName.indexOf('.');
+        if (dot > 0 && LOG.isWarnEnabled()) {
+            try {
+                warnUnstoredProperty(entity, propertyName.substring(0, dot), propertyName.substring(dot + 1));
+            }
+            catch (RuntimeException e) {
+                LOG.debug("A dotted name in a query of [{}] could not be checked", entity.getName(), e);
+            }
+        }
+    }
+
+    private static void warnUnstoredProperty(PersistentEntity entity, String firstSegment, String rest) {
+        PersistentProperty first = entity.getPropertyByName(firstSegment);
+        if (!isEntityAssociation(first)) {
+            return;
+        }
+        Association association = (Association) first;
+        PersistentEntity associated = association.getAssociatedEntity();
+        if (associated == null) {
+            return;
+        }
+        int next = rest.indexOf('.');
+        String segment = next > 0 ? rest.substring(0, next) : rest;
+        boolean ofAssociated = associated.getPropertyByName(segment) != null ||
+                associated.getIdentity() != null && associated.isIdentityName(segment);
+        // only the two names that the mapping declares are logged, never the rest of what the caller passed
+        String name = firstSegment + "." + segment;
+        if (ofAssociated && !isStoredField(entity, firstSegment, segment) &&
+                WARNED.computeIfAbsent(entity.getMappingContext(), key -> ConcurrentHashMap.newKeySet())
+                        .add(entity.getName() + ' ' + name)) {
+            LOG.warn("Query of [{}] on [{}], a property of the association [{}]: MongoDB does not join, so the name is read " +
+                    "as a field of this document. If no document stores it, eq matches nothing, ne and isNull match every " +
+                    "document (deleteAll and updateAll then change them all) and a sort has no effect; with a null value eq " +
+                    "matches every document and ne none. {} This is logged once.",
+                    entity.getName(), name, firstSegment, adviceFor(association));
+        }
+    }
+
+    private static String adviceFor(Association association) {
+        if (association instanceof ToOne ? ((ToOne) association).isForeignKeyInChild() : !isStoredInThisDocument(association)) {
+            return "The association is stored on the associated entity, not on this one: query that entity and find this one from it.";
+        }
+        String name = association.getName();
+        String field = MappingUtils.getTargetKey(association);
+        boolean renamedCollection = association instanceof ToMany && !name.equals(field);
+        if (association instanceof ToMany && isStoredAsReference(association)) {
+            String advice = "To restrict by the associated instance, use its identifier, as in eq('" +
+                    (renamedCollection ? field : name) + ".$id', id)";
+            return renamedCollection ? advice + ", or eq('" + name + ".$id', id) with the 'mapping' engine." : advice + ".";
+        }
+        String advice = "To restrict by the associated instance, query the association itself, as in eq('" + name + "', value).";
+        return renamedCollection ? advice + " The 'mapping' engine stores this collection as '" + name + "' and reads it as '" +
+                field + "', so there only a position can be queried, as in eq('" + name + ".0', id), which matches the first element only." : advice;
+    }
+
+    /**
+     * A subclass can declare the property that stores the field, and a query of this entity reads the documents of its
+     * subclasses too.
+     */
+    private static boolean isStoredField(PersistentEntity entity, String field, String segment) {
+        if (storesFieldAt(entity, field, segment)) {
+            return true;
+        }
+        for (PersistentEntity child : entity.getMappingContext().getChildEntities(entity)) {
+            if (storesFieldAt(child, field, segment)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether what this document stores under {@code field} can have a field {@code segment}. An association stored in this
+     * document has an element, such as {@code teams.0}, when it is a collection, the parts {@code $id}, {@code $ref} and
+     * {@code $db} when it is a reference, and otherwise the fields of its identifier when that is a document. Another
+     * property can also be stored under the name of the queried association, such as an embedded value.
+     */
+    private static boolean storesFieldAt(PersistentEntity entity, String field, String segment) {
+        boolean index = isIndex(segment);
+        for (PersistentProperty property : entity.getPersistentProperties()) {
+            boolean storedAsField = field.equals(MappingUtils.getTargetKey(property));
+            if (isEntityAssociation(property)) {
+                // the legacy engine stores a collection under the name of the property, whatever field the mapping gives it
+                if ((storedAsField || property instanceof ToMany && field.equals(property.getName())) &&
+                        isStoredInThisDocument(property)) {
+                    if (index && property instanceof ToMany) {
+                        return true;
+                    }
+                    if (isStoredAsReference(property) ? isReferencePart(segment) : identifierCanHaveFields((Association) property)) {
+                        return true;
+                    }
+                }
+            }
+            else if (storedAsField && canHoldField(property, segment)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean identifierCanHaveFields(Association association) {
+        PersistentProperty identity = association.getAssociatedEntity().getIdentity();
+        return identity != null && canBeDocument(identity.getType());
+    }
+
+    private static boolean isEntityAssociation(PersistentProperty property) {
+        return property instanceof Association && !(property instanceof Embedded) && !(property instanceof EmbeddedCollection) &&
+                !(property instanceof Basic);
+    }
+
+    private static boolean isStoredInThisDocument(PersistentProperty property) {
+        if (property instanceof ToOne) {
+            return !((ToOne) property).isForeignKeyInChild();
+        }
+        return property instanceof ManyToMany || !((Association) property).isBidirectional();
+    }
+
+    private static boolean isReferencePart(String segment) {
+        return "$id".equals(segment) || "$ref".equals(segment) || "$db".equals(segment);
+    }
+
+    private static boolean isStoredAsReference(PersistentProperty property) {
+        Property mapped = property.getMapping().getMappedForm();
+        return mapped != null && mapped.isReference();
+    }
+
+    private static boolean canHoldField(PersistentProperty property, String segment) {
+        if (property instanceof Embedded) {
+            return declaresField(((Embedded) property).getAssociatedEntity(), segment);
+        }
+        if (property instanceof EmbeddedCollection) {
+            return isIndex(segment) || Map.class.isAssignableFrom(property.getType()) ||
+                    declaresField(((EmbeddedCollection) property).getAssociatedEntity(), segment);
+        }
+        if (property instanceof Basic) {
+            Basic<?> basic = (Basic<?>) property;
+            return isIndex(segment) || Map.class.isAssignableFrom(property.getType()) ||
+                    basic.getCustomTypeMarshaller() != null || canBeDocument(basic.getComponentType());
+        }
+        if (property instanceof Association) {
+            return false;
+        }
+        if (property instanceof Custom) {
+            CustomTypeMarshaller marshaller = ((Custom) property).getCustomTypeMarshaller();
+            // a codec writes what its type holds, the marshaller of every enum writes one value, and any other decides itself
+            if (!(marshaller instanceof CodecCustomTypeMarshaller)) {
+                return marshaller.getTargetType() != Enum.class;
+            }
+        }
+        return canBeDocument(property.getType());
+    }
+
+    private static boolean declaresField(PersistentEntity embedded, String segment) {
+        if (embedded == null) {
+            return true;
+        }
+        for (PersistentProperty property : embedded.getPersistentProperties()) {
+            if (segment.equals(MappingUtils.getTargetKey(property))) {
+                return true;
+            }
+        }
+        for (PersistentEntity child : embedded.getMappingContext().getChildEntities(embedded)) {
+            if (declaresField(child, segment)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean canBeDocument(Class<?> type) {
+        return !(type.isPrimitive() || type.isEnum() || type == byte[].class || type == Boolean.class ||
+                type == Character.class || type == ObjectId.class || type == Binary.class || type == UUID.class ||
+                type == Locale.class || type == Currency.class || type == URL.class || type == URI.class ||
+                Number.class.isAssignableFrom(type) || CharSequence.class.isAssignableFrom(type) ||
+                Date.class.isAssignableFrom(type) || Temporal.class.isAssignableFrom(type) ||
+                Calendar.class.isAssignableFrom(type) || TimeZone.class.isAssignableFrom(type));
+    }
+
+    private static boolean isIndex(String segment) {
+        return !segment.isEmpty() && segment.chars().allMatch(Character::isDigit);
+    }
+
     protected static String getPropertyName(PersistentEntity entity, String propertyName) {
         if (entity.isIdentityName(propertyName)) {
             String targetIdentityName = entity.getIdentity().getMapping().getMappedForm().getTargetName();
@@ -750,6 +964,8 @@ public abstract class BsonQuery extends Query {
                         propertyName = propertyName + ID_REFERENCE_SUFFIX;
                     }
                 }
+            } else {
+                warnPropertyOfAssociation(entity, propertyName);
             }
         }
 

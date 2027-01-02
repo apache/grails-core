@@ -1173,6 +1173,12 @@ With `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate ca
 - A GString that names no mode was ignored in `MappingBuilder.define` and in the `mapping` block of the other GORM datastores, such as MongoDB, and is refused now. In a Hibernate `mapping` block it was stored like a String.
 - Name one of the four modes, or remove the option to get the default. A value that names a mode is read as before, however it is written.
 
+## GORM for MongoDB: a dotted property of an association is warned about
+
+- A criteria query or a detached criteria that names a property of an association with a dotted name (`eq('team.name', 'red')`, `ne('team.id', id)`, `list(sort: 'team.name')`) returns what it did before. As of Grails 7.0.19 it also logs a warning on `org.grails.datastore.bson.query.BsonQuery`, once for each association and property. A dotted association property in a `where` query is not this case: it throws, as before.
+- MongoDB does not join. When the document has no such field, `eq` and `inList` match nothing, `ne` and `isNull` match every instance (so `deleteAll()` and `updateAll()` change them all), and a sort has no effect. With a `null` value `eq` matches everything and `ne` nothing. A sort of a projection or of `get()` is not checked.
+- Search for these names and for the warning. Query the association itself for a to-one whose key the document stores or a collection of identifiers (`eq('team', team)`; with the `mapping` engine a renamed collection is reached only by position, such as `eq('teams.0', id)`), the reference identifier for a collection of references (`eq('teams.$id', id)`; for a renamed field use that field, or the property name with the `mapping` engine), and the associated entity for a `hasOne` or a bidirectional one-to-many. Confirm the change in results is the one you want before applying it to a `deleteAll()` or `updateAll()`.
+
 ## Spring Security REST: unknown tokens
 
 - With Redis or Grails cache, check clients and tests that expect 200 from logout (`/api/logout` by default) for an unknown, expired or already removed token. Logout now returns 404, as documented and as it already does with GORM and memcached. Treat 404 from logout as already logged out.
@@ -1273,4 +1279,5 @@ Run verification through public application behavior, not only compilation.
 - Run the functional tests with a container runtime available when they extend `ContainerGebSpec`.
 - With the Spring Security REST plugin, exercise an OAuth login that passes a `callback` parameter, and with encrypted JWTs a login, a token refresh and a request with a token issued before the upgrade, which must be rejected.
 - With Micronaut, confirm that the build applies `grails-micronaut-bom` as `enforcedPlatform` and that `java -jar` starts the packaged application.
+- With MongoDB, check the log for the warning about a dotted name that goes through an association (`team.name`, `team.id`), and review any `ne` or `isNull` on one that a `deleteAll()` or `updateAll()` uses.
 
